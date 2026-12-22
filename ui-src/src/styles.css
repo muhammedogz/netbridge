@@ -138,6 +138,17 @@ td.seq { color: var(--fg-dim); text-align: right; width: 1%; user-select: none; 
 #detail h2 { font-size: 12px; word-break: break-all; margin-bottom: 4px; padding-right: 28px; }
 #detail .close { position: absolute; top: 8px; right: 10px; cursor: pointer; color: var(--fg-dim); padding: 2px 8px; background: none; border: 0; }
 #detail .close:hover { color: var(--fg); }
+.close-back { display: none; align-items: center; gap: 4px; }
+.close-back svg { width: 14px; height: 14px; }
+/* Too narrow for two panes: an open call takes the whole width, Esc or "list" goes back. */
+@media (max-width: 700px) {
+  main.has-detail #list, main.has-detail .resizer { display: none; }
+  #detail.open { width: 100% !important; min-width: 0; max-width: none; border-left: 0; }
+  #detail .close { position: static; display: inline-flex; margin: -4px 0 8px -8px; color: var(--accent); }
+  #detail .close .close-x { display: none; }
+  #detail .close .close-back { display: inline-flex; }
+  #detail h2 { padding-right: 0; }
+}
 
 .tabbar { display: flex; gap: 0; margin-top: 12px; border-bottom: 1px solid var(--border); }
 .tabbar .tab { background: none; padding: 6px 16px; cursor: pointer; color: var(--fg-dim); border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; font-size: 12px; }

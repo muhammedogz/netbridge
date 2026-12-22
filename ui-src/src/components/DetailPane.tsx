@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasRedacted, noBody, startedAt } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
@@ -254,8 +255,11 @@ export function DetailPane({
     <div id="detail" className={r ? 'open' : ''} style={r && width ? { width } : undefined}>
       {r && (
         <div className="inner">
-          <button type="button" className="close" aria-label="close" onClick={onClose}>
-            ✕
+          <button type="button" className="close" aria-label="close the detail pane" title="close (Esc)" onClick={onClose}>
+            <span className="close-x">✕</span>
+            <span className="close-back">
+              <ArrowLeft aria-hidden /> list
+            </span>
           </button>
           <h2>
             <span className={`method ${r.method}`}>{r.method}</span> {r.url}{' '}

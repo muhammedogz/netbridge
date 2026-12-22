@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { InboundKind } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
@@ -86,11 +86,10 @@ function ActionCell({ r }: { r: CapturedRequest }) {
 
 export const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
 
-/** From the start of an inbound request to the end of it or its last call. */
+/** An inbound request, and when it or its last call ended. */
 interface Span {
-  start: number;
-  end: number;
   parent: CapturedRequest;
+  end: number;
 }
 
 /**
@@ -98,22 +97,22 @@ interface Span {
  * waited on each other step down, parallel ones line up, as in the
  * request's waterfall. Rows outside a request have none.
  */
-function Timeline({ r, span, now }: { r: CapturedRequest; span?: Span; now: number }) {
-  if (!span) return null;
-  const width = span.end - span.start || 1;
+function Timeline({ r, parent, spanEnd, now }: { r: CapturedRequest; parent: CapturedRequest; spanEnd: number; now: number }) {
+  const from = startedAt(parent);
+  const width = spanEnd - from || 1;
   const start = startedAt(r);
   const end = r.state === 'pending' ? now : start + (r.durationMs ?? 0);
-  const left = Math.max(0, Math.min(100, ((start - span.start) / width) * 100));
+  const left = Math.max(0, Math.min(100, ((start - from) / width) * 100));
   const cls = statusClassOf(r);
-  const into = Math.max(0, Math.round(start - span.start));
+  const into = Math.max(0, Math.round(start - from));
   const title =
-    r === span.parent
+    r === parent
       ? `${r.method} ${pathOf(r.url)} and its calls: ${fmtMs(width)}`
-      : `starts ${fmtMs(into)} into ${span.parent.method} ${pathOf(span.parent.url)}`;
+      : `starts ${fmtMs(into)} into ${parent.method} ${pathOf(parent.url)}`;
   return (
     <span className="tl" title={title}>
       <span
-        className={`wf-bar ${BAR_CLASS[cls ?? ''] ?? 'pending'}${r === span.parent ? ' parent' : ''}`}
+        className={`wf-bar ${BAR_CLASS[cls ?? ''] ?? 'pending'}${r === parent ? ' parent' : ''}`}
         style={{ left: `${left}%`, width: `max(2px, ${Math.min(100 - left, ((end - start) / width) * 100)}%)` }}
       />
     </span>
@@ -182,6 +181,105 @@ function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls
     </div>
   );
 }
+
+interface RowProps {
+  r: CapturedRequest;
+  /** Entries change in place: a new number is what draws the row again. */
+  rev: number;
+  depth: 0 | 1;
+  selected: boolean;
+  collapsed: boolean;
+  /** How many calls an inbound request made. */
+  calls?: number;
+  repeats?: number;
+  /** The request whose time the bar is drawn in, and when that ended. */
+  parent?: CapturedRequest;
+  spanEnd: number;
+  /** The current time, for a row that still waits; 0 for the others. */
+  now: number;
+  onSelect: (id: string) => void;
+  onToggleCollapsed: (id: string) => void;
+}
+
+/** One row. Moving the selection or a new call leaves the others alone. */
+const RequestRow = memo(function RequestRow({
+  r,
+  depth,
+  selected,
+  collapsed,
+  calls,
+  repeats,
+  parent,
+  spanEnd,
+  now,
+  onSelect,
+  onToggleCollapsed,
+}: RowProps) {
+  const inbound = r.source === 'inbound';
+  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : ''].filter(Boolean).join(' ');
+  return (
+    <tr className={cls} onClick={() => onSelect(r.id)}>
+      <td className="seq c-seq">{r.seq}</td>
+      <td className={`method c-method ${r.method}`}>{r.method}</td>
+      <td className="url" title={r.url}>
+        {inbound && (
+          <button
+            type="button"
+            className="caret"
+            aria-label={collapsed ? 'show calls' : 'hide calls'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapsed(r.id);
+            }}
+          >
+            {collapsed ? '▸' : '▾'}
+          </button>
+        )}
+        {r.kind && (
+          <span className={`tag kind ${r.kind}`} title={KIND_TITLE[r.kind]}>
+            {r.kind === 'navigation' ? 'nav' : r.kind}
+          </span>
+        )}
+        <MockTag r={r} />
+        {r.gqlErrors && (
+          <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
+            {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
+          </span>
+        )}
+        {repeats && (
+          <span className="tag dup" title={`the same call ran ${repeats} times for this request`}>
+            ×{repeats}
+          </span>
+        )}
+        {calls != null && (
+          <span className="tag calls" title="outbound calls made while handling this request">
+            {calls} call{calls === 1 ? '' : 's'}
+          </span>
+        )}
+        {r.hops && (
+          <span className="tag hops" title={r.hops.map((h) => `${h.status ?? '…'} ${h.method} ${h.url}`).join('\n')}>
+            redirected
+          </span>
+        )}
+        {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} inbound={inbound} />}
+      </td>
+      <td>
+        <StatusBadge r={r} />
+      </td>
+      <td className="c-time" title={timingTitle(r)}>
+        {r.durationMs != null ? fmtMs(r.durationMs) : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
+      </td>
+      <td className="c-wf">{parent && <Timeline r={r} parent={parent} spanEnd={spanEnd} now={now} />}</td>
+      <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
+        {r.size == null ? '' : fmtBytes(r.size)}
+      </td>
+      <td className="src c-via">
+        {r.source || ''}
+        {r.pid ? <span title="pid"> #{r.pid}</span> : null}
+      </td>
+    </tr>
+  );
+});
 
 interface Props {
   rows: Row[];
@@ -304,7 +402,7 @@ export function RequestTable({
       const endOf = (c: CapturedRequest) => (c.state === 'pending' ? now : startedAt(c) + (c.durationMs ?? 0));
       let end = endOf(parent);
       for (const c of calls) end = Math.max(end, endOf(c));
-      span = { start: startedAt(parent), end, parent };
+      span = { parent, end };
     }
     spans.set(id, span);
     return span;
@@ -340,75 +438,23 @@ export function RequestTable({
         <tbody>
           {start > 0 && <Spacer height={start * ROW_HEIGHT} />}
           {drawn.map(({ r, depth }) => {
-            const inbound = r.source === 'inbound';
-            const calls = inbound ? tree.children.get(r.id) : undefined;
-            const repeats = tree.repeats.get(r.id);
-            const cls = [r.id === selectedId ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : '']
-              .filter(Boolean)
-              .join(' ');
+            const span = spanOf(r);
             return (
-              <tr key={r.id} className={cls} onClick={() => onSelect(r.id)}>
-                <td className="seq c-seq">{r.seq}</td>
-                <td className={`method c-method ${r.method}`}>{r.method}</td>
-                <td className="url" title={r.url}>
-                  {inbound && (
-                    <button
-                      type="button"
-                      className="caret"
-                      aria-label={collapsed.has(r.id) ? 'show calls' : 'hide calls'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleCollapsed(r.id);
-                      }}
-                    >
-                      {collapsed.has(r.id) ? '▸' : '▾'}
-                    </button>
-                  )}
-                  {r.kind && (
-                    <span className={`tag kind ${r.kind}`} title={KIND_TITLE[r.kind]}>
-                      {r.kind === 'navigation' ? 'nav' : r.kind}
-                    </span>
-                  )}
-                  <MockTag r={r} />
-                  {r.gqlErrors && (
-                    <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
-                      {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {repeats && (
-                    <span className="tag dup" title={`the same call ran ${repeats} times for this request`}>
-                      ×{repeats}
-                    </span>
-                  )}
-                  {calls && (
-                    <span className="tag calls" title="outbound calls made while handling this request">
-                      {calls.length} call{calls.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {r.hops && (
-                    <span className="tag hops" title={r.hops.map((h) => `${h.status ?? '…'} ${h.method} ${h.url}`).join('\n')}>
-                      redirected
-                    </span>
-                  )}
-                  {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} inbound={inbound} />}
-                </td>
-                <td>
-                  <StatusBadge r={r} />
-                </td>
-                <td className="c-time" title={timingTitle(r)}>
-                  {r.durationMs != null ? fmtMs(r.durationMs) : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
-                </td>
-                <td className="c-wf">
-                  <Timeline r={r} span={spanOf(r)} now={now} />
-                </td>
-                <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
-                  {r.size == null ? '' : fmtBytes(r.size)}
-                </td>
-                <td className="src c-via">
-                  {r.source || ''}
-                  {r.pid ? <span title="pid"> #{r.pid}</span> : null}
-                </td>
-              </tr>
+              <RequestRow
+                key={r.id}
+                r={r}
+                rev={r.rev}
+                depth={depth}
+                selected={r.id === selectedId}
+                collapsed={collapsed.has(r.id)}
+                calls={r.source === 'inbound' ? tree.children.get(r.id)?.length : undefined}
+                repeats={tree.repeats.get(r.id)}
+                parent={span?.parent}
+                spanEnd={span?.end ?? 0}
+                now={r.state === 'pending' ? now : 0}
+                onSelect={onSelect}
+                onToggleCollapsed={onToggleCollapsed}
+              />
             );
           })}
           {end < rows.length && <Spacer height={(rows.length - end) * ROW_HEIGHT} />}

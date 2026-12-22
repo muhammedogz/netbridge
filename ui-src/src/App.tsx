@@ -1,5 +1,5 @@
 import { Bot, CircleHelp, FlaskConical, Server, Trash2 } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
 import { RequestTable } from './components/RequestTable';
@@ -176,6 +176,10 @@ export function App({ config }: { config: ViewConfig }) {
   const parent = selected?.parentId ? (byId.get(selected.parentId) ?? null) : null;
   const original = selected?.replayOf ? (byId.get(selected.replayOf) ?? null) : null;
 
+  // The same functions on every render, so a row whose entry did not change is not drawn again.
+  const onRow = useCallback((id: string) => setSelectedId((cur) => (cur === id ? null : id)), []);
+  const onFold = useCallback((id: string) => setCollapsed((s) => toggled(s, id)), []);
+
   const clearChips = () => {
     setMethods(new Set());
     setStatuses(new Set());
@@ -311,9 +315,9 @@ export function App({ config }: { config: ViewConfig }) {
           tree={tree}
           byId={byId}
           selectedId={selectedId}
-          onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
+          onSelect={onRow}
           collapsed={collapsed}
-          onToggleCollapsed={(id) => setCollapsed((s) => toggled(s, id))}
+          onToggleCollapsed={onFold}
           connection={connection}
           answered={answered}
           onHelp={() => setShowHelp(true)}

@@ -8,6 +8,8 @@ export type { ViewConfig } from '../../src/protocol';
  */
 export type CapturedRequest = Entry & {
   seq: number;
+  /** Counts the changes to the entry, which is the same object throughout. */
+  rev: number;
   gql?: string[];
   gqlErrors?: string[];
   kind?: InboundKind;

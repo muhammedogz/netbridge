@@ -7,14 +7,36 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'module';
 import path from 'path';
+import zlib from 'zlib';
 import { ROOT } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
 const { buildUrl } = require(path.join(ROOT, 'dist', 'capture', 'http.js'));
-const { mergeEvent, entrySize, decodeJwt, tokensInHeaders, claimTime, graphqlOperations, graphqlErrors, inboundKind, hostStats } = require(
-  path.join(ROOT, 'dist', 'protocol.js')
+const {
+  mergeEvent,
+  entrySize,
+  callKey,
+  decodeJwt,
+  mockMatches,
+  normalizeMockRule,
+  normalizeMockRules,
+  callSteps,
+  startedAt,
+  tokensInHeaders,
+  claimTime,
+  tokenTiming,
+  graphqlOperations,
+  graphqlErrors,
+  inboundKind,
+  hostStats,
+  noBody,
+  responseSize,
+} = require(path.join(ROOT, 'dist', 'protocol.js'));
+const { BodyCollector, ChunkTimeline, decompressBody, encodeBody, errorText, parseHeaderBlock, sanitizeHeaders } = require(
+  path.join(ROOT, 'dist', 'capture', 'shared.js')
 );
-const { ChunkTimeline } = require(path.join(ROOT, 'dist', 'capture', 'shared.js'));
+const { parseBytes } = require(path.join(ROOT, 'dist', 'limits.js'));
+const { encodeBodyText, encodeText } = require(path.join(ROOT, 'dist', 'charset.js'));
 
 describe('buildUrl', () => {
   const cases = [
@@ -33,10 +55,192 @@ describe('buildUrl', () => {
       'GET',
     ],
     ['no host defaults to localhost', 'http', [{ path: '/p' }], 'http://localhost/p', 'GET'],
+    // Next to a url, the options win over its parts, as in Node.
+    [
+      'options over a url',
+      'http',
+      ['http://a.test/x', { hostname: 'b.test', port: 81, path: '/y', method: 'put' }],
+      'http://b.test:81/y',
+      'PUT',
+    ],
+    ['user and password left out', 'https', ['https://me:secret@a.test/x'], 'https://a.test/x', 'GET'],
+    ['through a forward proxy', 'http', [{ host: 'proxy.test', port: 3128, path: 'http://me:pw@a.test/x' }], 'http://a.test/x', 'GET'],
   ];
   for (const [label, protocol, args, url, method] of cases) {
     it(label, () => assert.deepEqual(buildUrl(protocol, args), { url, method }));
   }
+
+  it('throws where Node does', () => {
+    assert.throws(() => buildUrl('http', ['/relative']), { code: 'ERR_INVALID_URL' });
+  });
+});
+
+describe('bodies', () => {
+  const LIMIT = 256 * 1024;
+  const collect = (chunks, ...read) => {
+    const c = new BodyCollector();
+    for (const chunk of chunks) c.push(...[chunk].flat());
+    return c.read(...read);
+  };
+
+  it('are copied as they pass, in the encoding they were written in', () => {
+    const reused = Buffer.from('one ');
+    const c = new BodyCollector();
+    c.push(reused);
+    c.push(reused.fill('two '));
+    c.push('7468726565', 'hex');
+    c.push(undefined);
+    assert.deepEqual(c.read(), { body: 'one two three', encoding: 'utf8' });
+    assert.deepEqual(collect([]), {});
+  });
+
+  it('are cut at the limit, and tell how long they were', () => {
+    const { body, truncated, size } = collect(['x'.repeat(LIMIT - 1), 'yz', 'more']);
+    assert.equal(body, `${'x'.repeat(LIMIT - 1)}y`);
+    assert.deepEqual([truncated, size], [true, LIMIT + 5]);
+  });
+
+  it('stay text when cut inside a character, and are base64 when they are none', () => {
+    const cut = Buffer.from('ab€').subarray(0, 4);
+    assert.deepEqual(encodeBody(cut, true), { body: 'ab', encoding: 'utf8' });
+    assert.equal(encodeBody(cut).encoding, 'base64');
+    assert.equal(encodeBody(Buffer.from('a\u0000b')).encoding, 'base64');
+    assert.deepEqual(encodeBody(Buffer.from([0xe9]), false, 'text/html; charset="windows-1252"'), {
+      body: 'é',
+      encoding: 'utf8',
+      charset: 'windows-1252',
+    });
+    assert.equal(encodeBody(Buffer.from([0xe9]), false, 'text/html; charset=nonsense').encoding, 'base64');
+  });
+
+  it('are decompressed, whole or not', () => {
+    const text = Array.from({ length: 20_000 }, (_, i) => `line ${i * 7919}`).join('\n');
+    const encoders = { gzip: zlib.gzipSync, 'x-gzip': zlib.gzipSync, deflate: zlib.deflateSync, br: zlib.brotliCompressSync };
+    if (zlib.zstdCompressSync) encoders.zstd = zlib.zstdCompressSync;
+    for (const [name, compress] of Object.entries({ ...encoders, Deflate: zlib.deflateRawSync })) {
+      const raw = compress(text);
+      const whole = decompressBody(raw, name, LIMIT);
+      assert.equal(whole.data.toString(), text, name);
+      assert.equal(whole.cut, false);
+      const part = decompressBody(raw.subarray(0, raw.length >> 1), name, LIMIT);
+      assert.ok(part.data.length > 1000 && text.startsWith(part.data.toString()), `${name}, cut`);
+    }
+    assert.equal(decompressBody(Buffer.from('plain after all'), 'gzip', LIMIT), null);
+    assert.equal(decompressBody(Buffer.from('x'), 'unheard-of', LIMIT), null);
+  });
+
+  it('never unpack to much more than the limit', () => {
+    const bomb = zlib.gzipSync(Buffer.alloc(64 * 1024 * 1024, 'a'));
+    const { data, cut } = decompressBody(bomb, 'gzip', 1000);
+    assert.ok(data.length >= 1000 && data.length <= 1024 * 1024, `${data.length} bytes`);
+    assert.equal(cut, true);
+    // Nothing shorter than all of it unpacks to anything here.
+    assert.equal(decompressBody(zlib.brotliCompressSync(Buffer.alloc(16 * 1024 * 1024)), 'br', 1000), null);
+  });
+
+  it('have the size they had on the way, or more when decoded', () => {
+    assert.equal(responseSize({ resBody: 'é' }), 2);
+    assert.equal(responseSize({ resBody: 'AAE=', resBodyEncoding: 'base64' }), 2);
+    assert.equal(responseSize({ resBody: 'kept', resBodySize: 5000 }), 5000);
+    assert.equal(responseSize({ resBody: 'x'.repeat(900), resBodySize: 80 }), 900, 'only the compressed size is known');
+  });
+
+  it('say why there is none to show', () => {
+    const done = { source: 'http', state: 'done', method: 'GET' };
+    assert.equal(noBody({ ...done, resHeaders: {} }, 'response'), '(none)');
+    assert.equal(noBody({ ...done, resHeaders: { 'content-length': '5' } }, 'response'), '(not captured)');
+    assert.equal(noBody({ ...done, method: 'HEAD', resHeaders: { 'content-length': '5' } }, 'response'), '(none)');
+    assert.equal(noBody({ ...done, state: 'pending' }, 'response'), '(not here yet)');
+    assert.match(noBody({ source: 'inbound', state: 'done' }, 'request'), /inbound/);
+  });
+});
+
+describe('charsets', () => {
+  it('turn text back into the bytes it was read from', () => {
+    const texts = { 'iso-8859-9': 'Şükrü ığ', 'koi8-r': 'Привет', shift_jis: '日本語テスト ｱ', gbk: '中文测试', 'euc-kr': '한국어' };
+    for (const [charset, text] of Object.entries(texts)) {
+      const bytes = encodeText(text, charset);
+      assert.deepEqual(encodeBody(bytes, false, `text/plain; charset=${charset}`), { body: text, encoding: 'utf8', charset });
+    }
+    assert.equal(encodeText('Şükrü', 'iso-8859-9').toString('hex'), 'de fc 6b 72 fc'.replaceAll(' ', ''));
+    assert.equal(encodeText('日', 'iso-8859-9'), undefined);
+    assert.equal(encodeText('a', 'nonsense'), undefined);
+  });
+
+  it('give way to UTF-8, and the header says so, when the text no longer fits', () => {
+    const sent = (text, type) => {
+      const { bytes, headers } = encodeBodyText(text, { 'Content-Type': type });
+      return [bytes.toString('latin1'), headers['Content-Type']];
+    };
+    assert.deepEqual(sent('Ş', 'text/xml; charset=ISO-8859-9'), ['\xde', 'text/xml; charset=ISO-8859-9']);
+    assert.deepEqual(sent('日', 'text/xml; charset=ISO-8859-9'), ['\xe6\x97\xa5', 'text/xml; charset=utf-8']);
+    assert.deepEqual(sent('é', 'text/xml'), ['\xc3\xa9', 'text/xml']);
+  });
+});
+
+describe('sizes from the environment', () => {
+  it('take a unit', () => {
+    const cases = { 1000: 1000, '512KB': 524288, '2mb': 2097152, '1.5 k': 1536, '3MiB': 3145728, '1G': 1073741824, '10b': 10 };
+    for (const [given, bytes] of Object.entries(cases)) assert.equal(parseBytes(given), bytes, given);
+    for (const given of [undefined, '', 'lots', '-1', '1TB', '12abc']) assert.equal(parseBytes(given), undefined, given);
+  });
+});
+
+describe('headers', () => {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const jwt = `${b64({ alg: 'HS256' })}.${b64({ sub: '1' })}.c2ln`;
+
+  it('hide whatever carries a credential, by name or by looks', () => {
+    const names = `Authorization x-authorization Cookie Set-Cookie x-api-key X-Goog-Api-Key X-RapidAPI-Key apikey x-master-key
+      dd-application-key Ocp-Apim-Subscription-Key private-token authtoken x-client-secret cb-access-passphrase x-password`;
+    for (const name of names.split(/\s+/)) assert.deepEqual(sanitizeHeaders({ [name]: 'abc' }), { [name.toLowerCase()]: '«redacted»' });
+    const values = { 'x-user': jwt, 'x-forwarded-auth': 'Bearer abc.def', 'x-upstream': 'Basic dXNlcjpwYXNz' };
+    for (const [name, value] of Object.entries(sanitizeHeaders(values))) assert.equal(value, '«redacted»', name);
+  });
+
+  it('hide only the token where a value says more', () => {
+    const { location, link } = sanitizeHeaders({ location: `https://app.test/cb?id_token=${jwt}&state=1`, link: `<${jwt}..>, b` });
+    assert.equal(location, 'https://app.test/cb?id_token=«redacted»&state=1');
+    assert.equal(link, '<«redacted»>, b');
+  });
+
+  it('show the rest as it came', () => {
+    const shown = {
+      'x-ratelimit-limit-tokens': '100',
+      'idempotency-key': 'order-7',
+      'x-cache-key': 'page:/shop',
+      'sec-websocket-key': 'eA==',
+      'x-token-id': '7',
+      'www-authenticate': 'Bearer realm="api", error="invalid_token"',
+      etag: 'eyJ',
+      'x-names': 'eyJhello.world.x',
+    };
+    assert.deepEqual(sanitizeHeaders(shown), shown);
+    assert.deepEqual(sanitizeHeaders({ accept: ['a', 'b'], 'x-n': 5, 'x-none': undefined }), { accept: 'a, b', 'x-n': '5' });
+  });
+
+  it('are read from a header block, repeated ones joined', () => {
+    assert.deepEqual(parseHeaderBlock('Vary: a\r\nX-Url: http://x:1/\r\nvary: b\r\n\r\n'), { vary: 'a, b', 'x-url': 'http://x:1/' });
+  });
+});
+
+describe('errorText', () => {
+  it('says what went wrong underneath', () => {
+    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' });
+    assert.equal(errorText(new TypeError('fetch failed', { cause: refused })), 'fetch failed: connect ECONNREFUSED 127.0.0.1:1');
+    // localhost resolves to two addresses, and the error says nothing itself.
+    const both = Object.assign(new AggregateError([refused, new Error('connect ECONNREFUSED ::1:1')], ''), { code: 'ECONNREFUSED' });
+    assert.equal(errorText(both), 'connect ECONNREFUSED 127.0.0.1:1; connect ECONNREFUSED ::1:1');
+    assert.equal(errorText(Object.assign(new Error(''), { code: 'EPIPE' })), 'EPIPE');
+    assert.equal(errorText('stopped'), 'stopped');
+  });
+
+  it('leaves passwords out, and ends when a cause goes in circles', () => {
+    assert.equal(errorText(new Error('no route to http://me:pw@a.test/x')), 'no route to http://a.test/x');
+    const err = new Error('round');
+    err.cause = new Error('and round', { cause: err });
+    assert.match(errorText(err), /^round: and round/);
+  });
 });
 
 describe('mergeEvent', () => {
@@ -58,6 +262,13 @@ describe('mergeEvent', () => {
     e = mergeEvent(e, { id: 'r', phase: 'response', ts: 100, status: 200, ttfbMs: 40 });
     assert.equal(e.state, 'done');
     assert.equal(e.ts, 900);
+  });
+
+  it('takes the real end of a call given up on', () => {
+    let e = mergeEvent(undefined, { id: 'r', phase: 'start', method: 'GET', url: 'http://x/' });
+    e = mergeEvent(e, { id: 'r', phase: 'end', status: 200, cancelled: true });
+    e = mergeEvent(e, { id: 'r', phase: 'end', status: 200, resBody: 'all of it' });
+    assert.deepEqual([e.state, e.cancelled, e.resBody], ['done', undefined, 'all of it']);
   });
 
   it('keeps the error state and ignores unknown keys', () => {
@@ -97,6 +308,24 @@ describe('JWTs', () => {
   });
 });
 
+describe('tokenTiming', () => {
+  const at = 1_000_000_000;
+  const seconds = (offset) => (at + offset) / 1000;
+
+  it('compares a token to the time of its call', () => {
+    assert.deepEqual(tokenTiming({ exp: seconds(-300_000) }, at), { bad: 'token expired', text: 'expired 5 min before this call' });
+    assert.deepEqual(tokenTiming({ exp: seconds(7_200_000) }, at), { text: 'valid for 2 h more at the time of this call' });
+    assert.equal(tokenTiming({ nbf: seconds(600_000) }, at).bad, 'token not valid yet');
+    assert.equal(tokenTiming({ sub: 'u1' }, at), null);
+  });
+
+  it('allows for clocks that differ a little, and for an exp that means never', () => {
+    assert.equal(tokenTiming({ nbf: seconds(5000), exp: seconds(60_000) }, at).bad, undefined);
+    assert.equal(tokenTiming({ exp: 2 ** 63 }, at), null);
+    assert.equal(claimTime({ exp: 'soon' }, 'exp'), undefined);
+  });
+});
+
 describe('inboundKind', () => {
   const inbound = (url, reqHeaders = {}) => ({ source: 'inbound', url, reqHeaders });
   it('tells Next.js request kinds apart', () => {
@@ -129,12 +358,34 @@ describe('GraphQL', () => {
       graphqlOperations({ method: 'GET', url: 'https://api.test/graphql?query=query%20Q%20%7Ba%7D' }),
       ['query Q']
     );
+    const persisted = encodeURIComponent('{"persistedQuery":{"version":1,"sha256Hash":"x"}}');
+    assert.deepEqual(
+      graphqlOperations({ method: 'GET', url: `https://api.test/graphql?operationName=GetUser&extensions=${persisted}` }),
+      ['query GetUser']
+    );
+    assert.deepEqual(
+      graphqlOperations({ ...post({}), reqBody: 'mutation Save { save }', reqHeaders: { 'content-type': 'application/graphql; charset=utf-8' } }),
+      ['mutation Save']
+    );
   });
 
   it('leaves other calls alone', () => {
     assert.equal(graphqlOperations(post({ query: 42 })), undefined);
     assert.equal(graphqlOperations(post({ search: 'query' })), undefined);
     assert.equal(graphqlOperations({ method: 'GET', url: 'https://api.test/search?q=x' }), undefined);
+    assert.equal(graphqlOperations({ method: 'GET', url: 'https://api.test/search?query=shoes&extensions=no' }), undefined);
+    // Other APIs have a "query" as well: SQL, PromQL, search words.
+    for (const query of ['SELECT * FROM users', '{job="api"}', '{ job =~ "a|b" }', 'sum(rate(http_requests[5m]))', 'query performance tips']) {
+      assert.equal(graphqlOperations(post({ query })), undefined, query);
+    }
+    for (const query of ['{ me }', '{me{id}}', '{ a b }', '{a,b}', '{ ...F }', '{ user(id: 1) { id } }', '{ alias: me { id } }']) {
+      assert.deepEqual(graphqlOperations(post([null, { query }])), ['query (anonymous)'], query);
+    }
+  });
+
+  it('is not fooled by comments and strings', () => {
+    const doc = '# mutation Old { x }\nquery Load { find(text: "mutation Fake {") { id } }';
+    assert.deepEqual(graphqlOperations(post({ query: doc })), ['query Load']);
   });
 
   it('reads the errors a 200 hides', () => {
@@ -163,16 +414,27 @@ describe('hostStats', () => {
   });
 });
 
+describe('hostStats and mocks', () => {
+  it('leaves out calls a rule answered, and counts those it only delayed', () => {
+    const call = (mockAction) => ({ source: 'http', url: 'http://a.test/', state: 'done', status: 200, durationMs: 1, resBodySize: 10, mockAction });
+    const [stats] = hostStats([call(), call('delay'), call('response'), call('fail')]);
+    assert.deepEqual([stats.calls, stats.bytes], [2, 20]);
+  });
+});
+
 describe('ChunkTimeline', () => {
-  it('merges a long stream down and keeps its first piece', () => {
+  it('merges a long stream down, keeps its first piece and counts them all', () => {
     const t = new ChunkTimeline(Date.now());
     t.add(5);
-    assert.equal(t.value(), undefined, 'one piece is no timeline');
-    for (let i = 0; i < 1000; i++) t.add(1);
-    const points = t.value();
+    assert.deepEqual(t.fields(), {}, 'one piece is no timeline');
+    t.add(1);
+    assert.equal(t.fields().resPieces, undefined, 'nothing was merged yet');
+    for (let i = 0; i < 999; i++) t.add(1);
+    const { resChunks: points, resPieces } = t.fields();
     assert.ok(points.length <= 200, `${points.length} points`);
     assert.equal(points[0][1], 5);
     assert.equal(points.reduce((sum, [, bytes]) => sum + bytes, 0), 1005);
+    assert.equal(resPieces, 1001);
   });
 });
 
@@ -185,7 +447,19 @@ describe('entrySize', () => {
 });
 
 describe('quoting', () => {
-  const { quoteNodeOption, quoteWindowsArg } = require(path.join(ROOT, 'dist', 'quote.js'));
+  const { quoteNodeOption, quoteWindowsArg, takeRequires } = require(path.join(ROOT, 'dist', 'quote.js'));
+
+  it('takes the --require modules out of NODE_OPTIONS', () => {
+    const given = `--inspect -r ./a.js --require="C:\\\\my app\\\\b.js" --title=x --require ${quoteNodeOption('/c "d"')} --require-module`;
+    const { rest, modules } = takeRequires(given);
+    assert.deepEqual(modules, ['./a.js', 'C:\\my app\\b.js', '/c "d"']);
+    assert.deepEqual(rest.split(/\s+/), ['--inspect', '--title=x', '--require-module']);
+    assert.deepEqual(takeRequires(''), { rest: '', modules: [] });
+    // Inside of quotes it is a part of something else.
+    assert.deepEqual(takeRequires('--title="a -r b" -r ./x.js'), { rest: '--title="a -r b"', modules: ['./x.js'] });
+    assert.deepEqual(takeRequires('--title="a \\" -r b"'), { rest: '--title="a \\" -r b"', modules: [] });
+    assert.deepEqual(takeRequires('-r a.js -r b.js', (name) => name === 'b.js'), { rest: '-r a.js', modules: ['b.js'] });
+  });
 
   it('escapes backslashes and quotes for NODE_OPTIONS', () => {
     assert.equal(quoteNodeOption('C:\\Users\\me\\preload.js'), '"C:\\\\Users\\\\me\\\\preload.js"');
@@ -206,10 +480,6 @@ describe('quoting', () => {
     it(`windows arg: ${label}`, () => assert.equal(quoteWindowsArg(input), expected));
   }
 });
-
-const { mockMatches, normalizeMockRule, normalizeMockRules, callSteps, callKey, startedAt } = require(
-  path.join(ROOT, 'dist', 'protocol.js')
-);
 
 describe('mock rule matching', () => {
   const rule = (over) => ({ id: 'r', enabled: true, method: '', url: '/users', ...over });
@@ -233,6 +503,14 @@ describe('mock rule matching', () => {
     assert.equal(mockMatches(rule({ url: '*/users' }), 'GET', 'https://api.test/users/1'), false);
   });
 
+  it('takes the url literally with exact', () => {
+    const exact = rule({ url: 'https://api.test/users/1?q=*', exact: true });
+    assert.equal(mockMatches(exact, 'GET', 'https://api.test/users/1?q=*'), true);
+    assert.equal(mockMatches(exact, 'GET', 'https://api.test/users/1?q=x'), false);
+    assert.equal(mockMatches(exact, 'GET', 'https://api.test/users/1?q=*&p=2'), false);
+    assert.equal(normalizeMockRule({ url: '/x', exact: true }, 'a').exact, true);
+  });
+
   it('normalizes rules and reports the first bad one', () => {
     const r = normalizeMockRule({ url: ' /x ', method: 'post', response: { body: [1] } }, 'm9');
     assert.deepEqual(r, {
@@ -248,6 +526,38 @@ describe('mock rule matching', () => {
       normalizeMockRules([{ id: 'a', url: '/a' }, { id: 'a', url: '/b' }]).map((x) => x.id),
       ['a', 'a-']
     );
+    // A rule added above the others doesn't take the name of one of them.
+    assert.deepEqual(
+      normalizeMockRules([{ url: '/new' }, { id: 'm1', url: '/a' }, { id: 'm2', url: '/b' }, { url: '/c' }]).map((x) => x.id),
+      ['m3', 'm1', 'm2', 'm4']
+    );
+  });
+
+  it('says what is wrong with a rule, rather than leave it out', () => {
+    const wrong = [
+      [{ status: 503 }, /^"status" is not a field of a rule: use response\.status$/],
+      [{ body: 'x' }, /use response\.body$/],
+      [{ delay: 5 }, /use delayMs$/],
+      [{ method: ['GET'] }, /^method must be a string$/],
+      [{ enabled: 'false' }, /^enabled must be true or false$/],
+      [{ exact: 1 }, /^exact must be true or false$/],
+      [{ delayMs: 'soon' }, /^delayMs must be a number between 0 and 120000$/],
+      [{ response: { statusCode: 500 } }, /^response has no field "statusCode": it takes status, headers, body/],
+      [{ response: { headers: { a: { b: 1 } } } }, /^header "a" must be a string$/],
+      [{ respons: { status: 500 } }, /^the rule does nothing: .* "respons" is not a field$/],
+    ];
+    for (const [fields, error] of wrong) assert.match(normalizeMockRule({ url: '/x', ...fields }, 'a'), error);
+    const rule = (fields) => normalizeMockRule({ url: '/x', ...fields }, 'a');
+    assert.equal(rule({ delayMs: '500' }).delayMs, 500);
+    assert.equal(rule({ response: { status: '404' } }).response.status, 404);
+    // One without an effect lets some calls through ahead of a rule for all; a note in one harms nobody.
+    assert.equal(rule({}).id, 'a');
+    assert.equal(rule({ comment: 'x', fail: 'down' }).fail, 'down');
+  });
+
+  it('takes several cookies', () => {
+    const { response } = normalizeMockRule({ url: '/x', response: { headers: { 'Set-Cookie': ['a=1', 'b=2'], 'x-l': ['1', '2'] } } }, 'a');
+    assert.deepEqual(response.headers, { 'set-cookie': ['a=1', 'b=2'], 'x-l': '1, 2' });
   });
 });
 
@@ -270,8 +580,9 @@ describe('call trees', () => {
     // Seen on loaded machines: three calls in a row, each recorded as ending
     // after the next one started.
     assert.equal(callSteps([call(4, 148), call(144, 27), call(168, 6)]), 3);
-    assert.equal(callSteps([call(20, 1473), call(1309, 563), call(1810, 292)]), 3);
     assert.equal(callSteps([call(1, 151), call(145, 31), call(167, 26)]), 3);
+    // Overlapping for longer than that is running side by side.
+    assert.equal(callSteps([call(20, 1473), call(1309, 563), call(1810, 292)]), 1);
     // Parallel calls start together, however long they take.
     assert.equal(callSteps([call(0, 1000), call(5, 400), call(8, 990)]), 1);
     assert.equal(callSteps([call(0, 75), call(40, 9)]), 1);
@@ -283,5 +594,8 @@ describe('call trees', () => {
     const b = callKey({ method: 'POST', url: 'https://x/graphql', reqBody: '{"q":2}' });
     assert.notEqual(a, b);
     assert.equal(a, callKey({ method: 'POST', url: 'https://x/graphql', reqBody: '{"q":1}' }));
+    // Of a long body only the first part is kept.
+    const cut = (reqBodySize) => callKey({ method: 'POST', url: 'https://x/', reqBody: 'same', reqBodySize });
+    assert.notEqual(cut(5000), cut(5001));
   });
 });

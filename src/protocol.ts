@@ -34,16 +34,33 @@ export interface NetbridgeEvent {
   parentId?: string;
   /** The mock rule that answered (or delayed, or failed) this call. */
   mocked?: string;
+  /** What that rule did. After a `delay` the answer is the real backend's. */
+  mockAction?: MockAction;
   reqHeaders?: Record<string, string>;
   reqBody?: string;
   reqBodyEncoding?: BodyEncoding;
   reqBodyTruncated?: boolean;
+  /** Bytes the whole body had, when only its beginning was kept. */
+  reqBodySize?: number;
+  /** The charset the text of the body was in, when that wasn't UTF-8. */
+  reqBodyCharset?: string;
   status?: number;
   statusText?: string;
+  /** The requests a followed redirect took, the answered one last (fetch only). */
+  hops?: Hop[];
   resHeaders?: Record<string, string>;
   resBody?: string;
   resBodyEncoding?: BodyEncoding;
   resBodyTruncated?: boolean;
+  /**
+   * Bytes the whole body had, when only its beginning was kept: as received,
+   * so the compressed ones for a compressed body over http.
+   */
+  resBodySize?: number;
+  /** Like `reqBodyCharset`. */
+  resBodyCharset?: string;
+  /** The app stopped reading before the body ended: `resBody` is what had arrived. */
+  cancelled?: boolean;
   durationMs?: number;
   /** Time to first byte: ms from the start until the response headers arrived. */
   ttfbMs?: number;
@@ -53,11 +70,32 @@ export interface NetbridgeEvent {
    * that came in more than one piece; long streams are merged down to 200.
    */
   resChunks?: [number, number][];
+  /** How many pieces there were, when `resChunks` holds merged ones. */
+  resPieces?: number;
   /** JWTs in the request headers, decoded at capture (before redaction). */
   reqTokens?: DecodedToken[];
   /** For an inbound Next.js server action: which one, from the app's build manifest. */
   serverAction?: ServerAction;
   error?: string;
+}
+
+/** One request of a redirect chain. */
+export interface Hop {
+  method: string;
+  url: string;
+  status?: number;
+}
+
+export type MockAction = 'response' | 'fail' | 'delay';
+
+/**
+ * How a call ends when its process does. One that got an answer keeps it,
+ * with as much of the body as had arrived.
+ */
+export function processEnded(call: { status?: number }): Pick<NetbridgeEvent, 'phase' | 'error' | 'cancelled'> {
+  return call.status === undefined
+    ? { phase: 'error', error: 'the process ended before a response came' }
+    : { phase: 'end', cancelled: true };
 }
 
 /** A Next.js server action: its id, and its export name and file when the build manifest has them. */
@@ -97,12 +135,39 @@ export interface Health {
   app: 'netbridge';
   version: string;
   requests: number;
+  /** The collector's clock, in ms: that of a browser on another machine can differ. */
+  now: number;
   /** Ports the captured app processes listen on; tells collectors apart. */
   ports?: number[];
+  /** Where netbridge was started, and the command it runs. */
+  cwd?: string;
+  command?: string;
 }
+
+/** The first port the collector tries, and how many it goes through. */
+export const DEFAULT_PORT = 4499;
+export const PORT_RANGE = 20;
 
 /** Header values the capture layer hides are replaced with this literal. */
 export const REDACTED = '«redacted»';
+
+/** Whether the capture layer hid something in one of these headers. */
+export function hasRedacted(headers: Record<string, string> = {}): boolean {
+  return Object.values(headers).some((value) => value.includes(REDACTED));
+}
+
+const CHARSET = /(\bcharset=["']?)([\w-]+)/i;
+
+/** The charset a content-type names, when that isn't UTF-8. */
+export function otherCharset(contentType = ''): string | undefined {
+  const name = CHARSET.exec(contentType)?.[2];
+  return name && !/^utf-?8$/i.test(name) ? name : undefined;
+}
+
+/** The content-type of the same text in UTF-8. */
+export function asUtf8(contentType: string): string {
+  return contentType.replace(CHARSET, '$1utf-8');
+}
 
 /** Most requests the collector (and the UI) keep; the oldest go first. */
 export const MAX_ENTRIES = 4000;
@@ -126,19 +191,27 @@ const EVENT_FIELDS: readonly (keyof Entry)[] = [
   'replayOf',
   'parentId',
   'mocked',
+  'mockAction',
   'reqHeaders',
   'reqBody',
   'reqBodyEncoding',
   'reqBodyTruncated',
+  'reqBodySize',
+  'reqBodyCharset',
   'status',
   'statusText',
+  'hops',
   'resHeaders',
   'resBody',
   'resBodyEncoding',
   'resBodyTruncated',
+  'resBodySize',
+  'resBodyCharset',
+  'cancelled',
   'durationMs',
   'ttfbMs',
   'resChunks',
+  'resPieces',
   'reqTokens',
   'serverAction',
   'error',
@@ -155,16 +228,67 @@ export function mergeEvent<T extends { id: string; state?: EntryState }>(
   event: Partial<NetbridgeEvent> & { id: string }
 ): T {
   const target = (existing ?? { id: event.id }) as T;
+  const settled = target.state === 'done' || target.state === 'error';
   // A `response` event that lands after the end adds nothing new.
-  if (event.phase === 'response' && (target.state === 'done' || target.state === 'error')) return target;
+  if (event.phase === 'response' && settled) return target;
   const fields = target as unknown as Record<string, unknown>;
+  // A call given up on (its process seemed gone) that ended well after all.
+  if (event.phase === 'end') {
+    delete fields.error;
+    delete fields.cancelled;
+  }
   for (const key of EVENT_FIELDS) {
     const value = event[key as keyof NetbridgeEvent];
-    if (value !== undefined) fields[key] = value;
+    // A start that lands after the end must not move the entry back in time.
+    if (value === undefined || (settled && key === 'ts' && event.phase === 'start')) continue;
+    fields[key] = value;
   }
   target.state =
     event.phase === 'error' ? 'error' : event.phase === 'end' ? 'done' : target.state || 'pending';
   return target;
+}
+
+/** Bytes a string takes in UTF-8, without encoding it. */
+export function utf8Length(s: string): number {
+  let bytes = s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) continue;
+    if (c < 0x800) {
+      bytes += 1;
+      continue;
+    }
+    bytes += 2;
+    // A surrogate pair is two units and four bytes.
+    if ((c & 0xfc00) === 0xd800 && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) i++;
+  }
+  return bytes;
+}
+
+/** Bytes in a captured body as stored: decoded, and cut at the limit. */
+export function storedBytes(body: string | undefined, encoding?: BodyEncoding): number {
+  if (!body) return 0;
+  if (encoding !== 'base64') return utf8Length(body);
+  return Math.floor((body.length * 3) / 4) - (body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0);
+}
+
+type Sized = { resBody?: string; resBodyEncoding?: BodyEncoding; resBodySize?: number };
+
+/**
+ * Bytes a response body had. A cut body that was compressed on the wire has
+ * only its compressed size on record, which can be less than what was kept.
+ */
+export function responseSize(e: Sized): number {
+  return Math.max(storedBytes(e.resBody, e.resBodyEncoding), e.resBodySize ?? 0);
+}
+
+/** Why one side of an entry has no body to show. */
+export function noBody(e: Partial<Entry>, side: 'request' | 'response'): string {
+  if (e.source === 'inbound') return '(not captured: netbridge keeps no bodies of inbound requests)';
+  if (side === 'response' && e.state === 'pending') return '(not here yet)';
+  // undici before version 7 doesn't hand bodies out.
+  const declared = Number((side === 'request' ? e.reqHeaders : e.resHeaders)?.['content-length']) > 0;
+  return declared && !(side === 'response' && e.method === 'HEAD') ? '(not captured)' : '(none)';
 }
 
 /** An entry without its headers and bodies: what lists and the overlay need. */
@@ -184,9 +308,12 @@ export type EntrySummary = Pick<
   | 'error'
   | 'parentId'
   | 'mocked'
+  | 'mockAction'
   | 'replayOf'
   | 'serverAction'
+  | 'cancelled'
 > & {
+  /** Bytes the response body had, see responseSize(). */
   resBodySize?: number;
   /** See callKey(). */
   key: string;
@@ -214,11 +341,12 @@ export function summarize(e: Entry): EntrySummary {
     error: e.error,
     parentId: e.parentId,
     mocked: e.mocked,
+    mockAction: e.mockAction,
     replayOf: e.replayOf,
+    cancelled: e.cancelled,
     kind: inboundKind(e),
     serverAction: e.serverAction,
-    resBodySize:
-      e.resBody == null ? undefined : e.resBodyEncoding === 'base64' ? Math.floor((e.resBody.length * 3) / 4) : e.resBody.length,
+    resBodySize: e.resBody == null && e.resBodySize == null ? undefined : responseSize(e),
     key: callKey(e),
     ...graphqlFields(e),
   };
@@ -249,7 +377,8 @@ export function entrySize(e: Partial<Entry>): number {
 /** A canned response. */
 export interface MockResponse {
   status: number;
-  headers?: Record<string, string>;
+  /** A list only for `set-cookie`, the one header that can't be joined. */
+  headers?: Record<string, string | string[]>;
   body?: string;
   bodyEncoding?: BodyEncoding;
 }
@@ -266,6 +395,8 @@ export interface MockRule {
   method: string;
   /** A url substring, or a pattern where `*` matches anything. */
   url: string;
+  /** `url` is the whole url, character for character. */
+  exact?: boolean;
   delayMs?: number;
   response?: MockResponse;
   /** Error message for a simulated network failure. */
@@ -286,12 +417,21 @@ function urlPattern(pattern: string): RegExp {
   return re;
 }
 
-/** True when `rule` applies to a call. Patterns without `*` match a substring. */
+/**
+ * True when `rule` applies to a call. A pattern without `*` matches a
+ * substring, unless the rule is `exact`.
+ */
 export function mockMatches(rule: MockRule, method: string, url: string): boolean {
   if (!rule.enabled || !rule.url) return false;
   if (rule.method && rule.method !== method.toUpperCase()) return false;
+  if (rule.exact) return url === rule.url;
   if (!rule.url.includes('*')) return url.toLowerCase().includes(rule.url.toLowerCase());
   return urlPattern(rule.url).test(url);
+}
+
+/** What a rule does to the calls it matches. */
+export function mockAction(rule: MockRule): MockAction {
+  return rule.fail ? 'fail' : rule.response ? 'response' : 'delay';
 }
 
 /** The first enabled rule that applies to a call. */
@@ -302,6 +442,38 @@ export function findMock(rules: readonly MockRule[], method: string, url: string
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const FRAMING_HEADERS = new Set(['content-length', 'content-encoding', 'transfer-encoding', 'connection', 'keep-alive']);
+const RULE_FIELDS = new Set(['id', 'enabled', 'method', 'url', 'exact', 'delayMs', 'response', 'fail']);
+const RESPONSE_FIELDS = new Set(['status', 'headers', 'body', 'bodyEncoding']);
+/** What gets written next to the url by mistake, and where it belongs. */
+const MISPLACED: Record<string, string> = { status: 'response.status', headers: 'response.headers', body: 'response.body', delay: 'delayMs' };
+
+/** A number, also one written as a string; NaN for anything else. */
+function numberFrom(value: unknown): number {
+  if (typeof value === 'string' && value.trim()) return Number(value);
+  return typeof value === 'number' ? value : Number.NaN;
+}
+
+/** The headers of a mocked response, checked; a string is an error message. */
+function mockHeaders(raw: unknown): Record<string, string | string[]> | string {
+  const headers: Record<string, string | string[]> = {};
+  if (raw == null) return headers;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return 'response.headers must be an object';
+  for (const [k, v] of Object.entries(raw)) {
+    if (!HEADER_NAME.test(k)) return `invalid header name: ${JSON.stringify(k)}`;
+    const values: unknown[] = Array.isArray(v) ? v : [v];
+    if (values.some((x) => x === null || typeof x === 'object')) return `header ${JSON.stringify(k)} must be a string`;
+    const texts = values.map(String);
+    // What Node and fetch accept in a header value: tab, printable ASCII and
+    // Latin-1. Anything else would throw when sent.
+    if (texts.some((text) => /[^\t\x20-\x7e\x80-\xff]/.test(text))) return `invalid header value for ${JSON.stringify(k)}`;
+    // The body is stored decoded and sent as is: framing headers copied from
+    // a captured response would describe bytes that aren't sent.
+    const name = k.toLowerCase();
+    if (FRAMING_HEADERS.has(name)) continue;
+    headers[name] = name === 'set-cookie' && texts.length > 1 ? texts : texts.join(', ');
+  }
+  return headers;
+}
 
 /**
  * Validate a rule as written in a mocks file or sent to the API. Missing
@@ -311,9 +483,16 @@ const FRAMING_HEADERS = new Set(['content-length', 'content-encoding', 'transfer
 export function normalizeMockRule(raw: unknown, fallbackId: string): MockRule | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'a rule must be an object';
   const r = raw as Record<string, unknown>;
+  for (const [field, place] of Object.entries(MISPLACED)) {
+    if (r[field] !== undefined) return `"${field}" is not a field of a rule: use ${place}`;
+  }
   const url = typeof r.url === 'string' ? r.url.trim() : '';
   if (!url) return 'url is required (a substring, or a pattern with *)';
-  const method = typeof r.method === 'string' ? r.method.trim().toUpperCase() : '';
+  if (r.method != null && typeof r.method !== 'string') return 'method must be a string';
+  for (const flag of ['enabled', 'exact']) {
+    if (r[flag] != null && typeof r[flag] !== 'boolean') return `${flag} must be true or false`;
+  }
+  const method = (r.method ?? '').trim().toUpperCase();
   if (method && method !== '*' && !/^[A-Z][A-Z-]*$/.test(method)) return `invalid method: ${method}`;
   const rule: MockRule = {
     id: typeof r.id === 'string' && r.id.trim() ? r.id.trim() : fallbackId,
@@ -321,9 +500,10 @@ export function normalizeMockRule(raw: unknown, fallbackId: string): MockRule | 
     method: method === '*' ? '' : method,
     url,
   };
+  if (r.exact === true) rule.exact = true;
   if (r.delayMs != null) {
-    const ms = Number(r.delayMs);
-    if (!Number.isFinite(ms) || ms < 0 || ms > 120_000) return 'delayMs must be between 0 and 120000';
+    const ms = numberFrom(r.delayMs);
+    if (!(ms >= 0 && ms <= 120_000)) return 'delayMs must be a number between 0 and 120000';
     if (ms > 0) rule.delayMs = Math.round(ms);
   }
   if (r.fail != null && r.fail !== false) {
@@ -333,23 +513,12 @@ export function normalizeMockRule(raw: unknown, fallbackId: string): MockRule | 
     if (rule.fail) return 'a rule either responds or fails, not both';
     const res = r.response as Record<string, unknown>;
     if (typeof res !== 'object' || Array.isArray(res)) return 'response must be an object';
-    const status = Number(res.status ?? 200);
+    const odd = Object.keys(res).find((field) => !RESPONSE_FIELDS.has(field));
+    if (odd) return `response has no field "${odd}": it takes ${[...RESPONSE_FIELDS].join(', ')}`;
+    const status = res.status == null ? 200 : numberFrom(res.status);
     if (!Number.isInteger(status) || status < 200 || status > 599) return 'response.status must be 200–599';
-    const headers: Record<string, string> = {};
-    if (res.headers != null) {
-      if (typeof res.headers !== 'object' || Array.isArray(res.headers)) return 'response.headers must be an object';
-      for (const [k, v] of Object.entries(res.headers as Record<string, unknown>)) {
-        if (!HEADER_NAME.test(k)) return `invalid header name: ${JSON.stringify(k)}`;
-        const value = String(v);
-        // What Node and fetch accept in a header value: tab, printable
-        // ASCII and Latin-1. Anything else would throw when sent.
-        if (/[^\t\x20-\x7e\x80-\xff]/.test(value)) return `invalid header value for ${JSON.stringify(k)}`;
-        // The body is stored decoded and sent as is: framing headers copied
-        // from a captured response would describe bytes that aren't sent.
-        if (FRAMING_HEADERS.has(k.toLowerCase())) continue;
-        headers[k.toLowerCase()] = value;
-      }
-    }
+    const headers = mockHeaders(res.headers);
+    if (typeof headers === 'string') return headers;
     let body: string | undefined;
     if (res.body != null) {
       // A JSON value is written as a string of JSON: the file stays readable.
@@ -362,6 +531,12 @@ export function normalizeMockRule(raw: unknown, fallbackId: string): MockRule | 
       if (res.bodyEncoding === 'base64') rule.response.bodyEncoding = 'base64';
     }
   }
+  // Letting some calls through, ahead of a rule for all of them, is a use of
+  // its own. A misspelt field is not.
+  const odd = Object.keys(r).find((field) => !RULE_FIELDS.has(field));
+  if (odd && mockAction(rule) === 'delay' && !rule.delayMs) {
+    return `the rule does nothing: it has no response, fail or delayMs, and "${odd}" is not a field`;
+  }
   return rule;
 }
 
@@ -370,8 +545,12 @@ export function normalizeMockRules(raw: unknown): MockRule[] | string {
   if (!Array.isArray(raw)) return 'mock rules must be a JSON array';
   const out: MockRule[] = [];
   const ids = new Set<string>();
+  // Those written down stay with their rules, whatever is added above them.
+  const given = new Set(raw.map((r) => (typeof r?.id === 'string' ? r.id.trim() : '')));
   for (let i = 0; i < raw.length; i++) {
-    const rule = normalizeMockRule(raw[i], `m${i + 1}`);
+    let n = i + 1;
+    while (given.has(`m${n}`) || ids.has(`m${n}`)) n += 1;
+    const rule = normalizeMockRule(raw[i], `m${n}`);
     if (typeof rule === 'string') return `rule ${i + 1}: ${rule}`;
     while (ids.has(rule.id)) rule.id += '-';
     ids.add(rule.id);
@@ -396,10 +575,11 @@ function fingerprint(text: string): string {
 
 /**
  * What makes two calls the same call: method, url and request body. The body
- * counts, so GraphQL-style POSTs to one endpoint aren't all "duplicates".
+ * counts, so GraphQL-style POSTs to one endpoint aren't all "duplicates". Of
+ * one that was cut (a long prompt) the length counts too.
  */
-export function callKey(e: Pick<Entry, 'method' | 'url'> & { reqBody?: string }): string {
-  return `${e.method} ${e.url}${e.reqBody ? ` #${fingerprint(e.reqBody)}` : ''}`;
+export function callKey(e: Pick<Entry, 'method' | 'url'> & { reqBody?: string; reqBodySize?: number }): string {
+  return `${e.method} ${e.url}${e.reqBody ? ` #${fingerprint(e.reqBody)}${e.reqBodySize ? `/${e.reqBodySize}` : ''}` : ''}`;
 }
 
 /** How many times each call key occurs, for keys that occur more than once. */
@@ -420,14 +600,12 @@ export function startedAt(e: Pick<Entry, 'ts' | 'durationMs' | 'state'>): number
 
 /**
  * How far a call may seem to overlap the next one and still count as having
- * come first. Its recorded end trails the moment the app got the body (the
- * capture reads its own copy, and the app may start its next call first): a
- * few ms, growing to about a tenth of the call on a loaded machine. Calls
- * that really run in parallel start together, within the first half of the
- * shorter one, so the window stays within the second half of a short call.
+ * come first: both times are whole ms, and calls through undici's channels
+ * are seen to end a little after the app had the body. Kept short, or calls
+ * that did run side by side would be reported as a waterfall.
  */
 function stepSlack(durationMs: number): number {
-  return Math.max(2, durationMs * 0.25, Math.min(10, durationMs * 0.5));
+  return Math.min(20, Math.max(2, durationMs * 0.5));
 }
 
 /**
@@ -503,52 +681,114 @@ export function tokensInHeaders(headers: Record<string, unknown> | undefined | n
   return out.length ? out : undefined;
 }
 
-/** Seconds-since-epoch claim (`exp`, `iat`, `nbf`) as ms, when it is a number. */
+/** The furthest from 1970 a Date can get, in ms. */
+const MAX_DATE = 8.64e15;
+
+/**
+ * Seconds-since-epoch claim (`exp`, `iat`, `nbf`) as ms. Undefined unless it
+ * is a time a Date can hold: some issuers write "never" as 2^63 - 1.
+ */
 export function claimTime(claims: Record<string, unknown>, name: 'exp' | 'iat' | 'nbf'): number | undefined {
   const v = claims[name];
-  return typeof v === 'number' && Number.isFinite(v) ? v * 1000 : undefined;
+  return typeof v === 'number' && Math.abs(v * 1000) <= MAX_DATE ? v * 1000 : undefined;
+}
+
+export interface TokenTiming {
+  /** What was wrong with the token at the time of the call, if anything. */
+  bad?: 'token expired' | 'token not valid yet';
+  text: string;
+}
+
+/** Clocks of an issuer and its users differ a little, and servers allow for it. */
+const TOKEN_LEEWAY_MS = 60_000;
+
+function roughly(ms: number): string {
+  const s = Math.round(Math.abs(ms) / 1000);
+  if (s < 90) return `${s} s`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m} min`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
+}
+
+/** A token's validity at `at`, the time of the call; null when it has no say on it. */
+export function tokenTiming(claims: Record<string, unknown>, at: number): TokenTiming | null {
+  const exp = claimTime(claims, 'exp');
+  const nbf = claimTime(claims, 'nbf');
+  if (nbf != null && at < nbf - TOKEN_LEEWAY_MS) {
+    return { bad: 'token not valid yet', text: `not valid yet: starts ${roughly(nbf - at)} after this call` };
+  }
+  if (exp == null) return null;
+  return at >= exp
+    ? { bad: 'token expired', text: `expired ${roughly(at - exp)} before this call` }
+    : { text: `valid for ${roughly(exp - at)} more at the time of this call` };
 }
 
 // ---------------------------------------------------------------------------
 // GraphQL. Every operation goes to one url, so the list names calls by
 // their operation instead (`query GetUser`). Detection reads the request:
-// a JSON body with a `query` string (or a persisted query), or a GET with
-// `?query=`; a batch is an array of those.
+// a JSON body with a `query` string (or a persisted query), the same as the
+// parameters of a GET, or the bare document as `application/graphql`; a batch
+// is an array of the first.
 // ---------------------------------------------------------------------------
 
 type GraphqlRequest = { query?: unknown; operationName?: unknown; extensions?: unknown };
 
-function operationLabel(op: GraphqlRequest): string | null {
+/**
+ * How a GraphQL document starts: an operation, a fragment, or a bare
+ * selection. Plenty of APIs take a `query` that isn't one (search words, SQL,
+ * PromQL such as `{job="api"}`), so the field's name alone proves nothing.
+ */
+const GRAPHQL_START =
+  /^[\s,]*(?:(?:query|mutation|subscription)\b\s*(?:[_A-Za-z]\w*)?\s*[({@]|fragment\s+\w+\s+on\s+\w|\{\s*(?:\.\.\.|[_A-Za-z]\w*(?:\s*(?:[{(:@},]|\.\.\.)|\s+[_A-Za-z])))/;
+
+/** A GraphQL document without its comments and the contents of its strings. */
+function graphqlSkeleton(query: string): string {
+  return query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*/g, (m) => (m[0] === '#' ? '' : '""'));
+}
+
+/** `query GetUser` for one GraphQL operation, or null for JSON that isn't one. */
+export function graphqlLabel(op: GraphqlRequest): string | null {
   const query = typeof op.query === 'string' ? op.query : undefined;
   const persisted = !!(op.extensions as { persistedQuery?: unknown } | undefined)?.persistedQuery;
   if (!query && !(persisted && typeof op.operationName === 'string')) return null;
   const name = typeof op.operationName === 'string' && op.operationName ? op.operationName : undefined;
-  const doc = (query ?? '').replace(/#[^\n]*/g, '');
-  // The named operation's own keyword, else the document's first one.
+  const doc = graphqlSkeleton(query ?? '');
+  if (query && !GRAPHQL_START.test(doc)) return null;
+  // The named operation's own keyword, else the document's first one. A
+  // document that starts with a bare selection has neither.
   const def = name
-    ? new RegExp(`\\b(query|mutation|subscription)\\s+${name}\\b`).exec(doc)
-    : /\b(query|mutation|subscription)\b\s*([_A-Za-z]\w*)?/.exec(doc);
+    ? [...doc.matchAll(/\b(query|mutation|subscription)\s+([_A-Za-z]\w*)/g)].find((m) => m[2] === name)
+    : /^[\s,]*\{/.test(doc)
+      ? undefined
+      : /\b(query|mutation|subscription)\b\s*([_A-Za-z]\w*)?\s*[({@]/.exec(doc);
   const type = def?.[1] ?? 'query';
   const opName = name ?? def?.[2];
   return opName ? `${type} ${opName}` : `${type} (anonymous)`;
 }
 
+/** The requests a call may be made of, before a look at whether they are GraphQL. */
+function graphqlRequests(e: Parameters<typeof graphqlOperations>[0]): GraphqlRequest[] {
+  if (e.method === 'GET') {
+    if (!/[?&](?:query|extensions)=/.test(e.url)) return [];
+    const { query, operationName, extensions } = Object.fromEntries(new URL(e.url).searchParams);
+    return [{ query, operationName, extensions: extensions ? JSON.parse(extensions) : undefined }];
+  }
+  const body = e.reqBody;
+  if (body == null || e.reqBodyEncoding === 'base64') return [];
+  if (/^application\/graphql\s*(?:;|$)/i.test(e.reqHeaders?.['content-type'] ?? '')) return [{ query: body }];
+  if (!/"(query|persistedQuery)"/.test(body)) return [];
+  const parsed = JSON.parse(body) as GraphqlRequest | GraphqlRequest[];
+  return (Array.isArray(parsed) ? parsed : [parsed]).filter((op) => op && typeof op === 'object');
+}
+
 /** The GraphQL operations a call sent (`query GetUser`), or undefined for other calls. */
 export function graphqlOperations(
-  e: Pick<Entry, 'method' | 'url' | 'reqBody' | 'reqBodyEncoding'>
+  e: Pick<Entry, 'method' | 'url' | 'reqHeaders' | 'reqBody' | 'reqBodyEncoding'>
 ): string[] | undefined {
   try {
-    if (e.method === 'GET') {
-      if (!e.url.includes('query=')) return undefined;
-      const p = new URL(e.url).searchParams;
-      const label = operationLabel({ query: p.get('query') ?? undefined, operationName: p.get('operationName') ?? undefined });
-      return label ? [label] : undefined;
-    }
-    const body = e.reqBody;
-    if (body == null || e.reqBodyEncoding === 'base64' || !/"(query|persistedQuery)"/.test(body)) return undefined;
-    const parsed = JSON.parse(body) as GraphqlRequest | GraphqlRequest[];
-    const labels = (Array.isArray(parsed) ? parsed : [parsed])
-      .map((op) => (op && typeof op === 'object' ? operationLabel(op) : null))
+    const labels = graphqlRequests(e)
+      .map(graphqlLabel)
       .filter((l): l is string => l !== null);
     return labels.length ? labels : undefined;
   } catch {
@@ -614,17 +854,14 @@ export interface HostStats {
   p50?: number;
   p95?: number;
   max?: number;
-  /** Response bytes captured (decoded, so not always what the wire carried). */
+  /** Response bytes, see responseSize(). */
   bytes: number;
 }
 
-type StatsInput = Pick<Entry, 'source' | 'url' | 'state' | 'status' | 'durationMs'> & {
-  resBody?: string;
-  resBodyEncoding?: BodyEncoding;
-  resBodySize?: number;
-};
+type StatsInput = Pick<Entry, 'source' | 'url' | 'state' | 'status' | 'durationMs' | 'mockAction'> & Sized;
 
-function hostOf(url: string): string {
+/** Host and port of a url, without the port that is the default. */
+export function hostOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {
@@ -637,11 +874,15 @@ function rank(sorted: number[], p: number): number | undefined {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
-/** Outbound calls (not inbound requests or replays) grouped by host, busiest first. */
-export function hostStats(entries: readonly StatsInput[]): HostStats[] {
+/**
+ * Outbound calls grouped by host, busiest first. Inbound requests, replays
+ * and calls a mock rule answered are left out: they say nothing about a host.
+ */
+export function hostStats<T extends StatsInput>(entries: readonly T[], sizeOf: (e: T) => number = responseSize): HostStats[] {
   const groups = new Map<string, { stats: HostStats; durations: number[] }>();
   for (const e of entries) {
     if (e.source === 'inbound' || e.source === 'replay') continue;
+    if (e.mockAction === 'response' || e.mockAction === 'fail') continue;
     const host = hostOf(e.url);
     let g = groups.get(host);
     if (!g) {
@@ -652,9 +893,7 @@ export function hostStats(entries: readonly StatsInput[]): HostStats[] {
     if (e.state === 'pending') g.stats.pending += 1;
     else if (e.state === 'error' || (e.status ?? 0) >= 400) g.stats.failed += 1;
     if (e.state !== 'pending' && e.durationMs != null) g.durations.push(e.durationMs);
-    g.stats.bytes +=
-      e.resBodySize ??
-      (e.resBody == null ? 0 : e.resBodyEncoding === 'base64' ? Math.floor((e.resBody.length * 3) / 4) : e.resBody.length);
+    g.stats.bytes += sizeOf(e);
   }
   return [...groups.values()]
     .map(({ stats, durations }) => {

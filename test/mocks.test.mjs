@@ -44,6 +44,7 @@ describe('mock rules', () => {
       [{ url: '/x', response: { status: 200 }, fail: 'down' }, /responds or fails/],
       [{ url: '/x', response: { headers: { 'bad name': 'v' } } }, /header name/],
       [{ url: '/x', delayMs: -1 }, /delayMs/],
+      [{ url: '/x', status: 500 }, /use response\.status/],
     ]) {
       const res = await fetch(`${nb.base}/api/mocks`, json(rule));
       assert.equal(res.status, 400);
@@ -205,5 +206,118 @@ describe('--mocks file', () => {
     const { code } = await nb.exited;
     assert.equal(code, 1);
     assert.match(nb.output, /rule 1: url is required/);
+  });
+});
+
+/** Run a script under a file of rules; `check` gets what it printed as `[name] <JSON>` and the calls. */
+async function withRules(rules, script, check) {
+  const origin = await startOrigin();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-rules-'));
+  const file = path.join(dir, 'mocks.json');
+  fs.writeFileSync(file, JSON.stringify(rules));
+  const nb = await runCli({
+    args: ['--mocks', file],
+    // The script stays until it is stopped, so that its calls can be asked for.
+    command: [process.execPath, '-e', `setInterval(() => {}, 60_000); ${script}`],
+    env: { TARGET_ORIGIN: origin.url },
+  });
+  const printed = (name) =>
+    waitFor(() => new RegExp(`^\\[${name}\\] (.*)$`, 'm').exec(nb.output)?.[1], { label: `[${name}] in ${nb.output}` }).then(JSON.parse);
+  try {
+    await check(printed, nb);
+  } finally {
+    await nb.stop();
+    await origin.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** For scripts: one call over http; resolves with its answer, or the code of its error. */
+const VIA_HTTP = `
+  const http = require('http');
+  const viaHttp = (path, body) => new Promise((resolve) => {
+    const req = http.request(process.env.TARGET_ORIGIN + path, { method: body ? 'POST' : 'GET' }, (res) => {
+      const pieces = [];
+      res.on('data', (piece) => pieces.push(piece)).on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(pieces) }));
+    });
+    req.on('error', (err) => resolve(err.code));
+    req.end(body);
+  });
+`;
+
+describe('the answer of a rule', () => {
+  it('waits for the end of an upload, however large', async () => {
+    const script = `${VIA_HTTP}
+      (async () => {
+        const got = [];
+        for (let i = 0; i < 10; i++) got.push(await viaHttp('/upload', Buffer.alloc(3_000_000)));
+        console.log('[got] ' + JSON.stringify(got.map((answer) => answer.status ?? answer)));
+      })();
+    `;
+    await withRules([{ url: '/upload', response: { status: 201, body: 'made' } }], script, async (printed, nb) => {
+      assert.deepEqual(await printed('got'), Array(10).fill(201));
+      const [upload] = await nb.waitForRequests((l) => l.length === 10 && l.every(settled));
+      assert.deepEqual([upload.mocked, upload.reqBodySize], ['m1', 3_000_000]);
+    });
+  });
+
+  it('goes out in the charset its content-type names, and with all of its cookies', async () => {
+    const rule = {
+      url: '/sehir',
+      response: { headers: { 'content-type': 'text/html; charset=iso-8859-9', 'set-cookie': ['a=1; Path=/', 'b=2'] }, body: 'Şırnak' },
+    };
+    const script = `${VIA_HTTP}
+      (async () => {
+        const res = await fetch(process.env.TARGET_ORIGIN + '/sehir');
+        const cookies = [...res.headers].filter(([name]) => name === 'set-cookie').map(([, value]) => value);
+        const over = await viaHttp('/sehir');
+        console.log('[fetch] ' + JSON.stringify([Buffer.from(await res.arrayBuffer()).toString('latin1'), cookies]));
+        console.log('[http] ' + JSON.stringify([over.body.toString('latin1'), over.headers['set-cookie']]));
+      })();
+    `;
+    await withRules([rule], script, async (printed, nb) => {
+      const cookies = ['a=1; Path=/', 'b=2'];
+      const bytes = '\u00de\u00fdrnak'; // Ş and ı in ISO-8859-9
+      assert.deepEqual(await printed('http'), [bytes, cookies]);
+      assert.deepEqual(await printed('fetch'), [bytes, cookies]);
+      const list = await nb.waitForRequests((l) => l.length === 2 && l.every(settled));
+      for (const r of list) assert.deepEqual([r.resBody, r.resBodyCharset], ['Şırnak', 'iso-8859-9'], r.source);
+    });
+  });
+});
+
+describe('a rule that delays, and a caller that gives up', () => {
+  it('tells the app once', async () => {
+    // A second error, after once() is done listening, would crash it.
+    const script = `
+      const { once } = require('events');
+      process.on('uncaughtException', (err) => console.log('[crash] ' + JSON.stringify(err.message)));
+      const req = require('http').get(process.env.TARGET_ORIGIN + '/json', { signal: AbortSignal.timeout(100) });
+      once(req, 'response').catch((err) => setTimeout(() => console.log('[gave up] ' + JSON.stringify(err.name)), 600));
+    `;
+    await withRules([{ url: '/json', delayMs: 300 }], script, async (printed, nb) => {
+      assert.equal(await printed('gave up'), 'AbortError');
+      assert.doesNotMatch(nb.output, /\[crash\]/);
+    });
+  });
+
+  it('ends the call at once, with the error the app knows', async () => {
+    const script = `
+      const url = process.env.TARGET_ORIGIN;
+      const started = Date.now();
+      const viaFetch = (path) => fetch(url + path, { signal: AbortSignal.timeout(300) }).then(() => 'answered', (err) => err.name);
+      const viaHttp = (path) => new Promise((resolve) => {
+        const req = require('http').get(url + path, () => resolve('answered'));
+        req.setTimeout(300, () => req.destroy(new Error('gave up')));
+        req.on('error', (err) => resolve(err.message));
+      });
+      Promise.all([viaFetch('/json'), viaFetch('/down'), viaHttp('/json'), viaHttp('/down')])
+        .then((ends) => console.log('[ends] ' + JSON.stringify([...ends, Date.now() - started < 3000])));
+    `;
+    await withRules([{ url: '/json', delayMs: 5000 }, { url: '/down', delayMs: 5000, fail: 'down' }], script, async (printed, nb) => {
+      const list = await nb.waitForRequests((l) => l.length === 4 && l.every(settled), 'four calls');
+      assert.deepEqual(await printed('ends'), ['TimeoutError', 'TimeoutError', 'gave up', 'gave up', true]);
+      for (const r of list) assert.deepEqual([r.state, r.status], ['error', undefined], `${r.source} ${r.url}`);
+    });
   });
 });

@@ -15,6 +15,22 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
 };
 
+/**
+ * Who may show the UI in a frame: local pages, the DevTools panel and editors.
+ * Any other site could lay it, invisible, over a button of its own and have
+ * the developer click "resend". The overlay (overlay.html) is meant to be
+ * framed, and holds nothing to click but a link.
+ */
+const FRAME_ANCESTORS = [
+  "'self'",
+  'http://localhost:*',
+  'http://127.0.0.1:*',
+  'chrome-extension:',
+  'devtools:',
+  'vscode-webview:',
+  'vscode-file:',
+].join(' ');
+
 /** Serve a file from the UI build; false when there is no such file. */
 export function serveStatic(urlPath: string, res: http.ServerResponse): boolean {
   const clean = urlPath.split('?')[0];
@@ -30,7 +46,12 @@ export function serveStatic(urlPath: string, res: http.ServerResponse): boolean 
     return false;
   }
   const ext = path.extname(file).toLowerCase();
-  res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream' });
+  // Asked by the file's type: some disks have it under /Index.HTML, too.
+  const guarded = ext === '.html' && path.basename(file).toLowerCase() !== 'overlay.html';
+  res.writeHead(200, {
+    'content-type': MIME[ext] || 'application/octet-stream',
+    ...(guarded ? { 'content-security-policy': `frame-ancestors ${FRAME_ANCESTORS}` } : {}),
+  });
   res.end(content);
   return true;
 }

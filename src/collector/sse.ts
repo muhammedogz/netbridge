@@ -1,6 +1,6 @@
 /** Server-sent events: the live feed the web UI subscribes to. */
 import type * as http from 'http';
-import type { Entry } from '../protocol';
+import type { Entry, MockRule } from '../protocol';
 import { drained } from './http-util';
 
 const HEARTBEAT_MS = 15_000;
@@ -23,14 +23,16 @@ interface Client {
   pendingChars: number;
 }
 
+const named = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
 export class SseHub {
   private clients = new Set<Client>();
 
   /**
-   * Open a stream: the backlog as a series of `snapshot` events (the UI merges
-   * each one), then live events in order.
+   * Open a stream: the mock rules, the backlog as a series of `snapshot`
+   * events (the UI merges each one), then live events in order.
    */
-  subscribe(req: http.IncomingMessage, res: http.ServerResponse, backlog: Entry[]): void {
+  subscribe(req: http.IncomingMessage, res: http.ServerResponse, backlog: Entry[], mocks: MockRule[]): void {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
@@ -48,7 +50,11 @@ export class SseHub {
     req.on('close', cleanup);
     // Without an 'error' listener a late write error would crash the process.
     res.on('error', cleanup);
-    this.sendSnapshot(client, backlog).catch(() => this.drop(client));
+    res.write(named('mocks', mocks));
+    // As the entries are now. What changes them while they are being sent
+    // follows as events, and must not show in both.
+    const now = backlog.map((entry) => ({ ...entry }));
+    this.sendSnapshot(client, now).catch(() => this.drop(client));
   }
 
   /** A capture event, as the UI's default `message` event. */
@@ -58,7 +64,7 @@ export class SseHub {
 
   /** A named event, such as `clear`. */
   named(name: string, data: unknown): void {
-    this.broadcast(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    this.broadcast(named(name, data));
   }
 
   private async sendSnapshot(client: Client, backlog: Entry[]): Promise<void> {
@@ -117,6 +123,13 @@ export class SseHub {
     } catch {
       this.drop(client);
     }
+  }
+
+  /** End every stream; resolves once the clients have what was sent. */
+  async close(): Promise<void> {
+    const clients = [...this.clients];
+    this.clients.clear();
+    await Promise.all(clients.map(({ res }) => new Promise<void>((resolve) => res.end(() => resolve()))));
   }
 
   private drop(client: Client): void {

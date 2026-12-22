@@ -6,11 +6,59 @@
  *
  * Hard rules:
  * - never crash the host app (everything is try/catch'd)
- * - no-op entirely unless NETBRIDGE_PORT is set (i.e. launched via the CLI)
- * - never keep the host process alive (timers are unref'd)
+ * - no-op entirely unless launched via the CLI, which sets NETBRIDGE_PORT
+ * - never keep the host process alive (timers and sockets are unref'd)
  */
+import * as fs from 'fs';
+import { createRequire } from 'module';
+import * as path from 'path';
+import { isatty } from 'tty';
+import { settingsIn } from './handover';
+import { quoteNodeOption, takeRequires } from './quote';
+import { say } from './say';
+
+const fromProject = createRequire(path.join(process.cwd(), 'noop.js'));
+
+const { rest: options, modules } = takeRequires(process.env.NODE_OPTIONS ?? '');
+const self = modules.find((name) => path.resolve(name) === __filename);
+if (self && !process.env.NETBRIDGE_PORT) Object.assign(process.env, settingsIn(self));
+
+// Preloads of the app's that shareOneRequire() moved here. Outside the try:
+// one that fails has to fail like it always does.
+if (process.env.NETBRIDGE_REQUIRE) {
+  for (const name of JSON.parse(process.env.NETBRIDGE_REQUIRE) as string[]) fromProject(name);
+}
+
+/** Whether Next.js runs in here: its CLI, or the app's own server in a project that has it. */
+function runsNext(): boolean {
+  try {
+    const main = fs.realpathSync(process.argv[1]);
+    if (/[\\/]next[\\/]dist[\\/]bin[\\/]next$/.test(main)) return true;
+    // A package manager or task runner may hand on only a part of the environment.
+    if (/[\\/](?:node_modules|corepack|\.yarn)[\\/]/.test(main)) return false;
+    fromProject.resolve('next/package.json');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Next.js up to 15 rebuilds NODE_OPTIONS for its workers, and garbles an
+ * option that is in there twice, as --require is when the app has a preload of
+ * its own. The workers then get only this one, which loads the others.
+ */
+function shareOneRequire(): void {
+  if (!self || modules.length < 2 || !runsNext()) return;
+  process.env.NODE_OPTIONS = `${options} --require ${quoteNodeOption(self)}`.trim();
+  process.env.NETBRIDGE_REQUIRE = JSON.stringify(modules.filter((name) => name !== self));
+}
+
 try {
+  shareOneRequire();
   if (process.env.NETBRIDGE_PORT) {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { connect } = require('./capture/transport');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchFetch } = require('./capture/fetch');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -21,19 +69,18 @@ try {
     const { patchInbound } = require('./capture/inbound');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { startMockSync } = require('./capture/mocks');
+    connect();
     startMockSync();
     patchHttp();
     patchFetch();
     patchUndici();
     patchInbound();
-    if (process.env.NETBRIDGE_QUIET !== '1') {
-      // eslint-disable-next-line no-console
-      console.log(
-        `[netbridge] capturing server-side HTTP in pid ${process.pid} → http://localhost:${process.env.NETBRIDGE_PORT}`
-      );
+    // For a person at a terminal only: a program that runs this one may read
+    // what it prints.
+    if (process.env.NETBRIDGE_QUIET !== '1' && isatty(2)) {
+      say(`[netbridge] capturing server-side HTTP in pid ${process.pid} → http://localhost:${process.env.NETBRIDGE_PORT}`);
     }
   }
 } catch (err) {
-  // eslint-disable-next-line no-console
-  console.warn('[netbridge] failed to initialize capture:', (err as Error).message);
+  say(`[netbridge] failed to initialize capture: ${(err as Error).message}`);
 }

@@ -105,9 +105,11 @@ describe('init bodies', () => {
     assert.match(nb.output, new RegExp(`init-stream echoed ${48 * 64 * 1024}\\b`), 'origin got every byte');
   });
 
-  it('small ReadableStream: captured whole, not truncated', () => {
-    const r = byCase('init-stream-small');
-    assert.equal(r.reqBody, 'qqq');
+  it('small ReadableStream: captured whole, not truncated', async () => {
+    // Its copy can come in a moment after the call is over (Node 18, 20).
+    const whole = (r) => r.url.includes('case=init-stream-small') && r.reqBody === 'qqq';
+    const r = (await nb.waitForRequests((l) => l.some(whole), 'the whole body')).find(whole);
+    assert.equal(r.state, 'done');
     assert.ok(!r.reqBodyTruncated);
     assert.match(nb.output, /init-stream-small echoed qqq/);
   });

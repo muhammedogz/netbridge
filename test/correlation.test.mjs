@@ -7,6 +7,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
@@ -50,6 +51,11 @@ after(async () => {
 });
 
 const inboundFor = (list, suffix) => list.find((e) => e.source === 'inbound' && e.url.endsWith(suffix));
+const recorded = (list, suffix) => {
+  const entry = inboundFor(list, suffix);
+  assert.ok(entry, `${suffix} is recorded`);
+  return entry;
+};
 
 describe('inbound correlation', () => {
   let list;
@@ -97,6 +103,25 @@ describe('inbound correlation', () => {
     const inbound = await (await fetch(`${nb.base}/api/requests?source=inbound&limit=1`)).json();
     assert.equal(inbound.length, 1);
     assert.equal(inbound[0].source, 'inbound');
+  });
+
+  it('links calls made once the body of the request is in', async () => {
+    // It comes in after the headers, in pieces: Node hands those to the
+    // handler from outside the request's own chain of calls.
+    const post = (name) =>
+      new Promise((resolve, reject) => {
+        const options = { method: 'POST', agent: false, headers: { 'content-length': name.length } };
+        const req = http.request(`${app}/on-end?${name}`, options, (res) => res.resume().on('end', resolve));
+        req.on('error', reject);
+        req.flushHeaders();
+        setTimeout(() => req.write(name.slice(0, 1)), 30);
+        setTimeout(() => req.end(name.slice(1)), 60);
+      });
+    const names = ['one', 'two', 'three'];
+    await Promise.all(names.map(post));
+    const call = (l, name) => l.find((e) => e.url.endsWith(`/json?for=${name}`));
+    const all = await nb.waitForRequests((l) => names.every((name) => call(l, name)), 'the calls');
+    for (const name of names) assert.equal(call(all, name).parentId, recorded(all, `/on-end?${name}`).id, name);
   });
 
   it('does not record inbound requests that make no calls', async () => {
@@ -202,6 +227,26 @@ describe('undici', () => {
     // Node's own fetch is undici too, but is captured once, as fetch.
     assert.equal(list.filter((e) => e.source === 'undici').length, 1);
   });
+
+  it('takes a body the app let go of for a finished call', { skip: !supported && 'needs Node 22.19+' }, async () => {
+    await fetch(`${app}/undici-left`);
+    const left = (l) => l.find((e) => e.url.endsWith('/slow?via=undici') && settled(e));
+    const call = left(await nb.waitForRequests(left, 'the call'));
+    assert.deepEqual([call.state, call.status, call.cancelled, call.error], ['done', 200, true, undefined]);
+  });
+});
+
+describe('undici with one connection', () => {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const supported = major > 22 || (major === 22 && minor >= 19);
+
+  it('links calls that waited for each other to their own requests', { skip: !supported && 'needs Node 22.19+' }, async () => {
+    const names = ['a', 'b', 'c', 'd'];
+    await Promise.all(names.map((name) => fetch(`${app}/pool?for=${name}`)));
+    const call = (l, name) => l.find((e) => e.source === 'undici' && e.url.endsWith(`?for=${name}`));
+    const all = await nb.waitForRequests((l) => names.every((name) => call(l, name)), 'the calls');
+    for (const name of names) assert.equal(call(all, name).parentId, recorded(all, `/pool?for=${name}`).id, name);
+  });
 });
 
 describe('--overlay', () => {
@@ -230,8 +275,9 @@ describe('--overlay', () => {
     const missing = await fetch(`${app}/html-404`, doc);
     assert.equal(missing.status, 404);
     assert.doesNotMatch(await missing.text(), /overlay\.js/);
-    // The app is still up.
-    assert.equal(await (await fetch(`${app}/page`)).text(), 'page done');
+    // The app is still up. Not /page: up to Node 21, a call over http can fail
+    // on a pooled connection that has been idle for five seconds.
+    assert.equal((await fetch(`${app}/html`)).status, 200);
   });
 
   it('serves the overlay script and page', async () => {

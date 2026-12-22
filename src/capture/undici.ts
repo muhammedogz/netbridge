@@ -3,53 +3,60 @@
  * undici's `fetch`) never touch globalThis.fetch or the http module. undici
  * reports every request on diagnostics channels, so this listens there.
  *
- * Node's built-in fetch is undici too and reports on the same channels; the
- * fetch wrapper marks its calls (see context.ts) and they are skipped here.
+ * Node's built-in fetch is undici too and reports on the same channels. The
+ * fetch wrapper marks its calls (see context.ts): they are only noted here,
+ * for the redirects they followed.
  *
  * Response bodies arrive on `undici:request:bodyChunkReceived`, which undici
  * publishes from 7.x on. With an older undici the entry has headers, status
  * and timing but no response body.
  */
 import * as dc from 'diagnostics_channel';
-import { tokensInHeaders } from '../protocol';
-import { currentParent, isInFetch } from './context';
+import { processEnded, tokensInHeaders } from '../protocol';
+import type { Hop, NetbridgeEvent } from '../protocol';
+import { now } from './clock';
+import { currentFetch, currentParent } from './context';
 import {
   BodyCollector,
   ChunkTimeline,
   announceSlowBody,
+  asRequestBody,
+  asResponseBody,
   chunkSize,
-  decompressBody,
   emit,
-  encodeBody,
+  errorText,
   isOwnTraffic,
   nextId,
+  parseHeaderBlock,
   sanitizeHeaders,
 } from './shared';
+import { atExit } from './transport';
 
 interface State {
-  id: string;
+  base: Pick<NetbridgeEvent, 'id' | 'pid' | 'source' | 'method' | 'url'>;
   start: number;
-  method: string;
-  url: string;
   /** Body given up front (a string or bytes); chunks sent are then ignored. */
   bodyKnown: boolean;
-  reqBody: BodyCollector;
-  resBody: BodyCollector;
-  status?: number;
-  statusText?: string;
-  resHeaders?: Record<string, string>;
-  ttfbMs?: number;
+  sent: BodyCollector;
+  sentType: string;
+  received: BodyCollector;
+  answered: Partial<NetbridgeEvent>;
   timeline: ChunkTimeline;
   cancelAnnounce?: () => void;
+  /** Undoes the atExit() of this call. */
+  forget: () => void;
 }
 
 const states = new WeakMap<object, State>();
+/** Requests of the fetch wrapper's calls. */
+const hops = new WeakMap<object, Hop>();
 
 /**
  * undici's header shapes: a flat [name, value, ...] array of strings or
  * Buffers (6.x and later), or a raw `name: value\r\n` block (5.x).
  */
 function parseHeaders(raw: unknown): Record<string, string> {
+  if (typeof raw === 'string') return parseHeaderBlock(raw);
   const out: Record<string, string> = {};
   if (Array.isArray(raw)) {
     for (let i = 0; i + 1 < raw.length; i += 2) {
@@ -57,91 +64,78 @@ function parseHeaders(raw: unknown): Record<string, string> {
       const value = String(raw[i + 1]);
       out[name] = name in out ? `${out[name]}, ${value}` : value;
     }
-  } else if (typeof raw === 'string') {
-    for (const line of raw.split('\r\n')) {
-      const idx = line.indexOf(':');
-      if (idx > 0) out[line.slice(0, idx).trim().toLowerCase()] = line.slice(idx + 1).trim();
-    }
   }
   return out;
 }
 
-function body(collector: BodyCollector, contentEncoding?: string) {
-  if (collector.isEmpty) return {};
-  const raw = collector.buffer();
-  // Partial compressed data can't be decoded: a truncated body stays as is.
-  const decoded = collector.truncated || !contentEncoding ? raw : decompressBody(raw, contentEncoding);
-  const { body: text, encoding } = encodeBody(decoded);
-  return { body: text, encoding, truncated: collector.truncated || undefined };
+function onCreate(message: { request: any }): void {
+  // A request that had to wait for a free connection is created when another
+  // one is done, in that one's context. undici's handler remembers its own.
+  const { request } = message;
+  const key = Object.getOwnPropertySymbols(request).find((s) => s.description === 'handler');
+  const handler = key && request[key];
+  if (typeof handler?.runInAsyncScope === 'function') handler.runInAsyncScope(created, undefined, request);
+  else created(request);
 }
 
-function onCreate({ request }: { request: any }): void {
-  if (isInFetch()) return;
+function created(request: any): void {
   const url = `${String(request.origin).replace(/\/$/, '')}${request.path}`;
-  if (!url.startsWith('http') || isOwnTraffic(url)) return;
   const method = String(request.method || 'GET').toUpperCase();
+  const call = currentFetch();
+  if (call) {
+    const hop: Hop = { method, url };
+    call.hops.push(hop);
+    hops.set(request, hop);
+    return;
+  }
+  if (!url.startsWith('http') || isOwnTraffic(url)) return;
   // WebSocket handshakes and proxy tunnels never complete like a request.
   if (request.upgrade || method === 'CONNECT') return;
-  const start = Date.now();
+  const start = now();
+  const headers = parseHeaders(request.headers);
   const state: State = {
-    id: nextId(),
+    base: { id: nextId(), pid: process.pid, source: 'undici', method, url },
     start,
-    method,
-    url,
     bodyKnown: false,
-    reqBody: new BodyCollector(),
-    resBody: new BodyCollector(),
+    sent: new BodyCollector(),
+    sentType: headers['content-type'] ?? '',
+    received: new BodyCollector(),
+    answered: {},
     timeline: new ChunkTimeline(start),
+    forget: atExit(() => finish(request, state, processEnded(state.answered))),
   };
   if (typeof request.body === 'string' || request.body instanceof Uint8Array) {
-    state.reqBody.push(request.body);
+    state.sent.push(request.body);
     state.bodyKnown = true;
   }
   states.set(request, state);
-  const sent = state.bodyKnown ? body(state.reqBody) : {};
   emit({
-    id: state.id,
+    ...state.base,
     phase: 'start',
-    ts: state.start,
-    pid: process.pid,
-    source: 'undici',
-    method,
-    url,
+    ts: start,
     parentId: currentParent(),
-    reqHeaders: sanitizeHeaders(parseHeaders(request.headers)),
-    reqTokens: tokensInHeaders(parseHeaders(request.headers)),
-    reqBody: sent.body,
-    reqBodyEncoding: sent.encoding,
-    reqBodyTruncated: sent.truncated,
+    reqHeaders: sanitizeHeaders(headers),
+    reqTokens: tokensInHeaders(headers),
+    ...(state.bodyKnown ? asRequestBody(state.sent.read('', state.sentType)) : {}),
   });
 }
 
-function finish(request: object, state: State, phase: 'end' | 'error', error?: string): void {
+function finish(request: object, state: State, last: Pick<NetbridgeEvent, 'phase' | 'error' | 'cancelled'>): void {
   states.delete(request);
+  state.forget();
   state.cancelAnnounce?.();
-  const sent = state.bodyKnown ? {} : body(state.reqBody);
-  const received = body(state.resBody, state.resHeaders?.['content-encoding']);
+  const { base, start, answered } = state;
+  const ts = now();
+  const resHeaders = answered.resHeaders ?? {};
   emit({
-    id: state.id,
-    phase,
-    ts: Date.now(),
-    pid: process.pid,
-    source: 'undici',
-    method: state.method,
-    url: state.url,
-    status: state.status,
-    statusText: state.statusText,
-    resHeaders: state.resHeaders ? sanitizeHeaders(state.resHeaders) : undefined,
-    reqBody: sent.body,
-    reqBodyEncoding: sent.encoding,
-    reqBodyTruncated: sent.truncated,
-    resBody: received.body,
-    resBodyEncoding: received.encoding,
-    resBodyTruncated: received.truncated,
-    durationMs: Date.now() - state.start,
-    ttfbMs: state.ttfbMs,
-    resChunks: state.timeline.value(),
-    error,
+    ...base,
+    ts,
+    durationMs: ts - start,
+    ...(state.bodyKnown ? {} : asRequestBody(state.sent.read('', state.sentType))),
+    ...answered,
+    ...asResponseBody(state.received.read(resHeaders['content-encoding'], resHeaders['content-type'])),
+    ...state.timeline.fields(),
+    ...last,
   });
 }
 
@@ -165,41 +159,36 @@ export function patchUndici(): void {
   subscribe('undici:request:create', onCreate);
   subscribe('undici:request:bodyChunkSent', ({ request, chunk }) => {
     const state = states.get(request);
-    if (state && !state.bodyKnown) state.reqBody.push(chunk);
+    if (state && !state.bodyKnown) state.sent.push(chunk);
   });
   subscribe('undici:request:headers', ({ request, response }) => {
+    const hop = hops.get(request);
+    if (hop) hop.status = response.statusCode;
     const state = states.get(request);
     if (!state) return;
-    state.status = response.statusCode;
-    state.statusText = response.statusText;
-    state.resHeaders = parseHeaders(response.headers);
-    state.ttfbMs = Date.now() - state.start;
-    state.cancelAnnounce = announceSlowBody({
-      id: state.id,
-      phase: 'response',
-      ts: state.start,
-      pid: process.pid,
-      source: 'undici',
-      method: state.method,
-      url: state.url,
-      status: state.status,
-      statusText: state.statusText,
-      resHeaders: sanitizeHeaders(state.resHeaders),
-      ttfbMs: state.ttfbMs,
-    });
+    state.answered = {
+      status: response.statusCode,
+      statusText: response.statusText,
+      resHeaders: sanitizeHeaders(parseHeaders(response.headers)),
+      ttfbMs: now() - state.start,
+    };
+    state.cancelAnnounce = announceSlowBody({ ...state.base, phase: 'response', ts: state.start, ...state.answered });
   });
   subscribe('undici:request:bodyChunkReceived', ({ request, chunk }) => {
     const state = states.get(request);
     if (!state) return;
     state.timeline.add(chunkSize(chunk));
-    state.resBody.push(chunk);
+    state.received.push(chunk);
   });
   subscribe('undici:request:trailers', ({ request }) => {
     const state = states.get(request);
-    if (state) finish(request, state, 'end');
+    if (state) finish(request, state, { phase: 'end' });
   });
   subscribe('undici:request:error', ({ request, error }) => {
     const state = states.get(request);
-    if (state) finish(request, state, 'error', error instanceof Error ? error.message : String(error));
+    if (!state) return;
+    // The app had its answer, and let go of the rest.
+    const gone = state.answered.status !== undefined && (error?.code === 'UND_ERR_ABORTED' || error?.name === 'AbortError');
+    finish(request, state, gone ? { phase: 'end', cancelled: true } : { phase: 'error', error: errorText(error) });
   });
 }

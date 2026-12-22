@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { fmtBytes } from '../lib';
 import type { CapturedRequest } from '../types';
 import { CopyButton } from './CopyButton';
 
@@ -26,7 +27,7 @@ export function TimingSection({ r }: { r: CapturedRequest }) {
         {r.ttfbMs != null && r.durationMs == null && <span className="pending">body arriving…</span>}
         {chunks && (
           <span title="pieces of the body as they came off the wire">
-            {chunks.length} pieces · {total} B · first after {chunks[0][0]} ms, last after{' '}
+            {r.resPieces ?? chunks.length} pieces · {fmtBytes(total)} · first after {chunks[0][0]} ms, last after{' '}
             {chunks[chunks.length - 1][0]} ms
           </span>
         )}
@@ -39,7 +40,7 @@ export function TimingSection({ r }: { r: CapturedRequest }) {
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: points never reorder
               <rect key={i} className="chunk" x={x(at)} y={`${100 - h}%`} width="2" height={`${h}%`}>
-                <title>{`${bytes} B after ${at} ms`}</title>
+                <title>{`${fmtBytes(bytes)} after ${at} ms`}</title>
               </rect>
             );
           })}
@@ -83,7 +84,11 @@ export function parseSse(text: string): SseEvent[] {
  * OpenAI Responses API (`response.output_text.delta`). Empty for other streams.
  */
 export function streamedText(events: SseEvent[]): string {
-  let text = '';
+  // Several answers (`n: 2`) come mixed: each is a text of its own.
+  const texts = new Map<unknown, string>();
+  const add = (text: unknown, choice: unknown = 0) => {
+    if (typeof text === 'string') texts.set(choice, (texts.get(choice) ?? '') + text);
+  };
   for (const ev of events) {
     let d: any;
     try {
@@ -92,11 +97,12 @@ export function streamedText(events: SseEvent[]): string {
       continue;
     }
     if (!d || typeof d !== 'object') continue;
-    if (typeof d.delta?.text === 'string') text += d.delta.text;
-    else if (typeof d.choices?.[0]?.delta?.content === 'string') text += d.choices[0].delta.content;
-    else if (d.type === 'response.output_text.delta' && typeof d.delta === 'string') text += d.delta;
+    if (Array.isArray(d.choices)) for (const choice of d.choices) add(choice?.delta?.content, choice?.index);
+    else if (d.type === 'response.output_text.delta') add(d.delta);
+    else add(d.delta?.text);
   }
-  return text;
+  const all = [...texts].filter(([, text]) => text);
+  return all.length > 1 ? all.map(([choice, text]) => `[choice ${choice}]\n${text}`).join('\n\n') : (all[0]?.[1] ?? '');
 }
 
 function oneLine(data: string): string {
@@ -109,11 +115,14 @@ function oneLine(data: string): string {
   return s.length > 240 ? `${s.slice(0, 240)}…` : s;
 }
 
+/** Events to list; more rows than this slow the page down. */
+const MAX_EVENTS = 1000;
+
 /** A text/event-stream body as a list of events, with the raw text one click away. */
 export function SseBody({ text }: { text: string }) {
   const [raw, setRaw] = useState(false);
-  const events = parseSse(text);
-  const assembled = streamedText(events);
+  const events = useMemo(() => parseSse(text), [text]);
+  const assembled = useMemo(() => streamedText(events), [events]);
   return (
     <>
       <div className="sse-switch">
@@ -138,7 +147,7 @@ export function SseBody({ text }: { text: string }) {
             </div>
           )}
           <div className="sse-events">
-            {events.map((ev, i) => (
+            {events.slice(0, MAX_EVENTS).map((ev, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: events never reorder
               <div key={i} className="sse-event">
                 <span className="sse-name">{ev.event ?? 'message'}</span>
@@ -147,6 +156,12 @@ export function SseBody({ text }: { text: string }) {
                 </span>
               </div>
             ))}
+            {events.length > MAX_EVENTS && (
+              <div className="sse-event">
+                <span className="sse-name">…</span>
+                <span className="sse-data">{events.length - MAX_EVENTS} more in the raw text</span>
+              </div>
+            )}
           </div>
         </>
       )}

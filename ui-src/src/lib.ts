@@ -1,76 +1,121 @@
+import { losslessJson, prettyJson } from '../../src/json';
+import { REDACTED, asUtf8, hasRedacted, responseSize, startedAt, storedBytes, utf8Length } from '../../src/protocol';
+import type { BodyEncoding } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
-/**
- * Exact UTF-8 byte length without allocating a Blob/TextEncoder per call.
- * fmtSize is mapped over every row on every render, so `new Blob([body]).size`
- * churned (and GC'd) a Blob per cell per frame; this is allocation-free and
- * returns the same byte count.
- */
-function utf8ByteLength(s: string): number {
-  let bytes = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 0x80) bytes += 1;
-    else if (c < 0x800) bytes += 2;
-    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-      const next = s.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i++;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
-
-export function fmtSize(body?: string, encoding?: string): string {
-  if (!body) return '';
-  const bytes = encoding === 'base64' ? Math.floor((body.length * 3) / 4) : utf8ByteLength(body);
+export function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
-export function displayBody(body?: string, encoding?: string): string | null {
-  if (body == null) return null;
-  if (encoding === 'base64') return body.length > 4096 ? `${body.slice(0, 4096)}…` : body;
+export function fmtMs(ms: number): string {
+  if (ms < 10_000) return `${Math.max(0, Math.round(ms))} ms`;
+  return ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
+}
+
+/** How long a call has been waiting so far. */
+export function fmtWaited(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 120 ? `${s} s` : `${Math.floor(s / 60)} min`;
+}
+
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** Local time to the millisecond, to find a request in the app's own log. */
+export function fmtClock(ms: number): string {
+  const d = new Date(ms);
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+}
+
+/**
+ * The query as it was sent, without the cache-busting `_rsc` of Next.js
+ * navigations. Taking that out of `searchParams` would write the rest anew:
+ * `ids=1,2` as `ids=1%2C2`.
+ */
+export function queryOf(u: URL): string {
+  return u.search.replace(/([?&])_rsc=[^&]*(&|$)/, (_, before, after) => (after ? before : ''));
+}
+
+/** Path and query, see queryOf(). */
+export function pathOf(url: string): string {
   try {
-    return JSON.stringify(JSON.parse(body), null, 2);
+    const u = new URL(url);
+    return u.pathname + queryOf(u);
   } catch {
-    return body;
+    return url;
   }
 }
 
-export function headersText(obj?: Record<string, string>): string {
+/** One side of a request: its headers and body. */
+export interface Message {
+  headers?: Record<string, string>;
+  body?: string;
+  encoding?: BodyEncoding;
+  /** Only the beginning of the body was kept. */
+  truncated?: boolean;
+  /** Bytes kept, and bytes the whole body had. */
+  kept: number;
+  size: number;
+}
+
+export function messageOf(r: CapturedRequest, kind: 'request' | 'response'): Message {
+  if (kind === 'response') {
+    const kept = storedBytes(r.resBody, r.resBodyEncoding);
+    return { headers: r.resHeaders, body: r.resBody, encoding: r.resBodyEncoding, truncated: r.resBodyTruncated, kept, size: responseSize(r) };
+  }
+  const kept = storedBytes(r.reqBody, r.reqBodyEncoding);
+  const size = Math.max(kept, r.reqBodySize ?? 0);
+  return { headers: r.reqHeaders, body: r.reqBody, encoding: r.reqBodyEncoding, truncated: r.reqBodyTruncated, kept, size };
+}
+
+/** `first 256.0 KB of 1.2 MB`, for a body that was cut. */
+export function cutNote(m: Message): string {
+  return `first ${fmtBytes(m.kept)}${m.size > m.kept ? ` of ${fmtBytes(m.size)}` : ''}`;
+}
+
+/** A body as text to read: JSON is indented, with nothing else about it changed. */
+export function displayBody(m: Pick<Message, 'body' | 'encoding' | 'truncated'>): string | null {
+  if (m.body == null) return null;
+  if (m.encoding === 'base64') return m.body;
+  return prettyJson(m.body, m.truncated) ?? m.body;
+}
+
+/** One "Key: value" per line; a header with a list of values takes several. */
+export function headersText(obj?: Record<string, string | string[]>): string {
   return Object.entries(obj || {})
-    .map(([k, v]) => `${k}: ${v}`)
+    .flatMap(([k, v]) => [v].flat().map((value) => `${k}: ${value}`))
     .join('\n');
 }
 
-/** Inverse of headersText: one "Key: value" per line, split on the first colon. */
-export function parseHeadersText(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
+/** Inverse of headersText: each line split on its first colon, a repeated header as a list. */
+export function parseHeadersText(text: string): Record<string, string | string[]> {
+  const out = new Map<string, string[]>();
   for (const line of text.split('\n')) {
     const idx = line.indexOf(':');
-    if (idx <= 0) continue;
-    const key = line.slice(0, idx).trim();
+    const key = line.slice(0, Math.max(0, idx)).trim();
     if (!key) continue;
-    out[key] = line.slice(idx + 1).trim();
+    out.set(key, [...(out.get(key) ?? []), line.slice(idx + 1).trim()]);
   }
-  return out;
+  return Object.fromEntries([...out].map(([key, values]) => [key, values.length > 1 ? values : values[0]]));
+}
+
+/** The headers of a text body for where it goes out as UTF-8, whatever `charset` it was captured in. */
+export function utf8Headers(headers: Record<string, string> = {}, charset?: string): Record<string, string> {
+  const type = headers['content-type'];
+  return charset && type ? { ...headers, 'content-type': asUtf8(type) } : headers;
 }
 
 export interface ResendPayload {
   id?: string;
   method?: string;
   url?: string;
+  /** Added to the captured headers, unless `replaceHeaders` says these are all. */
   headers?: Record<string, string>;
-  body?: string;
-  bodyEncoding?: 'utf8' | 'base64';
+  replaceHeaders?: boolean;
+  /** Left out: the captured one. Null: none. */
+  body?: string | null;
+  bodyEncoding?: BodyEncoding;
 }
 
 /** POST /api/resend; resolves with the settled replay entry. */
@@ -114,23 +159,21 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-export function bodyFilename(
-  r: CapturedRequest,
-  kind: 'request' | 'response',
-  encoding?: string,
-  headers?: Record<string, string>
-): string {
-  const ct = String(headers?.['content-type'] || '');
-  const ext =
-    encoding === 'base64'
-      ? 'bin'
-      : ct.includes('json')
-        ? 'json'
-        : ct.includes('html')
-          ? 'html'
-          : ct.includes('xml')
-            ? 'xml'
-            : 'txt';
+const EXTENSIONS: [RegExp, string][] = [
+  [/json/, 'json'],
+  [/html/, 'html'],
+  [/svg/, 'svg'],
+  [/xml/, 'xml'],
+  [/^image\/(png|gif|webp|avif)/, '$1'],
+  [/^image\/jpe?g/, 'jpg'],
+  [/pdf/, 'pdf'],
+  [/zip/, 'zip'],
+];
+
+export function bodyFilename(r: CapturedRequest, kind: 'request' | 'response', m: Message): string {
+  const type = contentType(m.headers);
+  const known = EXTENSIONS.find(([re]) => re.test(type));
+  const ext = known ? known[1].replace('$1', known[0].exec(type)?.[1] ?? '') : m.encoding === 'base64' ? 'bin' : 'txt';
   let host = 'request';
   try {
     host = new URL(r.url).host.replace(/[^a-z0-9.-]/gi, '_');
@@ -140,36 +183,34 @@ export function bodyFilename(
   return `netbridge-${kind}-${host}-${r.id}.${ext}`;
 }
 
+/** The media type a message declares, without its parameters. */
+export function contentType(headers?: Record<string, string>): string {
+  return String(headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+}
+
 // ---------------------------------------------------------------------------
 // "Copy whole request" formatters — Markdown (beautiful, shareable) and JSON.
 // Two scopes: essentials (url + bodies) and everything (+ headers + metadata).
 // ---------------------------------------------------------------------------
 
-function bodyBytes(body?: string, encoding?: string): number {
-  if (!body) return 0;
-  return encoding === 'base64' ? Math.floor((body.length * 3) / 4) : utf8ByteLength(body);
+/** What a mock rule did to a call; empty for one that no rule touched. */
+export function mockText(r: Pick<CapturedRequest, 'mocked' | 'mockAction'>): string {
+  if (!r.mocked) return '';
+  if (r.mockAction === 'delay') return `held back by netbridge mock rule ${r.mocked}; the answer is the real backend's`;
+  return `${r.mockAction === 'fail' ? 'failed' : 'answered'} by netbridge mock rule ${r.mocked}, not by the real backend`;
 }
 
 /** Pretty body text + a markdown fence language hint. */
-function bodyForMarkdown(
-  body?: string,
-  encoding?: string,
-  headers?: Record<string, string>
-): { text: string; lang: string } | { note: string } {
-  if (body == null) return { note: '_(no body captured)_' };
-  if (encoding === 'base64') {
-    return { note: `_binary body (base64, ${fmtSize(body, encoding)}) — use download to save_` };
+function bodyForMarkdown(m: Message): { text: string; lang: string } | { note: string } {
+  if (!m.body) return { note: '_(no body captured)_' };
+  if (m.encoding === 'base64') {
+    const size = m.truncated ? cutNote(m) : fmtBytes(m.kept);
+    return { note: `_binary body (${size}) — use download to save_` };
   }
-  const pretty = displayBody(body, encoding) ?? body;
-  const ct = String(headers?.['content-type'] || '');
-  let lang = '';
-  try {
-    JSON.parse(body);
-    lang = 'json';
-  } catch {
-    lang = ct.includes('html') ? 'html' : ct.includes('xml') ? 'xml' : '';
-  }
-  return { text: pretty, lang };
+  const pretty = prettyJson(m.body, m.truncated);
+  if (pretty !== null) return { text: pretty, lang: 'json' };
+  const type = contentType(m.headers);
+  return { text: m.body, lang: type.includes('html') ? 'html' : type.includes('xml') ? 'xml' : '' };
 }
 
 /** Fence that won't collide with backticks inside the body. */
@@ -179,52 +220,49 @@ function fenceFor(text: string): string {
   return fence;
 }
 
-function mdBodySection(
-  title: string,
-  body?: string,
-  encoding?: string,
-  truncated?: boolean,
-  headers?: Record<string, string>
-): string {
-  const formatted = bodyForMarkdown(body, encoding, headers);
+function mdBodySection(title: string, m: Message): string {
+  const formatted = bodyForMarkdown(m);
   if ('note' in formatted) return `### ${title}\n${formatted.note}\n`;
   const fence = fenceFor(formatted.text);
-  const trunc = truncated ? ' _(truncated)_' : '';
+  const trunc = m.truncated ? ` _(truncated: ${cutNote(m)})_` : '';
   return `### ${title}${trunc}\n${fence}${formatted.lang}\n${formatted.text}\n${fence}\n`;
 }
 
 function mdHeaders(title: string, headers?: Record<string, string>): string {
   const text = headersText(headers);
   if (!text) return `### ${title}\n_(none)_\n`;
-  return `### ${title}\n\`\`\`\n${text}\n\`\`\`\n`;
+  const fence = fenceFor(text);
+  return `### ${title}\n${fence}\n${text}\n${fence}\n`;
+}
+
+/** How the call went, in a few words. */
+function mdStatus(r: CapturedRequest): string {
+  const status = r.status == null ? '' : `**${r.status}${r.statusText ? ` ${r.statusText}` : ''}**`;
+  if (r.state === 'error') return `${status && `${status}, then `}**ERROR** — ${r.error || 'request failed'}`;
+  if (r.state !== 'done') return status ? `${status} _(body still arriving)_` : '_(pending)_';
+  return `${status || '**?**'}${r.cancelled ? ' _(the app stopped reading before the body ended)_' : ''}`;
 }
 
 export function formatRequestMarkdown(r: CapturedRequest, full: boolean): string {
-  const statusLine =
-    r.state === 'error'
-      ? `**ERROR** — ${r.error || 'request failed'}`
-      : r.state !== 'done'
-        ? '_(pending)_'
-        : `**${r.status ?? '?'}${r.statusText ? ' ' + r.statusText : ''}**`;
-  const meta = [
-    r.durationMs != null ? `${r.durationMs} ms` : null,
-    r.source || null,
-  ].filter(Boolean);
+  const meta = [r.durationMs != null ? `${r.durationMs} ms` : null, r.source || null].filter(Boolean);
 
   const parts: string[] = [];
   parts.push(`${r.method} ${r.url}`);
-  parts.push(`${statusLine}${meta.length ? ' · ' + meta.join(' · ') : ''}\n`);
+  for (const hop of r.hops?.slice(1) ?? []) parts.push(`↪ redirected to ${hop.method} ${hop.url}`);
+  parts.push(`${mdStatus(r)}${meta.length ? ' · ' + meta.join(' · ') : ''}\n`);
+  if (r.mocked) parts.push(`_${mockText(r)}_\n`);
+  if (r.gqlErrors) parts.push(`### GraphQL errors\n${r.gqlErrors.map((e) => `- ${e}`).join('\n')}\n`);
 
   if (full) parts.push(mdHeaders('Request headers', r.reqHeaders));
-  parts.push(mdBodySection('Request body', r.reqBody, r.reqBodyEncoding, r.reqBodyTruncated, r.reqHeaders));
+  parts.push(mdBodySection('Request body', messageOf(r, 'request')));
   if (full) parts.push(mdHeaders('Response headers', r.resHeaders));
-  parts.push(mdBodySection('Response body', r.resBody, r.resBodyEncoding, r.resBodyTruncated, r.resHeaders));
+  parts.push(mdBodySection('Response body', messageOf(r, 'response')));
 
   if (full) {
     const metaLines = [
       r.pid != null ? `- pid: ${r.pid}` : null,
       r.seq != null ? `- seq: ${r.seq}` : null,
-      r.ts != null ? `- time: ${new Date(r.ts).toISOString()}` : null,
+      r.ts != null ? `- started: ${new Date(startedAt(r)).toISOString()}` : null,
       r.reqBodyEncoding ? `- request body encoding: ${r.reqBodyEncoding}` : null,
       r.resBodyEncoding ? `- response body encoding: ${r.resBodyEncoding}` : null,
     ].filter(Boolean);
@@ -234,53 +272,90 @@ export function formatRequestMarkdown(r: CapturedRequest, full: boolean): string
   return parts.join('\n').trimEnd() + '\n';
 }
 
-/** Parse a captured body into a JSON-friendly value (object when JSON). */
-function bodyForJson(body?: string, encoding?: string): unknown {
-  if (body == null) return undefined;
-  if (encoding === 'base64') return { binary: true, base64: body, bytes: bodyBytes(body, encoding) };
-  try {
-    return JSON.parse(body);
-  } catch {
-    return body;
-  }
+/** A captured body as a JSON value: parsed when that loses nothing, else its text. */
+function bodyForJson(m: Message): unknown {
+  if (m.body == null) return undefined;
+  if (m.encoding === 'base64') return { binary: true, base64: m.body, bytes: m.kept };
+  return losslessJson(m.body) ?? m.body;
 }
 
 export function formatRequestJSON(r: CapturedRequest, full: boolean): string {
+  const req = messageOf(r, 'request');
+  const res = messageOf(r, 'response');
   const out: Record<string, unknown> = {
     method: r.method,
     url: r.url,
     status: r.status,
     durationMs: r.durationMs,
-    request: { body: bodyForJson(r.reqBody, r.reqBodyEncoding) },
-    response: { body: bodyForJson(r.resBody, r.resBodyEncoding) },
+    request: { body: bodyForJson(req) },
+    response: { body: bodyForJson(res) },
   };
+  if (r.state === 'pending') out.state = 'pending';
   if (r.state === 'error' && r.error) out.error = r.error;
+  if (r.cancelled) out.cancelled = true;
+  if (r.mocked) out.mocked = mockText(r);
 
   if (full) {
     out.statusText = r.statusText;
     out.source = r.source;
     out.pid = r.pid;
     out.seq = r.seq;
-    out.ts = r.ts;
+    out.startedAt = new Date(startedAt(r)).toISOString();
+    out.hops = r.hops;
     out.request = {
       headers: r.reqHeaders,
-      body: bodyForJson(r.reqBody, r.reqBodyEncoding),
+      body: bodyForJson(req),
       bodyEncoding: r.reqBodyEncoding,
       bodyTruncated: r.reqBodyTruncated,
+      bodySize: r.reqBodySize,
     };
     out.response = {
       headers: r.resHeaders,
-      body: bodyForJson(r.resBody, r.resBodyEncoding),
+      body: bodyForJson(res),
       bodyEncoding: r.resBodyEncoding,
       bodyTruncated: r.resBodyTruncated,
+      bodySize: r.resBodySize,
     };
   }
   return JSON.stringify(out, null, 2);
 }
 
 // ---------------------------------------------------------------------------
-// "Copy as cURL" — a runnable POSIX-shell command from a captured request.
+// "Copy as code" — a cURL command and client snippets rebuilt from a captured
+// request.
 // ---------------------------------------------------------------------------
+
+// What a client works out for itself. A captured value describes the original
+// connection and body, and goes wrong the moment the user edits the latter.
+const CLIENT_HEADERS = new Set(['content-length', 'transfer-encoding', 'connection', 'keep-alive', 'proxy-connection', 'expect', 'upgrade']);
+
+/** The headers to write out, without the ones the client will set the same way. */
+function codeHeaders(r: CapturedRequest, own: readonly string[] = []): [string, string][] {
+  let host: string | undefined;
+  try {
+    host = new URL(r.url).host;
+  } catch {
+    /* a url that never went out */
+  }
+  return Object.entries(utf8Headers(r.reqHeaders, r.reqBodyCharset)).filter(([k, v]) => {
+    const name = k.toLowerCase();
+    return !CLIENT_HEADERS.has(name) && !own.includes(name) && !(name === 'host' && v === host);
+  });
+}
+
+/** What the snippet can't say in code. */
+function codeNotes(r: CapturedRequest): string[] {
+  const m = messageOf(r, 'request');
+  const notes: string[] = [];
+  // Raw bytes can't be inlined portably: flag them instead of mangling them.
+  if (m.body && m.encoding === 'base64') notes.push(`binary body omitted (${fmtBytes(m.size)}) — use download`);
+  else if (m.truncated) notes.push(`body truncated at capture: ${cutNote(m)}`);
+  if (hasRedacted(r.reqHeaders)) notes.push(`put the real values in place of ${REDACTED}`);
+  return notes;
+}
+
+const textBody = (r: CapturedRequest) => (r.reqBodyEncoding === 'base64' ? undefined : r.reqBody || undefined);
+export const isRead = (method: string) => method === 'GET' || method === 'HEAD';
 
 /** Single-quote for POSIX shells; embedded quotes use the '\'' idiom. */
 function shellQuote(s: string): string {
@@ -289,44 +364,33 @@ function shellQuote(s: string): string {
 
 export function formatRequestCurl(r: CapturedRequest): string {
   const parts: string[] = [`curl ${shellQuote(r.url)}`];
-  const method = (r.method || 'GET').toUpperCase();
-  if (method !== 'GET') parts.push(`-X ${method}`);
+  // curl reads [1-3] and {a,b} in a url as patterns.
+  if (/[[\]{}]/.test(r.url)) parts.push('--globoff');
+  const method = r.method || 'GET';
+  const body = textBody(r);
+  if (method === 'HEAD') parts.push('--head');
+  // A body alone would make it a POST.
+  else if (method !== 'GET' || body !== undefined) parts.push(`-X ${method}`);
 
-  for (const [name, value] of Object.entries(r.reqHeaders || {})) {
-    // curl computes content-length itself; a stale captured value would be
-    // wrong the moment the user edits the body.
-    if (name.toLowerCase() === 'content-length') continue;
-    parts.push(`-H ${shellQuote(`${name}: ${value}`)}`);
+  const headers = codeHeaders(r, ['accept-encoding']);
+  for (const [name, value] of headers) parts.push(`-H ${shellQuote(value ? `${name}: ${value}` : `${name};`)}`);
+  // Ask for what this curl can decode, and have it decoded.
+  if (r.reqHeaders?.['accept-encoding']) parts.push('--compressed');
+  if (body !== undefined && method !== 'HEAD') {
+    // Without one of our own, curl would declare a form.
+    if (!headers.some(([name]) => name.toLowerCase() === 'content-type')) parts.push("-H 'content-type:'");
+    parts.push(`--data-raw ${shellQuote(body)}`);
+  } else if (!isRead(method) && !r.reqBody) {
+    parts.push("-H 'content-length: 0'");
   }
-
-  const comments: string[] = [];
-  if (r.reqBody != null) {
-    if (r.reqBodyEncoding === 'base64') {
-      // Raw bytes cannot be inlined portably — flag instead of mangling.
-      comments.push(`# binary body omitted (${fmtSize(r.reqBody, 'base64')}) — use download`);
-    } else {
-      parts.push(`--data-raw ${shellQuote(r.reqBody)}`);
-    }
-  }
-  if (r.reqBodyTruncated) comments.push('# body truncated at capture');
-
-  const cmd = parts.join(' \\\n  ');
-  return comments.length ? `${cmd}\n${comments.join('\n')}` : cmd;
-}
-
-// ---------------------------------------------------------------------------
-// "Copy as code" — runnable client snippets rebuilt from a captured request.
-// content-length is dropped everywhere: the client recomputes it, and a stale
-// captured value goes wrong the moment the user edits the body.
-// ---------------------------------------------------------------------------
-
-function codeHeaders(r: CapturedRequest): [string, string][] {
-  return Object.entries(r.reqHeaders || {}).filter(([k]) => k.toLowerCase() !== 'content-length');
+  return [parts.join(' \\\n  '), ...codeNotes(r).map((note) => `# ${note}`)].join('\n');
 }
 
 export function formatRequestFetch(r: CapturedRequest): string {
-  const method = (r.method || 'GET').toUpperCase();
+  const method = r.method || 'GET';
   const headers = codeHeaders(r);
+  const notes = codeNotes(r);
+  const body = textBody(r);
   const opts: string[] = [];
   if (method !== 'GET') opts.push(`  method: ${JSON.stringify(method)},`);
   if (headers.length) {
@@ -334,45 +398,37 @@ export function formatRequestFetch(r: CapturedRequest): string {
     for (const [k, v] of headers) opts.push(`    ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
     opts.push('  },');
   }
-  const notes: string[] = [];
-  if (r.reqBody != null) {
-    if (r.reqBodyEncoding === 'base64') {
-      notes.push(`// binary body omitted (${fmtSize(r.reqBody, 'base64')}) — use download`);
-    } else {
-      opts.push(`  body: ${JSON.stringify(r.reqBody)},`);
-    }
-  }
-  if (r.reqBodyTruncated) notes.push('// body truncated at capture');
+  if (body !== undefined && isRead(method)) {
+    // Two more characters that end a line, and with it the comment.
+    const text = JSON.stringify(body).replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+    notes.push(`fetch refuses a body on ${method}; the captured one is left out: ${text}`);
+  } else if (body !== undefined) opts.push(`  body: ${JSON.stringify(body)},`);
   const optsBlock = opts.length ? `, {\n${opts.join('\n')}\n}` : '';
-  const cmd = `await fetch(${JSON.stringify(r.url)}${optsBlock});`;
-  return notes.length ? `${cmd}\n${notes.join('\n')}` : cmd;
+  return [`await fetch(${JSON.stringify(r.url)}${optsBlock});`, ...notes.map((note) => `// ${note}`)].join('\n');
 }
 
 // JSON string literals are valid Python string literals for everything
 // JSON.stringify emits, so the same escaping is safe to reuse here.
 export function formatRequestPython(r: CapturedRequest): string {
-  const method = (r.method || 'GET').toUpperCase();
-  const headers = codeHeaders(r);
+  // requests only decodes the encodings it asks for itself.
+  const headers = codeHeaders(r, ['accept-encoding']);
   const lines: string[] = ['import requests', ''];
-  const args: string[] = [JSON.stringify(method), JSON.stringify(r.url)];
+  const args: string[] = [JSON.stringify(r.method || 'GET'), JSON.stringify(r.url)];
   if (headers.length) {
     lines.push('headers = {');
     for (const [k, v] of headers) lines.push(`    ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
     lines.push('}');
     args.push('headers=headers');
   }
-  const notes: string[] = [];
-  if (r.reqBody != null) {
-    if (r.reqBodyEncoding === 'base64') {
-      notes.push(`# binary body omitted (${fmtSize(r.reqBody, 'base64')}) — use download`);
-    } else {
-      args.push(`data=${JSON.stringify(r.reqBody)}`);
-    }
+  const body = textBody(r);
+  if (body !== undefined) {
+    // A str goes out as Latin-1, or fails when it doesn't fit.
+    const ascii = utf8Length(body) === body.length;
+    args.push(`data=${JSON.stringify(body)}${ascii ? '' : '.encode("utf-8")'}`);
   }
-  if (r.reqBodyTruncated) notes.push('# body truncated at capture');
   lines.push(`response = requests.request(${args.join(', ')})`);
   lines.push('print(response.status_code, response.text)');
-  return lines.concat(notes).join('\n');
+  return [...lines, ...codeNotes(r).map((note) => `# ${note}`)].join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -380,42 +436,84 @@ export function formatRequestPython(r: CapturedRequest): string {
 // captured request: full wire data plus a task matched to how the call ended.
 // ---------------------------------------------------------------------------
 
-export function formatRequestPrompt(r: CapturedRequest): string {
-  const intro =
-    'Below is one outbound HTTP request captured server-side by netbridge (a network ' +
-    'inspector for Node.js apps). It is the actual wire traffic my server sent and ' +
-    'received — headers and bodies are real, not reconstructed.';
-
-  let task: string;
+/** What to ask about a call, given how it ended. */
+function promptTask(r: CapturedRequest): string {
+  const status = `${r.status}${r.statusText ? ` ${r.statusText}` : ''}`;
+  if (r.state === 'error' && r.status != null) {
+    return (
+      `The answer broke off: status ${status} came in, but the connection failed before the body was complete` +
+      (r.error ? ` (error: \`${r.error}\`)` : '') +
+      '. Diagnose the most likely cause (the server or a proxy in between closing early, a timeout, a crash ' +
+      'while the body was written, a wrong content-length) and tell me how to confirm it and what to change.'
+    );
+  }
   if (r.state === 'error') {
-    task =
+    return (
       `This request FAILED at the network level before receiving a response` +
       (r.error ? ` (error: \`${r.error}\`)` : '') +
       '. Diagnose the most likely root cause — consider DNS resolution, connection refused ' +
       '(wrong host/port, service not running), TLS problems, and timeouts — using the URL and ' +
-      'request details above. Then give me the concrete fix, and a way to verify it.';
-  } else if (r.status != null && r.status >= 500) {
-    task =
-      `This request came back with a server error (${r.status}${r.statusText ? ' ' + r.statusText : ''}). ` +
+      'request details above. Then give me the concrete fix, and a way to verify it.'
+    );
+  }
+  if (r.state === 'pending') {
+    const waited = fmtMs(Date.now() - startedAt(r));
+    return r.status == null
+      ? `This request had NO answer yet when I copied it, ${waited} after it was sent. Tell me what it may be stuck on ` +
+          '(a slow or hung backend, a connection pool with no free slot, an address that swallows packets, a server ' +
+          'waiting for more of the body), how to tell these apart, and what timeout and handling the call should have.'
+      : `The headers of this response (${status}) are in, but its body was still arriving when I copied it, ${waited} after ` +
+          'the request was sent. If it is a stream, explain what it carries; if it should have ended by now, tell me what ' +
+          'may be holding it open and how to find out.';
+  }
+  if (r.gqlErrors) {
+    return (
+      `The HTTP status is ${status}, but the GraphQL response reports ${r.gqlErrors.length === 1 ? 'an error' : 'errors'}: ` +
+      `${r.gqlErrors.map((e) => `\`${e}\``).join(', ')}. Work out which part of the operation or its variables caused it, ` +
+      'whether the partial data in the response can be used, and show me the corrected request or the check my code is missing.'
+    );
+  }
+  if (r.status != null && r.status >= 500) {
+    return (
+      `This request came back with a server error (${status}). ` +
       'Read the response body/headers for the failure detail, but also check whether my request ' +
       '(URL, headers, body shape) could have triggered it. Tell me the most likely cause, whose side ' +
-      'the bug is on, and what to change or check next.';
-  } else if (r.status != null && r.status >= 400) {
-    task =
-      `This request was rejected (${r.status}${r.statusText ? ' ' + r.statusText : ''}), which usually ` +
+      'the bug is on, and what to change or check next.'
+    );
+  }
+  if (r.status != null && r.status >= 400) {
+    return (
+      `This request was rejected (${status}), which usually ` +
       'means my request is wrong. Compare the request URL, query params, headers (auth, content-type) ' +
       'and body against what the response error says, identify exactly what the server objected to, ' +
-      'and show me the corrected request.';
-  } else {
-    task =
-      'This request succeeded. Explain what it does, and review it for anything worth improving or ' +
-      'watching out for: payload shape, missing/odd headers, auth handling, response size, latency.';
+      'and show me the corrected request.'
+    );
   }
+  return (
+    'This request succeeded. Explain what it does, and review it for anything worth improving or ' +
+    'watching out for: payload shape, missing/odd headers, auth handling, response size, latency.'
+  );
+}
+
+export function formatRequestPrompt(r: CapturedRequest): string {
+  const answered = r.mocked !== undefined && r.mockAction !== 'delay';
+  const intro =
+    'Below is one outbound HTTP request captured server-side by netbridge (a network ' +
+    'inspector for Node.js apps). ' +
+    (answered
+      ? `My server really made this call, but a netbridge mock rule (${r.mocked}) ${r.mockAction === 'fail' ? 'made it fail' : 'answered it'}: ` +
+        'the outcome says how my code is tested, not how the real backend behaves.'
+      : 'It is the actual wire traffic my server sent and received — headers and bodies are real, not reconstructed.');
+  const task = answered
+    ? 'Take the mocked outcome as given. Tell me how my code should handle it, and whether it is a realistic stand-in for ' +
+      'what this backend would answer to this request (status, headers, body shape).'
+    : promptTask(r);
 
   const notes: string[] = [];
   if (r.reqBodyTruncated || r.resBodyTruncated) {
     notes.push('Note: bodies marked "(truncated)" were cut at the capture limit — the wire payload was larger.');
   }
+  if (r.cancelled) notes.push('Note: my app stopped reading the response before it ended, so its body is only what had arrived.');
   notes.push(
     'Note: sensitive header values (authorization, cookie, …) may be shown redacted; that is the inspector, not the wire.'
   );
@@ -430,32 +528,33 @@ export function formatRequestPrompt(r: CapturedRequest): string {
 // at the live collector API.
 // ---------------------------------------------------------------------------
 
-/** Tooltip splitting a call's time into waiting for headers and the body. */
-export function timingTitle(c: Pick<CapturedRequest, 'ttfbMs' | 'durationMs'>): string | undefined {
-  if (c.ttfbMs == null) return undefined;
+/** Tooltip for a call's time: when it started, and how it splits into waiting for headers and the body. */
+export function timingTitle(c: Pick<CapturedRequest, 'ts' | 'state' | 'ttfbMs' | 'durationMs'>): string {
+  const started = `started ${fmtClock(startedAt(c))}`;
+  if (c.ttfbMs == null) return started;
   const body = c.durationMs != null ? `, body ${c.durationMs - c.ttfbMs} ms` : ', body still arriving';
-  return `waiting for headers ${c.ttfbMs} ms${body}`;
+  return `${started}\nwaiting for headers ${c.ttfbMs} ms${body}`;
 }
 
 export function agentApiInstructions(origin: string): string {
   return `netbridge — a server-side HTTP inspector — is running at ${origin}, live-capturing this app's outbound HTTP traffic: method, url, status, headers, full request/response bodies, timing and errors.
 
 Read the capture:
-- GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|undici|replay|inbound>, since=<epoch ms>, limit=<newest N>, summary=1 (no headers or bodies)
+- GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|undici|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)
 - GET  ${origin}/api/requests/<id>   one entry
-- GET  ${origin}/api/health     collector info: { app: "netbridge", version, requests, ports }
-- GET  ${origin}/events         SSE stream (snapshot event, then live capture events)
+- GET  ${origin}/api/health     collector info: { app: "netbridge", version, requests, now, ports, cwd, command }
+- GET  ${origin}/events         SSE stream (the mock rules, the capture so far in one or more snapshot events, then live capture events)
 - POST ${origin}/api/clear      reset the capture buffer
-- POST ${origin}/api/resend     re-issue a captured request; JSON body {"id"} resends as-is, {"id", "method"?, "url"?, "headers"?, "body"?} resends with edits ("body": null sends no body); returns the settled replay entry (source "replay", replayOf links the original). Requires the header "content-type: application/json" (e.g. curl -H). Redacted header values are stripped before sending.
+- POST ${origin}/api/resend     re-issue a captured request; JSON body {"id"} resends as-is, {"id", "method"?, "url"?, "headers"?, "body"?} resends with edits: "headers" are added to the captured ones (null leaves one out; with "replaceHeaders": true yours are all of them), "body": null sends no body. Returns the settled replay entry (source "replay", replayOf links the original). Requires the header "content-type: application/json" (e.g. curl -H). Redacted header values are stripped before sending.
 
 Mock the app's backends (no app change, takes effect immediately):
 - GET    ${origin}/api/mocks         the rules
-- POST   ${origin}/api/mocks         add a rule, or replace the one with the same id: {"url": "<substring or * pattern>", "method"?, "response"?: {"status", "headers"?, "body"?}, "delayMs"?, "fail"?: "<message>", "enabled"?}. content-type: application/json
+- POST   ${origin}/api/mocks         add a rule, or replace the one with the same id: {"url": "<substring or * pattern>", "exact"?: true (the whole url, * taken literally), "method"?, "response"?: {"status", "headers"?, "body"?}, "delayMs"?, "fail"?: "<message>", "enabled"?}. content-type: application/json
 - DELETE ${origin}/api/mocks/<id>    remove a rule
 
 Example: \`curl -s ${origin}/api/requests\` shows exactly what the server sent and received. Use it to verify outbound calls, inspect payloads, and diagnose failures (entries with state "error", or status >= 400).
 
-Reading entries: ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream). reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received; the calls it made while handling one carry parentId = that entry's id. mocked names the mock rule that answered. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"); sensitive header values (authorization, cookie, …) are redacted by default.
+Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
 
 An MCP server with the same abilities: \`claude mcp add netbridge -- npx -y netbridge mcp\`.`;
 }
@@ -477,93 +576,105 @@ function harQueryString(url: string): { name: string; value: string }[] {
   }
 }
 
-export function buildHar(requests: CapturedRequest[], version: string): object {
-  // seq exists only on client-side rows; server dumps arrive in insertion
-  // order and the sort is stable, so both sources come out chronological.
-  const entries = [...requests]
-    .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
-    .map((r) => {
-      const time = r.durationMs ?? 0;
-      const reqCt = String(r.reqHeaders?.['content-type'] || '');
-      const resCt = String(r.resHeaders?.['content-type'] || '');
-      const entry: Record<string, unknown> = {
-        // Merged rows carry the ts of the LAST phase (the end event), so the
-        // real start is ts minus duration; pending rows only have the start ts.
-        startedDateTime: new Date(r.ts - (r.durationMs ?? 0)).toISOString(),
-        time,
-        request: {
-          method: r.method,
-          url: r.url,
-          httpVersion: 'HTTP/1.1',
-          headers: harHeaders(r.reqHeaders),
-          queryString: harQueryString(r.url),
-          cookies: [],
-          headersSize: -1,
-          bodySize: bodyBytes(r.reqBody, r.reqBodyEncoding),
-          ...(r.reqBody != null
-            ? {
-                postData: {
-                  mimeType: reqCt || 'application/octet-stream',
-                  text: r.reqBody,
-                  // Official `encoding` exists only on response content; use a
-                  // HAR-legal custom field for binary request bodies.
-                  ...(r.reqBodyEncoding === 'base64' ? { _encoding: 'base64' } : {}),
-                },
-              }
-            : {}),
-        },
-        response: {
-          status: r.status ?? 0,
-          statusText: r.statusText ?? '',
-          httpVersion: 'HTTP/1.1',
-          headers: harHeaders(r.resHeaders),
-          cookies: [],
-          content: {
-            size: bodyBytes(r.resBody, r.resBodyEncoding),
-            mimeType: resCt || 'x-unknown',
-            ...(r.resBody != null ? { text: r.resBody } : {}),
-            ...(r.resBodyEncoding === 'base64' ? { encoding: 'base64' } : {}),
-          },
-          redirectURL: '',
-          headersSize: -1,
-          bodySize: bodyBytes(r.resBody, r.resBodyEncoding),
-        },
-        cache: {},
-        // The spec requires the parts to sum to time. Waiting runs until the
-        // headers came in; without that split, all of it counts as waiting.
-        timings:
-          r.ttfbMs != null && r.ttfbMs <= time
-            ? { send: 0, wait: r.ttfbMs, receive: time - r.ttfbMs }
-            : { send: 0, wait: time, receive: 0 },
-      };
-      if (r.state === 'error' && r.error) entry._error = r.error;
-      if (r.state === 'pending') entry._state = 'pending';
-      if (r.reqBodyTruncated || r.resBodyTruncated) entry._bodyTruncated = true;
-      return entry;
-    });
-
+function harEntry(r: CapturedRequest): object {
+  const time = r.durationMs ?? 0;
+  const req = messageOf(r, 'request');
+  const res = messageOf(r, 'response');
   return {
-    log: {
-      version: '1.2',
-      creator: { name: 'netbridge', version },
-      entries,
+    startedDateTime: new Date(startedAt(r)).toISOString(),
+    time,
+    request: {
+      method: r.method,
+      url: r.url,
+      httpVersion: 'HTTP/1.1',
+      headers: harHeaders(r.reqHeaders),
+      queryString: harQueryString(r.url),
+      cookies: [],
+      headersSize: -1,
+      bodySize: req.size,
+      ...(req.body != null
+        ? {
+            postData: {
+              mimeType: String(r.reqHeaders?.['content-type'] || 'application/octet-stream'),
+              text: req.body,
+              // Official `encoding` exists only on response content; use a
+              // HAR-legal custom field for binary request bodies.
+              ...(req.encoding === 'base64' ? { _encoding: 'base64' } : {}),
+            },
+          }
+        : {}),
     },
+    response: {
+      status: r.status ?? 0,
+      statusText: r.statusText ?? '',
+      httpVersion: 'HTTP/1.1',
+      headers: harHeaders(r.resHeaders),
+      cookies: [],
+      content: {
+        size: res.size,
+        mimeType: String(r.resHeaders?.['content-type'] || 'x-unknown'),
+        ...(res.body != null ? { text: res.body } : {}),
+        ...(res.encoding === 'base64' ? { encoding: 'base64' } : {}),
+      },
+      redirectURL: String(r.resHeaders?.location ?? ''),
+      headersSize: -1,
+      bodySize: res.size,
+    },
+    cache: {},
+    // The spec requires the parts to sum to time. Waiting runs until the
+    // headers came in; without that split, all of it counts as waiting.
+    timings:
+      r.ttfbMs != null && r.ttfbMs <= time
+        ? { send: 0, wait: r.ttfbMs, receive: time - r.ttfbMs }
+        : { send: 0, wait: time, receive: 0 },
+    _source: r.source,
+    ...(r.parentId ? { _parentId: r.parentId } : {}),
+    ...(r.replayOf ? { _replayOf: r.replayOf } : {}),
+    ...(r.mocked ? { _mocked: mockText(r) } : {}),
+    ...(r.hops ? { _hops: r.hops } : {}),
+    ...(r.state === 'error' && r.error ? { _error: r.error } : {}),
+    ...(r.state === 'pending' ? { _state: 'pending' } : {}),
+    ...(r.cancelled ? { _cancelled: true } : {}),
+    ...(req.truncated || res.truncated ? { _bodyTruncated: true } : {}),
   };
 }
 
+export type ExportKind = 'json' | 'har';
+
+/** An entry as the collector has it, without what the UI adds. */
+function rawEntry({ seq, gql, gqlErrors, kind, size, ...entry }: CapturedRequest): object {
+  return entry;
+}
+
+/**
+ * The export file. Put together entry by entry: a session at the buffer
+ * limit is longer than the longest string a browser makes.
+ */
+export function exportFile(kind: ExportKind, requests: readonly CapturedRequest[], version: string): Blob {
+  const [head, tail, write] =
+    kind === 'json'
+      ? ['[\n', '\n]\n', rawEntry]
+      : [`{"log":{"version":"1.2","creator":${JSON.stringify({ name: 'netbridge', version })},"entries":[\n`, '\n]}}\n', harEntry];
+  const parts = requests.map((r, i) => `${i ? ',\n' : ''}${JSON.stringify(write(r), null, 2)}`);
+  return new Blob([head, ...parts, tail], { type: 'application/json' });
+}
+
 export function downloadBody(r: CapturedRequest, kind: 'request' | 'response'): void {
-  const body = kind === 'response' ? r.resBody : r.reqBody;
-  const encoding = kind === 'response' ? r.resBodyEncoding : r.reqBodyEncoding;
-  const headers = kind === 'response' ? r.resHeaders : r.reqHeaders;
-  if (body == null) return;
+  const m = messageOf(r, kind);
+  if (m.body == null) return;
   let blob: Blob;
-  if (encoding === 'base64') {
-    const bin = atob(body);
+  if (m.encoding === 'base64') {
+    const bin = atob(m.body);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     blob = new Blob([bytes], { type: 'application/octet-stream' });
   } else {
-    blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+    blob = new Blob([m.body], { type: 'text/plain;charset=utf-8' });
   }
-  downloadBlob(blob, bodyFilename(r, kind, encoding, headers));
+  downloadBlob(blob, bodyFilename(r, kind, m));
+}
+
+/** Download one entry as JSON. */
+export function downloadEntry(r: CapturedRequest): void {
+  downloadBlob(new Blob([JSON.stringify(rawEntry(r), null, 2)], { type: 'application/json' }), `netbridge-entry-${r.id}.json`);
 }

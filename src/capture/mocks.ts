@@ -12,14 +12,15 @@
 import * as fs from 'fs';
 import { findMock, normalizeMockRules } from '../protocol';
 import type { MockRule } from '../protocol';
-import { config, pristineHttpRequest } from './shared';
+import { cancelLater, later, now } from './clock';
+import { config, ownAgent, pristineHttpRequest } from './shared';
 
 let rules: MockRule[] = [];
 let synced = false;
 let onSync: (() => void)[] = [];
 /** How long a process's first calls wait for the rules at most. */
 const SYNC_WAIT_MS = 300;
-const syncDeadline = Date.now() + SYNC_WAIT_MS;
+const syncDeadline = now() + SYNC_WAIT_MS;
 
 function setRules(next: unknown): void {
   if (Array.isArray(next)) rules = next as MockRule[];
@@ -44,9 +45,9 @@ export function mockFor(method: string, url: string): MockRule | undefined {
 export function mocksReady(): Promise<void> | undefined {
   if (synced) return undefined;
   return new Promise((resolve) => {
-    const t = setTimeout(resolve, Math.max(0, syncDeadline - Date.now()));
+    const t = later(resolve, Math.max(0, syncDeadline - now()));
     onSync.push(() => {
-      clearTimeout(t);
+      cancelLater(t);
       resolve();
     });
   });
@@ -62,7 +63,7 @@ function connect(): void {
       port: config.port,
       path: '/api/mocks/stream',
       headers: { 'x-netbridge-token': config.token },
-      agent: false,
+      agent: ownAgent,
     },
     (res) => {
       if (res.statusCode !== 200) {
@@ -86,7 +87,7 @@ function connect(): void {
           nl = buffer.indexOf('\n');
         }
       });
-      res.on('end', reconnect);
+      res.on('close', reconnect);
     }
   );
   // Never keep the host process alive for the rules stream.
@@ -102,7 +103,7 @@ let reconnecting = false;
 function reconnect(): void {
   if (reconnecting) return;
   reconnecting = true;
-  const t = setTimeout(() => {
+  const t = later(() => {
     reconnecting = false;
     connect();
   }, retryMs);
@@ -122,7 +123,7 @@ export function startMockSync(): void {
       /* the collector reports a bad file; the stream still syncs */
     }
   }
-  const t = setTimeout(() => setRules(undefined), SYNC_WAIT_MS);
+  const t = later(() => setRules(undefined), SYNC_WAIT_MS);
   t.unref?.();
   connect();
 }

@@ -14,13 +14,13 @@ npx netbridge -- pnpm dev          # or: next dev, node server.js, tsx script.ts
 ```
 
 - Everything after `--` runs as usual. Every Node process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) inherits the preload; non-Node children (curl, python) are invisible.
-- The banner prints the UI address: `netbridge vX.Y.Z  UI  →  http://localhost:4499`. 4499 is the default; a busy port moves to the next free one, so **read the port from the banner** (or probe `GET /api/health` on 4499–4510: the collector answers `{"app":"netbridge", …, "ports":[<app ports>]}`).
-- The collector lives exactly as long as the wrapped command. Start a dev server in the background (your shell's background mode, or `nohup … &`) and keep it running while you work; for a one-shot script, hold the collector open after the script exits:
+- The banner prints the UI address: `netbridge vX.Y.Z  UI  →  http://localhost:4499`. 4499 is the default; a busy port moves to the next free one, so **read the port from the banner** (or probe `GET /api/health` on 4499–4518: the collector answers `{"app":"netbridge", …, "ports":[<app ports>], "cwd", "command"}`).
+- The collector lives exactly as long as the wrapped command. Start a dev server in the background (your shell's background mode, or `nohup … &`) and keep it running while you work. For a one-shot script, `--keep-open` holds the collector open after the script exits, until you stop it, so run it in the background too:
   ```bash
-  npx netbridge -- sh -c 'node script.mjs; sleep 600'
+  npx netbridge --keep-open -- node script.mjs
   ```
 - Useful flags: `--port N`, `--mocks FILE` (load/save mock rules), `--overlay` (in-page bubble showing each page's server calls), `--exclude PATTERN` (hide noise in the UI only). Full list: `npx netbridge --help`.
-- Environment knobs: `NETBRIDGE_REDACT=0` shows `authorization` / `cookie` / `set-cookie` / `x-api-key` values (redacted by default); `NETBRIDGE_BODY_LIMIT` raises the 256 KB per-body cap.
+- Environment knobs: `NETBRIDGE_REDACT=0` shows the values of credential headers, which are redacted by default (`authorization`, cookies, whatever is named like a token, secret or key, any JWT); `NETBRIDGE_BODY_LIMIT=2MB` raises the 256 KB per-body cap (at most 32 MB).
 
 Done when `GET http://127.0.0.1:<port>/api/health` answers and the app is up.
 
@@ -41,14 +41,15 @@ Reading entries:
 - `state` is `pending`, `done` or `error`. An `error` entry carries `error` (the network failure, with its cause such as `ECONNREFUSED`); a `done` entry carries `status`.
 - `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…), `undici`, `replay` (a resend), or `inbound` (a request **your server received**).
 - `parentId` links a call to the `inbound` entry it was made for. Summaries of inbound entries carry `kind` (`page`, `navigation`, `prefetch`, `action`, `api`), and a Next.js server action carries `serverAction: { id, name, file }`. `GET /api/requests?parent=<inbound id>` lists one page render's calls. An inbound request appears only once it made an outbound call.
-- Bodies are decoded (gzip/br/deflate). Binary bodies are base64 (`reqBodyEncoding` / `resBodyEncoding: "base64"`); bodies over the cap set `reqBodyTruncated` / `resBodyTruncated`. Redacted header values read `«redacted»`.
-- `mocked` names the mock rule that answered the call instead of the backend.
+- Response bodies are decompressed (gzip/br/deflate); a compressed request body is kept as it is. Binary bodies are base64 (`reqBodyEncoding` / `resBodyEncoding: "base64"`); text that wasn't UTF-8 on the wire names its charset (`reqBodyCharset` / `resBodyCharset`); bodies over the cap set `reqBodyTruncated` / `resBodyTruncated`. Redacted header values read `«redacted»`.
+- `mocked` names the mock rule that applied to the call, `mockAction` what it did: `response` and `fail` replaced the backend's answer, `delay` only held it back.
+- `cancelled: true`: the app stopped reading before the body ended. A long body it never reads leaves the entry `pending`, with a `status`. `hops`: the requests of a redirect that was followed.
 - `ttfbMs` is the wait until the response headers came in; `durationMs` runs until the body was done. A long `ttfbMs` points at the server, a long gap after it at a big or streamed body.
 - GraphQL calls all share one url; `summary=1` entries carry `gql` (operations such as `"mutation AddOrder"`) and `gqlErrors` (the messages of the response's `errors` array). A 200 with `gqlErrors` is a failed operation.
 - `reqTokens` holds the JWTs from the request headers, decoded at capture: `{ header, scheme, jose, claims }`, never the signature. Check `exp` against the entry's start (`ts - durationMs`), `aud`, `azp` and `scope` first when a call gets a 401 or 403; this works even though the header value itself reads `«redacted»`.
 - `resChunks` lists when a body that came in pieces arrived, as `[ms since start, bytes]`. A `pending` entry that already has a `status` is still receiving its body: a stream such as an LLM response.
 
-Query options for `/api/requests`: `parent=`, `source=`, `since=<epoch ms>`, `limit=<newest n>`, `summary=1` (no headers or bodies; use it first, then fetch single entries).
+Query options for `/api/requests`: `q=<text>` (in the url, headers, bodies or error), `parent=`, `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` (no headers or bodies; use it first, then fetch single entries).
 
 Done when you can point at the exact entry (or its absence) that explains the behaviour.
 
@@ -68,7 +69,8 @@ Check these before suspecting netbridge:
 - The app was started outside netbridge, or this is a different netbridge run (check `/api/health`'s `ports` against the app's port).
 - A cache answered it: Next.js `fetch` cache / ISR hits never reach the network, so fewer calls than the code makes usually means the cache works.
 - It ran in the Edge runtime (Next.js Edge middleware / route handlers): that isn't Node.
-- It came from a non-Node child process.
+- It went over HTTP/2 (`http2`, gRPC) or a WebSocket: neither is captured.
+- It came from a non-Node child process, or from code running in Bun itself.
 - It's browser traffic: that's the browser's own Network tab.
 
 netbridge binds to `127.0.0.1` and keeps captures in memory only. It is a development tool: run it around dev servers, scripts and tests, never around a production process.

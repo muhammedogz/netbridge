@@ -15,7 +15,9 @@
     host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:block;';
     const root = host.attachShadow({ mode: 'closed' });
     const frame = document.createElement('iframe');
-    frame.src = `${origin}/overlay.html?trace=${encodeURIComponent(trace)}`;
+    // When this page's load began: what the server got since is this page's.
+    const since = Math.floor(performance.timeOrigin);
+    frame.src = `${origin}/overlay.html?trace=${encodeURIComponent(trace)}&since=${since}`;
     frame.title = 'netbridge';
     frame.style.cssText =
       'display:block;border:0;width:0;height:0;border-radius:16px;color-scheme:normal;box-shadow:0 4px 16px rgba(0,0,0,.35);';

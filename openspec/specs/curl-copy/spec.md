@@ -5,7 +5,7 @@ Reproduce a captured request as runnable client code — cURL, JavaScript `fetch
 ## Requirements
 ### Requirement: Copy as fetch / Python snippets
 
-The request copy menu SHALL offer "fetch (JS)" and "Python — requests" items that copy a runnable snippet reproducing the captured request: method (fetch omits it for GET), all captured request headers except `content-length`, and the utf8 request body. Binary (base64) bodies SHALL be replaced by a language-appropriate comment noting the omission and size; truncated bodies SHALL append a truncation comment.
+The request copy menu SHALL offer "fetch (JS)" and "Python — requests" items that copy a runnable snippet reproducing the captured request: method (fetch omits it for GET), all captured request headers except those the client works out itself (`content-length`, `connection`, `transfer-encoding`, …), and the utf8 request body (as a comment where fetch refuses one, on GET and HEAD). Binary (base64) bodies SHALL be replaced by a language-appropriate comment noting the omission and size; truncated bodies SHALL append a truncation comment.
 
 #### Scenario: POST with JSON body as fetch
 
@@ -28,7 +28,7 @@ The request copy menu SHALL offer a "cURL" item that copies a `curl` command rep
 
 ### Requirement: Generated command is runnable and shell-safe
 
-The generated command SHALL be valid POSIX shell: every argument single-quoted with embedded single quotes escaped via `'\''`, method mapped with `-X` (omitted for GET), one `-H 'name: value'` per captured request header excluding `content-length`, and multi-line output joined with trailing `\` continuations.
+The generated command SHALL be valid POSIX shell: every argument single-quoted with embedded single quotes escaped via `'\''`, method mapped with `-X` (omitted for a GET without a body; `--head` for HEAD), one `-H 'name: value'` per captured request header excluding those curl works out itself (`content-length`, `connection`, …) and `accept-encoding`, which becomes `--compressed`, and multi-line output joined with trailing `\` continuations.
 
 #### Scenario: POST with JSON body
 

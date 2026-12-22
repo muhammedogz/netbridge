@@ -1,4 +1,7 @@
-/** The collector's in-memory request table. */
+/**
+ * The collector's in-memory request table. The UI keeps its copy of the
+ * capture in one too, so no Node APIs here.
+ */
 import { DEFAULT_BUFFER_LIMIT, MAX_ENTRIES, entrySize, mergeEvent } from '../protocol';
 import type { Entry, NetbridgeEvent } from '../protocol';
 
@@ -24,38 +27,71 @@ export function isListen(value: unknown): value is { kind: 'listen'; pid: number
   );
 }
 
+/** Whether an event is the last one of its call. */
+export function isLast(event: NetbridgeEvent): boolean {
+  return event.phase === 'end' || event.phase === 'error';
+}
+
+/** Ids of dropped calls to remember. */
+const MAX_DROPPED = 20_000;
+
 /**
  * Entries in arrival order, bounded by count and by total size: past either
- * limit the oldest go first. The newest entry always stays, however large.
+ * limit the oldest go first, and among them the ones that are done, since a
+ * call still open (a long stream) has more to come. The newest entry always
+ * stays, however large.
  */
 export class RequestStore {
   private entries = new Map<string, Entry>();
   private sizes = new Map<string, number>();
   private bytes = 0;
+  /**
+   * Calls whose entry went. An event still to come (also for one that was
+   * given up on) would bring them back as entries with no request to show.
+   */
+  private dropped = new Set<string>();
 
   constructor(
     readonly maxBytes = DEFAULT_BUFFER_LIMIT,
     readonly maxEntries = MAX_ENTRIES
   ) {}
 
-  /** Merge an event into its entry, then evict past the limits. */
-  record(event: NetbridgeEvent): Entry {
+  /** Merge an event into its entry, then evict past the limits. False when the entry is gone. */
+  record(event: NetbridgeEvent): boolean {
+    if (this.dropped.has(event.id)) {
+      if (isLast(event)) this.dropped.delete(event.id);
+      return false;
+    }
     const entry = mergeEvent(this.entries.get(event.id), event) as Entry;
     this.entries.set(event.id, entry);
     const size = entrySize(entry);
     this.bytes += size - (this.sizes.get(event.id) ?? 0);
     this.sizes.set(event.id, size);
     while (this.entries.size > 1 && (this.entries.size > this.maxEntries || this.bytes > this.maxBytes)) {
-      const oldest = this.entries.keys().next().value as string;
-      this.delete(oldest);
+      this.evict(event.id);
     }
-    return entry;
+    return true;
   }
 
-  private delete(id: string): void {
-    this.bytes -= this.sizes.get(id) ?? 0;
-    this.sizes.delete(id);
-    this.entries.delete(id);
+  private evict(newest: string): void {
+    let oldest: string | undefined;
+    for (const [id, entry] of this.entries) {
+      if (id === newest) continue;
+      oldest ??= id;
+      if (entry.state === 'pending') continue;
+      oldest = id;
+      break;
+    }
+    if (oldest === undefined) return;
+    this.forget(oldest);
+    this.bytes -= this.sizes.get(oldest) ?? 0;
+    this.sizes.delete(oldest);
+    this.entries.delete(oldest);
+  }
+
+  private forget(id: string): void {
+    this.dropped.add(id);
+    if (this.dropped.size > MAX_DROPPED) this.dropped.delete(this.dropped.values().next().value as string);
   }
 
   get(id: string): Entry | undefined {
@@ -76,6 +112,7 @@ export class RequestStore {
   }
 
   clear(): void {
+    for (const id of this.entries.keys()) this.forget(id);
     this.entries.clear();
     this.sizes.clear();
     this.bytes = 0;

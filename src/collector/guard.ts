@@ -55,7 +55,9 @@ export function isOwnOrigin(origin: string, port: number, allowed: ReadonlySet<s
 export function parseAllowedHosts(value: string | undefined): Set<string> {
   const out = new Set<string>();
   for (const part of (value ?? '').split(',')) {
-    const name = part.trim() ? hostnameOf(part.trim()) : null;
+    // Copied from the address bar, it comes with a scheme.
+    const host = part.trim().replace(/^[a-z]+:\/\//i, '');
+    const name = host ? hostnameOf(host) : null;
     if (name) out.add(name);
   }
   return out;

@@ -2,20 +2,36 @@
  * `netbridge mcp`: a Model Context Protocol server on stdio, so a coding
  * agent (Claude Code, Cursor, …) can read and replay captured traffic and
  * manage mock rules itself. It talks to a running collector over its HTTP
- * API and finds it the way the DevTools panel does: ports 4499–4510.
+ * API and finds it the way the DevTools panel does: ports 4499–4518.
  *
  *   claude mcp add netbridge -- npx -y netbridge mcp
  */
-import * as readline from 'readline';
-import { callSteps, claimTime, duplicateCounts, hostStats, startedAt } from './protocol';
+import * as path from 'path';
+import { prettyJson } from './json';
+import {
+  DEFAULT_PORT,
+  PORT_RANGE,
+  callSteps,
+  claimTime,
+  duplicateCounts,
+  hostStats,
+  noBody,
+  responseSize,
+  startedAt,
+  storedBytes,
+  tokenTiming,
+} from './protocol';
 import type { Entry, EntrySummary, Health, MockRule } from './protocol';
 import { packageVersion } from './version';
 
-const PORTS = Array.from({ length: 12 }, (_, i) => 4499 + i);
-// Versions this server can speak (it only offers tools, which none of them
-// changed); the client's choice wins when listed, else the first one.
-const PROTOCOL_VERSIONS = ['2025-06-18', '2025-11-25', '2025-03-26', '2024-11-05'];
+const PORTS = Array.from({ length: PORT_RANGE }, (_, i) => DEFAULT_PORT + i);
+const PORTS_TEXT = `${DEFAULT_PORT}-${DEFAULT_PORT + PORT_RANGE - 1}`;
+/** A collector busy with a large answer still has this long to say it is there. */
+const HEALTH_MS = 2000;
 const DEFAULT_BODY_CHARS = 20_000;
+/** Of a binary body: enough to recognize its format by. */
+const DEFAULT_BINARY_CHARS = 400;
+const MAX_TREE_ROWS = 200;
 
 type Args = Record<string, unknown>;
 
@@ -25,37 +41,86 @@ class ToolError extends Error {}
 // Collector access
 // ---------------------------------------------------------------------------
 
-async function health(port: number): Promise<Health | null> {
+interface Running {
+  port: number;
+  health: Health;
+}
+
+async function probe(port: number): Promise<Running | null> {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) });
-    const body = (await res.json()) as Health;
-    return body?.app === 'netbridge' ? body : null;
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(HEALTH_MS) });
+    const health = (await res.json()) as Health;
+    return health?.app === 'netbridge' ? { port, health } : null;
   } catch {
     return null;
   }
 }
 
-/** The collector to use, plus a note when the choice was ambiguous. */
-async function collector(args: Args): Promise<{ base: string; note: string }> {
-  if (args.port != null) {
-    const port = Number(args.port);
-    if (!(await health(port))) throw new ToolError(`no netbridge collector answers on port ${port}`);
-    return { base: `http://127.0.0.1:${port}`, note: '' };
-  }
+async function running(): Promise<Running[]> {
+  return (await Promise.all(PORTS.map(probe))).filter((c): c is Running => c !== null);
+}
+
+/** A collector in words an agent can tell it by: `4500 (next dev, in /home/me/shop)`. */
+function named({ port, health }: Running): string {
+  const { command, cwd } = health;
+  const what = [command && command.length > 60 ? `${command.slice(0, 60)}…` : command, cwd && `in ${cwd}`];
+  return cwd || command ? `${port} (${what.filter(Boolean).join(', ')})` : String(port);
+}
+
+function within(dir: string, parent: string): boolean {
+  const rel = path.relative(parent, dir);
+  return !path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..';
+}
+
+/**
+ * How far a collector's app is from the directory this server was started
+ * in, usually the project the agent works on: the same (0), below it, above
+ * it, or somewhere else (3).
+ */
+function distance({ health }: Running): number {
+  const here = process.cwd();
+  if (!health.cwd) return 3;
+  if (path.relative(here, health.cwd) === '') return 0;
+  if (within(health.cwd, here)) return 1;
+  return within(here, health.cwd) ? 2 : 3;
+}
+
+/**
+ * The collector to use, plus a note when it may not be the one that is meant.
+ * To change something (`writes`) it has to be: another project's app may be
+ * the only one running.
+ */
+async function collector(args: Args, writes = false): Promise<{ base: string; note: string }> {
+  const at = (port: number) => `http://127.0.0.1:${port}`;
   // NETBRIDGE_PORT in the MCP server's env pins the collector.
-  const pinned = Number(process.env.NETBRIDGE_PORT);
-  if (pinned && (await health(pinned))) return { base: `http://127.0.0.1:${pinned}`, note: '' };
-  const found = (await Promise.all(PORTS.map(async (p) => ((await health(p)) ? p : null)))).filter(
-    (p): p is number => p !== null
-  );
-  if (found.length === 0) {
+  const pinned = args.port || process.env.NETBRIDGE_PORT;
+  if (pinned) {
+    const port = Number(pinned);
+    if (await probe(port)) return { base: at(port), note: '' };
+    const others = await running();
+    const from = args.port ? '' : ' (from NETBRIDGE_PORT)';
+    const hint = others.length ? `. Running: ${others.map(named).join('; ')}. Pass "port" to use one of them` : '';
+    throw new ToolError(`no netbridge collector answers on port ${pinned}${from}${hint}`);
+  }
+  const found = (await running()).sort((a, b) => distance(a) - distance(b) || a.port - b.port);
+  const [best, next] = found;
+  if (!best) {
     throw new ToolError(
-      'no running netbridge collector found on ports 4499-4510. Start the app through netbridge first, e.g. `npx netbridge -- next dev`.'
+      `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first, e.g. \`npx netbridge -- next dev\`.`
     );
   }
-  const note =
-    found.length > 1 ? `(collectors on ports ${found.join(', ')}; using ${found[0]}, pass "port" to pick another)\n` : '';
-  return { base: `http://127.0.0.1:${found[0]}`, note };
+  if (writes && distance(best) === 3) {
+    const which = next ? `none of those running belongs` : `the one running doesn't belong`;
+    throw new ToolError(`${which} to this directory: ${found.map(named).join('; ')}. Pass "port" to use ${next ? 'one of them' : 'it'} all the same`);
+  }
+  let note = '';
+  if (next) {
+    const why = distance(best) < distance(next) ? ', the closest to this directory' : '';
+    note = `(collectors: ${found.map(named).join('; ')}. Using ${best.port}${why}; pass "port" to pick another)\n`;
+  } else if (best.health.cwd && distance(best) === 3) {
+    note = `(collector ${named(best)}, which is not this directory)\n`;
+  }
+  return { base: at(best.port), note };
 }
 
 async function api<T>(base: string, path: string, init?: RequestInit): Promise<T> {
@@ -84,10 +149,26 @@ const json = (body: unknown): RequestInit => ({
 // Formatting: compact text reads better for an agent than raw JSON.
 // ---------------------------------------------------------------------------
 
-function statusText(e: Pick<Entry, 'state' | 'status' | 'error'>): string {
-  if (e.state === 'pending') return 'pending';
-  if (e.state === 'error') return `error (${e.error ?? 'failed'})`;
-  return String(e.status ?? '');
+/** How a call went. `reason` is the status text, for the detailed view. */
+function outcome(e: Pick<Entry, 'state' | 'status' | 'error' | 'cancelled'>, reason?: string): string {
+  const status = e.status == null ? '' : `${e.status}${reason ? ` ${reason}` : ''}`;
+  if (e.state === 'pending') return status ? `${status} (body still arriving)` : 'pending';
+  if (e.state === 'error') return `${status && `${status}, then `}error (${e.error ?? 'failed'})`;
+  return e.cancelled ? `${status} (not read to the end)` : status;
+}
+
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** Local time, like the app's own log lines. */
+function clock(ms: number): string {
+  const d = new Date(ms);
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+function mockTag(e: Pick<Entry, 'mocked' | 'mockAction'>): string {
+  if (!e.mocked) return '';
+  // The answer to a delayed call is the backend's own.
+  return `${e.mockAction === 'delay' ? 'delayed' : e.mockAction === 'fail' ? 'failed' : 'mocked'}-by:${e.mocked}`;
 }
 
 function line(e: EntrySummary, extra = ''): string {
@@ -97,31 +178,39 @@ function line(e: EntrySummary, extra = ''): string {
     e.serverAction ? `action:${e.serverAction.name ?? e.serverAction.id}${e.serverAction.file ? `@${e.serverAction.file}` : ''}` : '',
     e.gql ? `graphql:${e.gql.join(',')}` : '',
     e.gqlErrors ? `GRAPHQL-ERRORS:${e.gqlErrors.length}` : '',
-    e.mocked ? `mocked:${e.mocked}` : '',
+    mockTag(e),
+    e.replayOf ? `replay-of:${e.replayOf}` : '',
     e.parentId ? `parent:${e.parentId}` : '',
   ]
     .filter(Boolean)
     .join(' ');
   const ms = e.durationMs != null ? `${e.durationMs}ms` : '';
-  return `${e.id}  ${e.method} ${e.url}  ${statusText(e)}  ${ms}  [${tags}]${extra}`;
+  return `${e.id}  ${e.method} ${e.url}  ${outcome(e)}  ${ms}  [${tags}]${extra}`;
 }
 
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more chars; raise maxBodyChars)` : text;
+  if (text.length <= max) return text;
+  // Not in the middle of an emoji.
+  const end = /[\ud800-\udbff]/.test(text[max - 1]) ? max - 1 : max;
+  return `${text.slice(0, end)}\n… (${text.length - end} more chars; raise maxBodyChars)`;
 }
 
-function bodyText(body: string | undefined, encoding: string | undefined, truncated: boolean | undefined, max: number) {
-  if (body == null) return '(none)';
-  let text = body;
-  if (encoding === 'base64') text = `(binary, base64)\n${body}`;
-  else {
-    try {
-      text = JSON.stringify(JSON.parse(body), null, 2);
-    } catch {
-      /* not JSON */
-    }
-  }
-  return clip(text, max) + (truncated ? '\n(truncated at capture: the body was larger than NETBRIDGE_BODY_LIMIT)' : '');
+type Side = 'request' | 'response';
+
+/** Why there is no body to show. */
+function bodyText(e: Entry, side: Side, max?: number): string {
+  const [body, encoding, truncated] =
+    side === 'request'
+      ? [e.reqBody, e.reqBodyEncoding, e.reqBodyTruncated]
+      : [e.resBody, e.resBodyEncoding, e.resBodyTruncated];
+  if (!body) return noBody(e, side);
+  const kept = storedBytes(body, encoding);
+  const whole = side === 'request' ? (e.reqBodySize ?? 0) : responseSize(e);
+  const cut = truncated
+    ? `\n(truncated at capture: the first ${kept} bytes${whole > kept ? ` of ${whole}` : ''}; NETBRIDGE_BODY_LIMIT sets how many are kept)`
+    : '';
+  if (encoding === 'base64') return `(binary, ${kept} bytes, in base64)\n${clip(body, max ?? DEFAULT_BINARY_CHARS)}${cut}`;
+  return clip(prettyJson(body, truncated) ?? body, max ?? DEFAULT_BODY_CHARS) + cut;
 }
 
 function headerLines(h?: Record<string, string>): string {
@@ -134,8 +223,9 @@ function timing(e: Entry): string {
   if (e.ttfbMs == null) return '';
   const body = e.durationMs != null ? `, body ${e.durationMs - e.ttfbMs} ms` : ', body still arriving';
   const chunks = e.resChunks;
+  const count = e.resPieces ?? chunks?.length;
   const pieces = chunks?.length
-    ? `; body came in ${chunks.length} pieces, first after ${chunks[0][0]} ms, last after ${chunks[chunks.length - 1][0]} ms`
+    ? `; body came in ${count} pieces, first after ${chunks[0][0]} ms, last after ${chunks[chunks.length - 1][0]} ms`
     : '';
   return `timing: waiting for headers ${e.ttfbMs} ms${body}${pieces}`;
 }
@@ -149,22 +239,33 @@ function tokenLines(e: Entry): string[] {
     const claims = TOKEN_CLAIMS.filter((k) => t.claims[k] !== undefined).map(
       (k) => `${k}=${typeof t.claims[k] === 'string' ? t.claims[k] : JSON.stringify(t.claims[k])}`
     );
-    const exp = claimTime(t.claims, 'exp');
-    if (exp != null) {
-      const mins = Math.round((exp - at) / 60000);
-      claims.push(`exp=${new Date(exp).toISOString()} (${exp <= at ? `EXPIRED ${-mins} min before the call` : `valid ${mins} min more`})`);
+    for (const name of ['nbf', 'exp'] as const) {
+      const time = claimTime(t.claims, name);
+      if (time != null) claims.push(`${name}=${new Date(time).toISOString()}`);
     }
-    return `token in ${t.header}${t.scheme ? ` (${t.scheme})` : ''}, alg ${t.jose.alg}: ${claims.join(', ')}`;
+    const timing = tokenTiming(t.claims, at);
+    const verdict = timing ? `; ${timing.bad ? timing.text.toUpperCase() : timing.text}` : '';
+    return `token in ${t.header}${t.scheme ? ` (${t.scheme})` : ''}, alg ${t.jose.alg}: ${claims.join(', ')}${verdict}`;
   });
 }
 
-function describe(e: Entry, max: number): string {
+function mockLine(e: Entry): string {
+  if (!e.mocked) return '';
+  if (e.mockAction === 'delay') return `held back by mock rule ${e.mocked}; the answer is the backend's own`;
+  return `${e.mockAction === 'fail' ? 'failed' : 'answered'} by mock rule ${e.mocked}, not by the backend`;
+}
+
+function describe(e: Entry, max?: number): string {
+  const started = new Date(startedAt(e));
+  const date = `${started.getFullYear()}-${two(started.getMonth() + 1)}-${two(started.getDate())}`;
   const head = [
     `${e.method} ${e.url}`,
-    `status: ${statusText(e)}${e.statusText ? ` ${e.statusText}` : ''}${e.durationMs != null ? `, ${e.durationMs} ms` : ''}`,
+    `status: ${outcome(e, e.statusText)}${e.durationMs != null ? `, ${e.durationMs} ms` : ''}`,
+    `started: ${date} ${clock(started.getTime())} (${Math.round((Date.now() - started.getTime()) / 1000)} s ago)`,
     `source: ${e.source}, pid ${e.pid}, id ${e.id}`,
     e.parentId ? `made while handling inbound request ${e.parentId} (see get_call_tree)` : '',
-    e.mocked ? `answered by mock rule ${e.mocked}` : '',
+    e.hops ? `redirects: ${e.hops.map((h) => `${h.method} ${h.url} ${h.status ?? ''}`.trim()).join(' -> ')}` : '',
+    mockLine(e),
     e.replayOf ? `replay of ${e.replayOf}` : '',
     timing(e),
     ...tokenLines(e),
@@ -172,9 +273,9 @@ function describe(e: Entry, max: number): string {
   return [
     head.join('\n'),
     `## request headers (auth and cookie values are redacted)\n${headerLines(e.reqHeaders)}`,
-    `## request body\n${bodyText(e.reqBody, e.reqBodyEncoding, e.reqBodyTruncated, max)}`,
+    `## request body\n${bodyText(e, 'request', max)}`,
     `## response headers\n${headerLines(e.resHeaders)}`,
-    `## response body\n${bodyText(e.resBody, e.resBodyEncoding, e.resBodyTruncated, max)}`,
+    `## response body\n${bodyText(e, 'response', max)}`,
   ].join('\n\n');
 }
 
@@ -185,7 +286,7 @@ function callTree(parent: EntrySummary | undefined, calls: EntrySummary[]): stri
     .sort((a, b) => startedAt(a) - startedAt(b))
     .map((c) => {
       const n = dups.get(c.key);
-      return `  +${startedAt(c) - origin}ms  ${line(c, n ? `  DUPLICATE x${n}` : '')}`;
+      return `  +${Math.max(0, startedAt(c) - origin)}ms  ${line(c, n ? `  DUPLICATE x${n}` : '')}`;
     });
   const dupCalls = [...dups.values()].reduce((a, b) => a + b, 0);
   const summary = [
@@ -196,7 +297,8 @@ function callTree(parent: EntrySummary | undefined, calls: EntrySummary[]): stri
     .filter(Boolean)
     .join(', ');
   const title = parent ? line(parent) : '(inbound request not recorded)';
-  return `${title}\n${summary}\n${rows.join('\n')}`;
+  const more = rows.length > MAX_TREE_ROWS ? `\n  … ${rows.length - MAX_TREE_ROWS} more; list_requests with this parent shows them` : '';
+  return `${title}\n${summary}\n${rows.slice(0, MAX_TREE_ROWS).join('\n')}${more}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -204,58 +306,75 @@ function callTree(parent: EntrySummary | undefined, calls: EntrySummary[]): stri
 // ---------------------------------------------------------------------------
 
 const PORT_PROP = {
-  port: { type: 'number', description: 'collector port; omit to find the running one (4499-4510)' },
+  port: { type: 'number', description: `collector port; omit to find the running one (${PORTS_TEXT})` },
 };
+
+/** Hints for the client's permission prompts. */
+interface Annotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
 
 interface Tool {
   name: string;
   description: string;
-  inputSchema: object;
+  inputSchema: { type: 'object'; properties: object; required?: string[] };
+  annotations: Annotations;
   run(args: Args): Promise<string>;
 }
 
-const STATUS_HELP = '"200", "4xx", "5xx", "error" or "pending"';
+const READS: Annotations = { readOnlyHint: true, openWorldHint: false };
 
-function matchesStatus(e: EntrySummary, wanted: string): boolean {
-  const w = wanted.toLowerCase();
-  if (w === 'error' || w === 'pending') return e.state === w;
-  if (e.status == null) return false;
-  const code = String(e.status);
-  return w.length === 3 && [...w].every((ch, i) => ch === 'x' || ch === code[i]);
+const STATUS_HELP = '"200", "4xx", "5xx", "error" or "pending", or several: "4xx,5xx,error"';
+
+/** Whether an entry has one of the statuses wanted. Throws for one there is no such thing as. */
+function statusMatcher(wanted: string): (e: EntrySummary) => boolean {
+  const all = wanted.toLowerCase().split(/[\s,|]+/).filter(Boolean);
+  const odd = all.find((w) => !/^(?:[1-5x][\dx]{2}|error|pending)$/.test(w));
+  if (odd) throw new ToolError(`unknown status "${odd}": use ${STATUS_HELP}`);
+  return ({ state, status }) =>
+    all.some((w) => state === w || (status != null && [...w].every((ch, i) => ch === 'x' || ch === String(status)[i])));
 }
 
 const tools: Tool[] = [
   {
     name: 'list_requests',
     description:
-      'List captured server-side HTTP requests, newest last: id, method, url, status, duration, source and the inbound request that made it. Use get_request for headers and bodies.',
+      'List captured server-side HTTP requests, newest last: id, method, url, status, duration, start time, source and the inbound request that made it. Use get_request for headers and bodies.',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'only urls containing this text' },
+        search: { type: 'string', description: 'only requests with this text in the url, headers, bodies or error message' },
         method: { type: 'string' },
         status: { type: 'string', description: STATUS_HELP },
         source: { type: 'string', enum: ['fetch', 'http', 'undici', 'replay', 'inbound'] },
         parent: { type: 'string', description: 'only calls made while handling this inbound request id' },
+        sinceSeconds: { type: 'number', description: 'only requests active in the last N seconds, or still running' },
         limit: { type: 'number', description: 'newest N matches (default 50)' },
         ...PORT_PROP,
       },
     },
+    annotations: READS,
     async run(args) {
       const { base, note } = await collector(args);
       const q = new URLSearchParams({ summary: '1' });
       if (args.parent) q.set('parent', String(args.parent));
       if (args.source) q.set('source', String(args.source));
+      if (args.search) q.set('q', String(args.search));
+      if (Number(args.sinceSeconds) > 0) q.set('since', String(Math.floor(Date.now() - Number(args.sinceSeconds) * 1000)));
       let list = await api<EntrySummary[]>(base, `/api/requests?${q}`);
       if (args.url) list = list.filter((e) => e.url.toLowerCase().includes(String(args.url).toLowerCase()));
-      if (args.method) list = list.filter((e) => e.method === String(args.method).toUpperCase());
-      if (args.status) list = list.filter((e) => matchesStatus(e, String(args.status)));
+      if (args.method) list = list.filter((e) => e.method.toUpperCase() === String(args.method).toUpperCase());
+      if (args.status) list = list.filter(statusMatcher(String(args.status)));
       const total = list.length;
       const limit = Number(args.limit) > 0 ? Number(args.limit) : 50;
       list = list.slice(-limit);
       if (total === 0) return `${note}no matching requests`;
       const head = total > list.length ? `showing the newest ${list.length} of ${total}\n` : '';
-      return note + head + list.map((e) => line(e)).join('\n');
+      return note + head + list.map((e) => line(e, `  ${clock(startedAt(e))}`)).join('\n');
     },
   },
   {
@@ -263,6 +382,7 @@ const tools: Tool[] = [
     description:
       'Outbound calls per backend host: count, failures (network errors, 4xx, 5xx), p50/p95/max duration and bytes received, busiest first. Shows which backend is slow or failing.',
     inputSchema: { type: 'object', properties: { ...PORT_PROP } },
+    annotations: READS,
     async run(args) {
       const { base, note } = await collector(args);
       const stats = hostStats(await api<EntrySummary[]>(base, '/api/requests?summary=1'));
@@ -289,16 +409,19 @@ const tools: Tool[] = [
       type: 'object',
       properties: {
         id: { type: 'string' },
-        maxBodyChars: { type: 'number', description: `per body (default ${DEFAULT_BODY_CHARS})` },
+        maxBodyChars: {
+          type: 'number',
+          description: `per body (default ${DEFAULT_BODY_CHARS}, or ${DEFAULT_BINARY_CHARS} of a binary one)`,
+        },
         ...PORT_PROP,
       },
       required: ['id'],
     },
+    annotations: READS,
     async run(args) {
       const { base, note } = await collector(args);
       const entry = await api<Entry>(base, `/api/requests/${encodeURIComponent(String(args.id))}`);
-      const max = Number(args.maxBodyChars) > 0 ? Number(args.maxBodyChars) : DEFAULT_BODY_CHARS;
-      return note + describe(entry, max);
+      return note + describe(entry, Number(args.maxBodyChars) > 0 ? Number(args.maxBodyChars) : undefined);
     },
   },
   {
@@ -309,6 +432,7 @@ const tools: Tool[] = [
       type: 'object',
       properties: { id: { type: 'string', description: 'inbound request id' }, ...PORT_PROP },
     },
+    annotations: READS,
     async run(args) {
       const { base, note } = await collector(args);
       let id = args.id ? String(args.id) : '';
@@ -326,32 +450,37 @@ const tools: Tool[] = [
   {
     name: 'resend_request',
     description:
-      'Re-issue a captured request from the collector, optionally with a different method, url, headers or body, and return the result. Redacted header values are dropped; pass real values in headers to include them.',
+      'Really send a captured request again, from the collector, optionally with a different method, url, headers or body, and return the result. Redirects are not followed. Header values hidden at capture (auth, cookies) are left out; pass real values in headers to include them.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string' },
         method: { type: 'string' },
         url: { type: 'string' },
-        headers: { type: 'object', additionalProperties: { type: 'string' } },
+        headers: {
+          type: 'object',
+          additionalProperties: { type: ['string', 'null'] },
+          description: 'added to the captured headers, or replacing the ones of the same name; null leaves one out',
+        },
         body: { type: ['string', 'null'], description: 'null sends no body' },
         ...PORT_PROP,
       },
       required: ['id'],
     },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note } = await collector(args, true);
       const { port: _port, ...payload } = args;
-      const entry = await api<Entry>(base, '/api/resend', json(payload));
-      return note + describe(entry, DEFAULT_BODY_CHARS);
+      return note + describe(await api<Entry>(base, '/api/resend', json(payload)));
     },
   },
   {
     name: 'clear_requests',
-    description: 'Empty the capture buffer, for a clean view of what happens next.',
+    description: "Empty the capture buffer, in the user's netbridge window too, for a clean view of what happens next.",
     inputSchema: { type: 'object', properties: { ...PORT_PROP } },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note } = await collector(args, true);
       await api(base, '/api/clear', { method: 'POST' });
       return `${note}cleared`;
     },
@@ -360,6 +489,7 @@ const tools: Tool[] = [
     name: 'list_mocks',
     description: 'The mock rules that answer, delay or fail matching outbound calls of the app.',
     inputSchema: { type: 'object', properties: { ...PORT_PROP } },
+    annotations: READS,
     async run(args) {
       const { base, note } = await collector(args);
       const rules = await api<MockRule[]>(base, '/api/mocks');
@@ -369,15 +499,16 @@ const tools: Tool[] = [
   {
     name: 'set_mock',
     description:
-      'Add a mock rule, or replace the rule with the same id. Matching calls from the app (fetch, axios, got, …) get the canned response, a delay, or a network failure, with no change to the app. Takes effect immediately.',
+      'Add a mock rule, or replace the rule with the same id. Matching calls from the app (fetch, axios, got, …) get the canned response, a delay, or a network failure, with no change to the app. Takes effect immediately. The first enabled rule that matches wins.',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'set to replace an existing rule' },
         method: { type: 'string', description: 'empty for any method' },
         url: { type: 'string', description: 'url substring, or a pattern with * wildcards' },
+        exact: { type: 'boolean', description: 'match only this very url, taking * literally' },
         enabled: { type: 'boolean' },
-        delayMs: { type: 'number', description: 'wait before answering (or before sending, without a response)' },
+        delayMs: { type: 'number', description: "wait before answering (without a response: hold back the backend's answer)" },
         fail: { type: 'string', description: 'fail like a refused connection, with this message' },
         response: {
           type: 'object',
@@ -391,8 +522,9 @@ const tools: Tool[] = [
       },
       required: ['url'],
     },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note } = await collector(args, true);
       const { port: _port, ...rule } = args;
       const saved = await api<MockRule>(base, '/api/mocks', json(rule));
       return `${note}saved\n${JSON.stringify(saved, null, 2)}`;
@@ -402,92 +534,181 @@ const tools: Tool[] = [
     name: 'delete_mock',
     description: 'Remove a mock rule by id.',
     inputSchema: { type: 'object', properties: { id: { type: 'string' }, ...PORT_PROP }, required: ['id'] },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note } = await collector(args, true);
       await api(base, `/api/mocks/${encodeURIComponent(String(args.id))}`, { method: 'DELETE' });
       return `${note}deleted ${args.id}`;
     },
   },
 ];
 
-// ---------------------------------------------------------------------------
-// JSON-RPC over stdio, one message per line.
-// ---------------------------------------------------------------------------
-
-function write(message: object): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-}
-
-async function handle(msg: { id?: number | string; method?: string; params?: any }): Promise<void> {
-  const { id, method, params } = msg;
-  if (id === undefined) return; // notifications need no answer
+/** Run a tool. What goes wrong in it is a result, so that the agent gets to read it. */
+async function callTool(tool: Tool, args: Args): Promise<object> {
   try {
-    switch (method) {
-      case 'initialize': {
-        const wanted = params?.protocolVersion;
-        write({
-          id,
-          result: {
-            protocolVersion: PROTOCOL_VERSIONS.includes(wanted) ? wanted : PROTOCOL_VERSIONS[0],
-            capabilities: { tools: {} },
-            serverInfo: { name: 'netbridge', version: packageVersion() },
-            instructions:
-              'netbridge captures the outbound HTTP calls of a server-side app started through it (`npx netbridge -- <dev command>`), with full bodies. Use list_requests to see traffic, get_request for bodies, get_call_tree for what one page render or API route called, resend_request to replay, and set_mock to stub a backend.',
-          },
-        });
-        return;
-      }
-      case 'ping':
-        write({ id, result: {} });
-        return;
-      case 'tools/list':
-        write({ id, result: { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } });
-        return;
-      case 'tools/call': {
-        const tool = tools.find((t) => t.name === params?.name);
-        if (!tool) {
-          write({ id, error: { code: -32602, message: `unknown tool: ${params?.name}` } });
-          return;
-        }
-        try {
-          const text = await tool.run((params?.arguments ?? {}) as Args);
-          write({ id, result: { content: [{ type: 'text', text }] } });
-        } catch (err) {
-          const message = err instanceof ToolError ? err.message : `netbridge request failed: ${(err as Error).message}`;
-          write({ id, result: { content: [{ type: 'text', text: message }], isError: true } });
-        }
-        return;
-      }
-      default:
-        write({ id, error: { code: -32601, message: `method not found: ${method}` } });
-    }
+    const missing = tool.inputSchema.required?.find((name) => args[name] == null);
+    if (missing) throw new ToolError(`missing argument: ${missing}`);
+    return { content: [{ type: 'text', text: await tool.run(args) }] };
   } catch (err) {
-    write({ id, error: { code: -32603, message: (err as Error).message } });
+    const text = err instanceof ToolError ? err.message : `netbridge request failed: ${(err as Error).message}`;
+    return { content: [{ type: 'text', text }], isError: true };
   }
 }
 
-const inFlight = new Set<Promise<void>>();
+// ---------------------------------------------------------------------------
+// JSON-RPC over stdio, one message per line. Two generations of the protocol
+// are spoken side by side: up to 2025-11-25 a client opens with `initialize`;
+// since 2026-07-28 there is no handshake, and every request names its version
+// in `_meta`. The tools are the same in all of them.
+// ---------------------------------------------------------------------------
+
+/** Newest first: a client asking `initialize` for one not listed gets the first. */
+const HANDSHAKE_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const VERSIONS = ['2026-07-28', ...HANDSHAKE_VERSIONS];
+const META = 'io.modelcontextprotocol';
+/** How long a client may keep the answers that never change while we run. */
+const CACHE = { ttlMs: 300_000, cacheScope: 'public' };
+
+const INSTRUCTIONS =
+  'netbridge captures the outbound HTTP calls of a server-side app started through it (`npx netbridge -- <dev command>`), with full bodies. Use list_requests to see traffic, get_request for bodies, get_call_tree for what one page render or API route called, resend_request to replay, and set_mock to stub a backend.';
+
+type Id = number | string;
+type Params = Record<string, any>;
+
+class RpcError extends Error {
+  constructor(
+    readonly code: number,
+    message: string,
+    readonly data?: unknown
+  ) {
+    super(message);
+  }
+}
+
+async function run(method: unknown, params: Params): Promise<object> {
+  switch (method) {
+    case 'initialize': {
+      const wanted = params.protocolVersion;
+      return {
+        protocolVersion: HANDSHAKE_VERSIONS.includes(wanted) ? wanted : HANDSHAKE_VERSIONS[0],
+        capabilities: { tools: {} },
+        serverInfo: serverInfo(),
+        instructions: INSTRUCTIONS,
+      };
+    }
+    case 'server/discover':
+      return { supportedVersions: VERSIONS, capabilities: { tools: {} }, instructions: INSTRUCTIONS, ...CACHE };
+    case 'ping':
+      return {};
+    case 'tools/list':
+      return {
+        tools: tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })),
+      };
+    case 'tools/call': {
+      const tool = tools.find((t) => t.name === params.name);
+      if (!tool) throw new RpcError(-32602, `unknown tool: ${params.name}`);
+      return callTool(tool, params.arguments ?? {});
+    }
+    default:
+      throw new RpcError(-32601, `method not found: ${method}`);
+  }
+}
+
+const serverInfo = () => ({ name: 'netbridge', version: packageVersion() });
+
+/** A request that names its protocol version: checked, and answered in that version's form. */
+async function runVersioned(method: unknown, params: Params, meta: Params): Promise<object> {
+  const requested = meta[`${META}/protocolVersion`];
+  if (!VERSIONS.includes(requested)) {
+    throw new RpcError(-32022, 'Unsupported protocol version', { supported: VERSIONS, requested });
+  }
+  if (!meta[`${META}/clientCapabilities`]) throw new RpcError(-32602, `missing _meta field: ${META}/clientCapabilities`);
+  return {
+    resultType: 'complete',
+    ...(await run(method, params)),
+    ...(method === 'tools/list' ? CACHE : {}),
+    _meta: { [`${META}/serverInfo`]: serverInfo() },
+  };
+}
+
+/** Requests being worked on, and whether the client still wants the answer. */
+const inFlight = new Map<Id, { cancelled: boolean }>();
+
+/** The reply to one message; undefined when it gets none. */
+async function answer(message: unknown): Promise<object | undefined> {
+  const msg = (message && typeof message === 'object' ? message : {}) as { id?: Id; method?: unknown; params?: Params };
+  const { id, method } = msg;
+  const params = msg.params ?? {};
+  if (typeof method !== 'string') {
+    // Replies are none of our business: we never ask the client anything.
+    if ('result' in msg || 'error' in msg) return undefined;
+    return { jsonrpc: '2.0', id: id ?? null, error: { code: -32600, message: 'invalid request' } };
+  }
+  if (id == null) {
+    const request = method === 'notifications/cancelled' ? inFlight.get(params.requestId) : undefined;
+    if (request) request.cancelled = true;
+    return undefined;
+  }
+  const request = { cancelled: false };
+  inFlight.set(id, request);
+  try {
+    const meta = params._meta;
+    const result = await (meta?.[`${META}/protocolVersion`] ? runVersioned(method, params, meta) : run(method, params));
+    return request.cancelled ? undefined : { jsonrpc: '2.0', id, result };
+  } catch (err) {
+    const { code, message, data } = err instanceof RpcError ? err : { code: -32603, message: (err as Error).message, data: undefined };
+    return request.cancelled ? undefined : { jsonrpc: '2.0', id, error: { code, message, data } };
+  } finally {
+    inFlight.delete(id);
+  }
+}
+
+async function receive(text: string): Promise<void> {
+  let message: unknown;
+  let reply: unknown;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    reply = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } };
+  }
+  if (Array.isArray(message) && message.length > 0) {
+    // A batch, which the 2025-03-26 version has.
+    const replies = (await Promise.all(message.map(answer))).filter(Boolean);
+    if (replies.length) reply = replies;
+  } else {
+    reply ??= await answer(message);
+  }
+  if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`);
+}
 
 export function runMcp(): void {
-  const rl = readline.createInterface({ input: process.stdin });
-  rl.on('line', (text) => {
+  // Under NODE_USE_ENV_PROXY, Node's fetch would ask the proxy for 127.0.0.1.
+  const direct = process.env.no_proxy ?? process.env.NO_PROXY;
+  process.env.no_proxy = direct ? `${direct},127.0.0.1` : '127.0.0.1';
+  const working = new Set<Promise<void>>();
+  const take = (text: string) => {
     if (!text.trim()) return;
-    let msg: unknown;
-    try {
-      msg = JSON.parse(text);
-    } catch {
-      write({ id: null, error: { code: -32700, message: 'parse error' } });
-      return;
-    }
-    if (msg && typeof msg === 'object') {
-      const done = handle(msg as { id?: number; method?: string });
-      inFlight.add(done);
-      void done.finally(() => inFlight.delete(done));
+    const done = receive(text);
+    working.add(done);
+    void done.finally(() => working.delete(done));
+  };
+  // Not with readline: to it U+2028, which JSON may hold, ends a line too.
+  let rest = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk: string) => {
+    const [first, ...more] = chunk.split('\n');
+    rest += first;
+    for (const next of more) {
+      take(rest);
+      rest = next;
     }
   });
   // stdin closing (the client is done, or input was piped) ends the server,
   // once the calls still running have written their replies.
-  rl.on('close', () => {
-    void Promise.allSettled([...inFlight]).then(() => process.exit(0));
+  process.stdin.on('end', () => {
+    take(rest);
+    void Promise.allSettled([...working]).then(() => process.stdout.write('', () => process.exit(0)));
   });
+  // The client is gone.
+  process.stdout.on('error', () => process.exit(0));
 }

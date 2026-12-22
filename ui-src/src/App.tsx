@@ -4,14 +4,16 @@ import { useFilterText } from './useFilterText';
 import { RequestTable } from './components/RequestTable';
 import { ThemeToggle } from './components/ThemeToggle';
 import { DetailPane } from './components/DetailPane';
-import { ExportMenu, type ExportKind } from './components/ExportMenu';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExportMenu } from './components/ExportMenu';
 import { FilterBar } from './components/FilterBar';
 import { AgentDialog } from './components/AgentDialog';
 import { HostsDialog } from './components/HostsDialog';
 import { MocksDialog } from './components/Mocks';
 import { SettingsMenu } from './components/SettingsMenu';
+import { hostOf } from '../../src/protocol';
 import { buildTree, toRows } from './tree';
-import { buildHar, downloadBlob } from './lib';
+import { type ExportKind, downloadBlob, downloadEntry, exportFile } from './lib';
 import {
   matchesFilter,
   matchesStructured,
@@ -23,9 +25,10 @@ import type { CapturedRequest, ViewConfig } from './types';
 
 const FILTER_HELP = [
   'space-separated terms, all must match (case-insensitive)',
-  'text: url, method, status, headers, bodies',
+  'text: url, method, status, error, headers, bodies',
   '-term: hide what the term matches',
   'url: host: path: method: status: source: op: kind: match one attribute',
+  'host:=localhost:80: with "=", the whole attribute and not a part of it',
   'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
   'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane',
   'e.g. -host:localhost:4318 method:post status:5xx',
@@ -58,7 +61,7 @@ function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
 }
 
 export function App({ config }: { config: ViewConfig }) {
-  const { requests, live, clearAll, mocks } = useRequests(config.bufferLimit);
+  const { requests, connection, clearAll, mocks } = useRequests(config.bufferLimit);
   const [grouped, setGrouped] = useState(storedGroup);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [showMocks, setShowMocks] = useState(false);
@@ -84,21 +87,22 @@ export function App({ config }: { config: ViewConfig }) {
 
   const anyStructured = methods.size + statuses.size + sources.size > 0 || minMs != null || maxMs != null;
 
-  const filtered = useMemo(() => {
-    const structured = { methods, statuses, sources, minMs, maxMs };
-    const base = anyStructured ? requests.filter((r) => matchesStructured(r, structured)) : requests;
-    if (terms.length === 0) return base;
-    return base.filter((r) => matchesFilter(r, terms));
-  }, [requests, terms, methods, statuses, sources, minMs, maxMs, anyStructured]);
-  const hidden = requests.length - filtered.length;
-  const tree = useMemo(() => buildTree(requests), [requests]);
   // The flat list is the classic view: outbound calls only, unless the
   // inbound source is picked in the filter bar.
   const showInbound = grouped || sources.has('inbound');
-  const rows = useMemo(
-    () => toRows(filtered, tree, grouped, collapsed, showInbound),
-    [filtered, tree, grouped, collapsed, showInbound]
+  const listed = useMemo(
+    () => (showInbound ? requests : requests.filter((r) => r.source !== 'inbound')),
+    [requests, showInbound]
   );
+  const filtered = useMemo(() => {
+    const structured = { methods, statuses, sources, minMs, maxMs };
+    const base = anyStructured ? listed.filter((r) => matchesStructured(r, structured)) : listed;
+    if (terms.length === 0) return base;
+    return base.filter((r) => matchesFilter(r, terms));
+  }, [listed, terms, methods, statuses, sources, minMs, maxMs, anyStructured]);
+  const hidden = listed.length - filtered.length;
+  const tree = useMemo(() => buildTree(requests), [requests]);
+  const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
 
   useEffect(() => {
@@ -106,6 +110,13 @@ export function App({ config }: { config: ViewConfig }) {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  // In step with what is selected, or the same link followed twice would do
+  // nothing the second time.
+  useEffect(() => {
+    if (idFromHash() === selectedId) return;
+    history.replaceState(null, '', selectedId ? `#${encodeURIComponent(selectedId)}` : location.pathname + location.search);
+  }, [selectedId]);
 
   // Escape: leave the filter box first, then close the detail pane. Open
   // dropdown menus own the key themselves and must not also close the pane.
@@ -153,34 +164,22 @@ export function App({ config }: { config: ViewConfig }) {
   const byId = useMemo(() => new Map(requests.map((r) => [r.id, r])), [requests]);
   const selected = selectedId ? (byId.get(selectedId) ?? null) : null;
   const parent = selected?.parentId ? (byId.get(selected.parentId) ?? null) : null;
+  const original = selected?.replayOf ? (byId.get(selected.replayOf) ?? null) : null;
 
-  const onExport = async (kind: ExportKind) => {
-    const res = await fetch('/api/requests');
-    const data: CapturedRequest[] = await res.json();
+  // From what is on screen, so it works after netbridge has stopped, too.
+  const onExport = (kind: ExportKind, entries: readonly CapturedRequest[]) => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    if (kind === 'har') {
-      let version = '0.0.0';
-      try {
-        version = (await (await fetch('/api/health')).json()).version || version;
-      } catch {
-        /* keep fallback */
-      }
-      downloadBlob(
-        new Blob([JSON.stringify(buildHar(data, version), null, 2)], { type: 'application/json' }),
-        `netbridge-export-${stamp}.har`
-      );
-    } else {
-      downloadBlob(
-        new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-        `netbridge-export-${stamp}.json`
-      );
-    }
+    downloadBlob(exportFile(kind, entries, config.version ?? '0.0.0'), `netbridge-export-${stamp}.${kind}`);
   };
 
   return (
     <>
       <header>
-        <div id="live" className={live ? 'on' : ''} title="live connection" />
+        <div
+          id="live"
+          className={connection === 'live' ? 'on' : ''}
+          title={connection === 'live' ? 'live: new requests appear as they happen' : 'not connected to netbridge'}
+        />
         <h1>
           netbridge{' '}
           {config.version && (
@@ -199,7 +198,7 @@ export function App({ config }: { config: ViewConfig }) {
           onChange={(e) => setFilterText(e.target.value)}
         />
         <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : undefined}>
-          {filterText || anyStructured ? `${filtered.length}/${requests.length}` : requests.length}
+          {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
         </span>
         <button type="button" title="connect an AI agent: the MCP server or the HTTP API" onClick={() => setShowAgent(true)}>
           mcp / api
@@ -215,7 +214,7 @@ export function App({ config }: { config: ViewConfig }) {
         >
           mocks{enabledMocks ? ` · ${enabledMocks}` : ''}
         </button>
-        <ExportMenu onExport={onExport} />
+        <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
         <button
           type="button"
           onClick={async () => {
@@ -239,6 +238,11 @@ export function App({ config }: { config: ViewConfig }) {
           }}
         />
       </header>
+      {connection === 'lost' && (
+        <div id="lost" role="status">
+          netbridge isn't running any more: this is what it had captured. Once it runs again, the list starts over.
+        </div>
+      )}
       <FilterBar
         requests={requests}
         methods={methods}
@@ -262,20 +266,41 @@ export function App({ config }: { config: ViewConfig }) {
       <main>
         <RequestTable
           rows={rows}
-          total={requests.length}
+          total={listed.length}
           tree={tree}
           selectedId={selectedId}
           onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
           collapsed={collapsed}
           onToggleCollapsed={(id) => setCollapsed((s) => toggled(s, id))}
         />
-        <DetailPane
-          r={selected}
-          parent={parent}
-          tree={tree}
-          onClose={() => setSelectedId(null)}
-          onSelectEntry={setSelectedId}
-        />
+        <ErrorBoundary
+          resetKey={selected ? `${selected.id} ${selected.state}` : ''}
+          fallback={(error) => (
+            <div id="detail" className="open">
+              <div className="inner">
+                <button type="button" className="close" aria-label="close" onClick={() => setSelectedId(null)}>
+                  ✕
+                </button>
+                <h2>{selected?.url}</h2>
+                <div className="error">this request can't be shown: {error.message}</div>
+                {selected && (
+                  <button type="button" className="iconbtn" onClick={() => downloadEntry(selected)}>
+                    download entry
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        >
+          <DetailPane
+            r={selected}
+            parent={parent}
+            original={original}
+            tree={tree}
+            onClose={() => setSelectedId(null)}
+            onSelectEntry={setSelectedId}
+          />
+        </ErrorBoundary>
       </main>
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
       {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}
@@ -285,9 +310,13 @@ export function App({ config }: { config: ViewConfig }) {
           onClose={() => setShowHosts(false)}
           onPick={(host) => {
             setShowHosts(false);
-            // Swap any host: term for this one; keep the rest of the filter.
-            const rest = filterText.split(/\s+/).filter((t) => t && !/^-?(host|domain):/i.test(t));
-            setFilterText([...rest, `host:${host}`].join(' '));
+            // Swap any host: term for this one; keep the rest of the filter,
+            // but for what would hide every call to it, such as an --exclude.
+            const calls = requests.filter((r) => r.source !== 'inbound' && hostOf(r.url) === host);
+            const rest = filterText
+              .split(/\s+/)
+              .filter((t) => t && !/^-?(host|domain):/i.test(t) && calls.some((r) => matchesFilter(r, parseFilter(t))));
+            setFilterText([...rest, `host:=${host}`].join(' '));
           }}
         />
       )}

@@ -8,37 +8,49 @@
  * pick the collector of the page being inspected) and, with --overlay, adds
  * the netbridge bubble to the app's HTML pages.
  */
+import type { EventEmitter } from 'events';
 import type * as httpType from 'http';
+import type * as netType from 'net';
 import { tokensInHeaders } from '../protocol';
+import { now } from './clock';
 import { type InboundContext, runInbound } from './context';
 import { serverAction } from './next';
-import { config, emit, nextId, sanitizeHeaders, send } from './shared';
+import { config, emit, headerBlock, nextId, sanitizeHeaders, withoutCredentials } from './shared';
+import { send } from './transport';
 
 const overlay = process.env.NETBRIDGE_OVERLAY === '1';
 
-function track(req: httpType.IncomingMessage, res: httpType.ServerResponse, protocol: string): InboundContext {
+/** The url a request came in for. */
+function urlOf(req: httpType.IncomingMessage): string {
+  const { url = '/', headers, socket } = req;
+  // A forward proxy is asked for a whole one.
+  if (/^https?:\/\//i.test(url)) return withoutCredentials(url);
+  const scheme = headers[':scheme'] ?? ((socket as { encrypted?: boolean })?.encrypted ? 'https' : 'http');
+  return `${scheme}://${headers.host || headers[':authority'] || 'localhost'}${url}`;
+}
+
+function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): InboundContext {
   const id = nextId();
-  const ts = Date.now();
+  const ts = now();
   const method = (req.method || 'GET').toUpperCase();
-  const url = `${protocol}://${req.headers.host || 'localhost'}${req.url || '/'}`;
+  const url = urlOf(req);
   const base = { id, pid: process.pid, source: 'inbound' as const, method, url };
   let opened = false;
-  let closed = false;
+  let closedAt: number | undefined;
 
-  const finish = () => {
-    const now = Date.now();
-    if (res.writableFinished) {
+  const finish = (at: number) => {
+    const ended = { ...base, ts: at, durationMs: at - ts };
+    // An HTTP/2 stream the client cancelled counts as finished, though the app never ended it.
+    if (res.writableEnded && res.writableFinished) {
       emit({
-        ...base,
+        ...ended,
         phase: 'end',
-        ts: now,
         status: res.statusCode,
         statusText: res.statusMessage,
-        resHeaders: sanitizeHeaders(safeHeaders(res)),
-        durationMs: now - ts,
+        resHeaders: sanitizeHeaders(typeof res.getHeaders === 'function' ? { ...res.getHeaders(), ...headerBlock(res) } : {}),
       });
     } else {
-      emit({ ...base, phase: 'error', ts: now, durationMs: now - ts, error: 'connection closed before the response finished' });
+      emit({ ...ended, phase: 'error', error: 'connection closed before the response finished' });
     }
   };
   const ctx: InboundContext = {
@@ -56,14 +68,18 @@ function track(req: httpType.IncomingMessage, res: httpType.ServerResponse, prot
         serverAction: typeof action === 'string' && action ? serverAction(action) : undefined,
       });
       // A call made after the response went out (fire-and-forget work).
-      if (closed) finish();
+      if (closedAt !== undefined) finish(closedAt);
     },
   };
-  res.once('close', () => {
-    closed = true;
-    ctx.idleSince = Date.now();
-    if (opened) finish();
-  });
+  const close = () => {
+    if (closedAt !== undefined) return;
+    closedAt = ctx.idleSince = now();
+    if (opened) finish(closedAt);
+  };
+  // A response still waiting for its turn on a connection that went away
+  // doesn't hear of that.
+  keepContext(req, ctx, (event) => event === 'aborted' && !res.socket && close());
+  keepContext(res, ctx, (event) => event === 'close' && close());
 
   if (overlay) injectOverlay(req, res, id);
 
@@ -71,25 +87,16 @@ function track(req: httpType.IncomingMessage, res: httpType.ServerResponse, prot
 }
 
 /**
- * The response headers as sent. Headers passed straight to writeHead() never
- * reach getHeaders(), so read the header block Node wrote when there is one.
+ * Run an emitter's listeners in the request's context. Node emits a body's
+ * events in the connection's, which would lose the calls a handler makes once
+ * it has read the body: `req.on('end', () => fetch(...))`.
  */
-function safeHeaders(res: httpType.ServerResponse): Record<string, unknown> {
-  try {
-    const block = (res as unknown as { _header?: unknown })._header;
-    if (typeof block !== 'string') return res.getHeaders();
-    const out: Record<string, string> = {};
-    for (const line of block.split('\r\n').slice(1)) {
-      const idx = line.indexOf(':');
-      if (idx <= 0) continue;
-      const name = line.slice(0, idx).trim().toLowerCase();
-      const value = line.slice(idx + 1).trim();
-      out[name] = name in out ? `${out[name]}, ${value}` : value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
+function keepContext(emitter: EventEmitter, ctx: InboundContext, onEvent?: (event: string | symbol) => void): void {
+  const original = emitter.emit;
+  emitter.emit = function (this: EventEmitter, event: string | symbol, ...args: any[]) {
+    onEvent?.(event);
+    return runInbound(ctx, () => original.call(this, event, ...args));
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -105,45 +112,27 @@ function injectOverlay(req: httpType.IncomingMessage, res: httpType.ServerRespon
 
   let decided = false;
   let inject = false;
-  const decide = (headers?: unknown, status = res.statusCode) => {
+  const decide = (given: Header[] = [], status = res.statusCode) => {
     if (decided) return;
     decided = true;
-    const get = (name: string): string => {
-      const fromArg = headerFrom(headers, name);
-      return String(fromArg ?? res.getHeader(name) ?? '');
-    };
+    const get = (name: string) => String(given.find(([key]) => key === name)?.[1] ?? res.getHeader(name) ?? '');
     inject =
       Number(status) === 200 &&
       /^text\/html/i.test(get('content-type')) &&
       !get('content-encoding') &&
       !get('content-security-policy');
-    if (!inject) return;
     // The page grows by a script tag, so a declared length would be wrong.
-    res.removeHeader('content-length');
-    if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
-      for (const k of Object.keys(headers)) {
-        if (k.toLowerCase() === 'content-length') delete (headers as Record<string, unknown>)[k];
-      }
-    }
+    if (inject) res.removeHeader('content-length');
   };
 
   const origWriteHead = res.writeHead;
   res.writeHead = function (this: httpType.ServerResponse, ...args: any[]) {
     try {
-      const headers = args.find((a, i) => i > 0 && a && typeof a === 'object');
+      const at = args.findIndex((a, i) => i > 0 && a && typeof a === 'object');
       // writeHead sets statusCode itself, after this wrapper runs.
-      const status = args[0];
-      if (Array.isArray(headers)) {
-        // Flat [name, value, ...] form: drop content-length pairs in place.
-        decide(Object.fromEntries(pairs(headers)), status);
-        if (inject) {
-          for (let i = headers.length - 2; i >= 0; i -= 2) {
-            if (String(headers[i]).toLowerCase() === 'content-length') headers.splice(i, 2);
-          }
-        }
-      } else {
-        decide(headers, status);
-      }
+      decide(at < 0 ? [] : headerList(args[at]), args[0]);
+      // The app may use its object again: it stays as it is.
+      if (inject && at > 0) args[at] = withoutLength(args[at]);
     } catch {
       /* never break the host app */
     }
@@ -170,32 +159,61 @@ function injectOverlay(req: httpType.IncomingMessage, res: httpType.ServerRespon
   } as typeof res.end;
 }
 
-function headerFrom(headers: unknown, name: string): unknown {
-  if (!headers || typeof headers !== 'object') return undefined;
-  for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === name) return v;
-  return undefined;
+type Header = [name: string, value: unknown];
+
+/**
+ * The headers in what writeHead() takes: an object, a flat list of names and
+ * values, or a list of pairs. The names in lower case.
+ */
+function headerList(given: object): Header[] {
+  if (!Array.isArray(given)) return Object.entries(given).map(([name, value]) => [name.toLowerCase(), value]);
+  if (Array.isArray(given[0])) return given.map(([name, value]) => [String(name).toLowerCase(), value]);
+  const out: Header[] = [];
+  for (let i = 0; i + 1 < given.length; i += 2) out.push([String(given[i]).toLowerCase(), given[i + 1]]);
+  return out;
 }
 
-function pairs(flat: unknown[]): [string, unknown][] {
-  const out: [string, unknown][] = [];
-  for (let i = 0; i + 1 < flat.length; i += 2) out.push([String(flat[i]), flat[i + 1]]);
-  return out;
+/** The same headers, in the same form, less the content-length. */
+function withoutLength(given: object): object {
+  const isLength = (name: unknown) => String(name).toLowerCase() === 'content-length';
+  if (!Array.isArray(given)) return Object.fromEntries(Object.entries(given).filter(([name]) => !isLength(name)));
+  if (Array.isArray(given[0])) return given.filter(([name]) => !isLength(name));
+  return given.filter((_, i) => !isLength(given[i - (i % 2)]));
 }
 
 // ---------------------------------------------------------------------------
 
-function reportListen(server: httpType.Server): void {
+function reportListen(server: netType.Server): void {
   const address = server.address();
   if (address && typeof address === 'object') send({ kind: 'listen', pid: process.pid, port: address.port });
 }
 
-function patchServer(proto: httpType.Server, protocol: 'http' | 'https'): void {
-  const original = proto.emit as (this: httpType.Server, event: string | symbol, ...args: any[]) => boolean;
-  proto.emit = function (this: httpType.Server, event: string | symbol, ...args: any[]) {
-    if (event === 'request') {
+/** What a server calls a request: the last two, when the client asks before it sends the body. */
+const REQUEST_EVENTS = new Set<string | symbol>(['request', 'checkContinue', 'checkExpectation']);
+
+/** The context of each request, which one server may pass on to another. */
+const contexts = new WeakMap<object, InboundContext>();
+
+function contextOf(req: httpType.IncomingMessage, res: httpType.ServerResponse): InboundContext | undefined {
+  if (!req?.headers || typeof res?.writeHead !== 'function') return undefined;
+  let ctx = contexts.get(req);
+  if (!ctx) {
+    ctx = track(req, res);
+    contexts.set(req, ctx);
+  }
+  return ctx;
+}
+
+export function patchInbound(): void {
+  // Servers of every kind (http, https, http2) are a net.Server.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const proto = (require('net') as typeof netType).Server.prototype;
+  const original = proto.emit as (this: netType.Server, event: string | symbol, ...args: any[]) => boolean;
+  proto.emit = function (this: netType.Server, event: string | symbol, ...args: any[]) {
+    if (REQUEST_EVENTS.has(event)) {
       let ctx: InboundContext | undefined;
       try {
-        ctx = track(args[0], args[1], protocol);
+        ctx = contextOf(args[0], args[1]);
       } catch {
         /* never break the host app */
       }
@@ -209,12 +227,4 @@ function patchServer(proto: httpType.Server, protocol: 'http' | 'https'): void {
     }
     return original.call(this, event, ...args);
   } as typeof proto.emit;
-}
-
-export function patchInbound(): void {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const http = require('http') as typeof httpType;
-  const https = require('https') as typeof import('https');
-  patchServer(http.Server.prototype, 'http');
-  patchServer(https.Server.prototype as unknown as httpType.Server, 'https');
 }

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { DEFAULT_PORT, PORT_RANGE } from '../../../src/protocol';
 import { agentApiInstructions } from '../lib';
 import { CopyButton } from './CopyButton';
 
@@ -65,8 +66,9 @@ export function AgentDialog({ onClose }: { onClose: () => void }) {
         <div className="modal-label">other clients (Cursor, Claude Desktop, …): add to the MCP config</div>
         <Snippet text={MCP_JSON} />
         <div className="agent-note">
-          tools: {MCP_TOOLS.join(', ')}. It finds the running netbridge on ports 4499–4510; with several running, pin
-          this one with <code>NETBRIDGE_PORT={port}</code> in its environment.
+          tools: {MCP_TOOLS.join(', ')}. It finds the running netbridge on ports {DEFAULT_PORT}–
+          {DEFAULT_PORT + PORT_RANGE - 1}. With several running it takes the one started in the agent's directory; pin this
+          one with <code>NETBRIDGE_PORT={port}</code> in its environment.
         </div>
 
         <h4>HTTP API: paste a briefing into the chat</h4>

@@ -4,7 +4,7 @@
 // serves the inspected page: collectors report the ports their app listens
 // on in /api/health.
 
-const DEFAULT_PORTS = Array.from({ length: 12 }, (_, i) => 4499 + i);
+const DEFAULT_PORTS = Array.from({ length: 20 }, (_, i) => 4499 + i);
 const STORAGE_KEY = 'netbridge-panel-port';
 
 const $connect = document.getElementById('connect');
@@ -31,9 +31,9 @@ async function fetchJson(url, timeoutMs) {
 }
 
 /** { port, appPorts } for a collector on `port`, or null. */
-async function probe(port) {
+async function probe(port, timeoutMs = 400) {
   // netbridge >= 0.1.2 identifies itself explicitly.
-  const health = await fetchJson(`http://127.0.0.1:${port}/api/health`, 400);
+  const health = await fetchJson(`http://127.0.0.1:${port}/api/health`, timeoutMs);
   if (health && health.app === 'netbridge') {
     return { port, appPorts: Array.isArray(health.ports) ? health.ports : [] };
   }
@@ -41,7 +41,7 @@ async function probe(port) {
 
   // Fallback for older collectors (0.1.0/0.1.1) without /api/health:
   // they expose /api/requests returning a JSON array.
-  const requests = await fetchJson(`http://127.0.0.1:${port}/api/requests`, 400);
+  const requests = await fetchJson(`http://127.0.0.1:${port}/api/requests`, timeoutMs);
   return Array.isArray(requests) ? { port, appPorts: [] } : null;
 }
 
@@ -63,7 +63,7 @@ function inspectedPort() {
 async function findCollector() {
   const manual = Number($port.value || localStorage.getItem(STORAGE_KEY) || 0);
   const candidates = manual ? [manual, ...DEFAULT_PORTS.filter((p) => p !== manual)] : DEFAULT_PORTS;
-  const [results, pagePort] = await Promise.all([Promise.all(candidates.map(probe)), inspectedPort()]);
+  const [results, pagePort] = await Promise.all([Promise.all(candidates.map((port) => probe(port))), inspectedPort()]);
   const found = results.filter((r) => r !== null);
   const match = found.find((r) => r.appPorts.includes(pagePort));
   return { best: match ?? found[0] ?? null, matched: Boolean(match) };
@@ -117,10 +117,14 @@ function disconnect() {
 
 // Watchdog: if the collector goes away (app stopped), fall back to the
 // connect screen and keep scanning so a restart reattaches automatically.
+// A port that is gone refuses at once; one that takes its time is only busy,
+// and disconnecting would throw away what the UI shows.
 let ticks = 0;
 setInterval(async () => {
   if (connectedPort !== null) {
-    const ok = await probe(connectedPort);
+    const port = connectedPort;
+    const ok = await probe(port, 10_000);
+    if (port !== connectedPort) return; // switched meanwhile
     if (ok === null) disconnect();
     // Every few ticks: a collector for the inspected page may have started.
     else if (++ticks % 3 === 0) recheck();

@@ -3,31 +3,31 @@
  * answers like the real backend did. Pasted into a test, it replays the
  * exact status, headers and body the app got.
  */
-import { REDACTED } from '../../src/protocol';
+import { losslessJson } from '../../src/json';
+import { REDACTED, hasRedacted } from '../../src/protocol';
+import { utf8Headers } from './lib';
 import type { CapturedRequest } from './types';
 
 // Headers that describe the captured wire bytes rather than the body the
 // double will send (the libraries compute them), plus the per-response date.
 const SKIP_HEADERS = new Set(['content-length', 'content-encoding', 'transfer-encoding', 'connection', 'keep-alive', 'date']);
 
-function responseHeaders(r: CapturedRequest, dropContentType: boolean): Record<string, string> {
+function responseHeaders(r: CapturedRequest): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(r.resHeaders ?? {})) {
+  for (const [k, v] of Object.entries(utf8Headers(r.resHeaders, r.resBodyCharset))) {
     const key = k.toLowerCase();
-    if (SKIP_HEADERS.has(key) || v === REDACTED || (dropContentType && key === 'content-type')) continue;
-    out[key] = v;
+    if (!SKIP_HEADERS.has(key) && !v.includes(REDACTED)) out[key] = v;
   }
   return out;
 }
 
-/** The parsed JSON body, or undefined when the body isn't JSON text. */
-function jsonBody(body: string | undefined, encoding: string | undefined): unknown {
-  if (body == null || encoding === 'base64') return undefined;
-  try {
-    return JSON.parse(body);
-  } catch {
-    return undefined;
-  }
+/**
+ * A response body declared as JSON, parsed; undefined when it isn't, or when
+ * writing it as a literal would change it (a 64-bit id, a repeated key).
+ */
+function jsonAnswer(r: CapturedRequest): unknown {
+  if (!r.resBody || r.resBodyEncoding === 'base64' || !/\bjson\b/i.test(r.resHeaders?.['content-type'] ?? '')) return undefined;
+  return losslessJson(r.resBody);
 }
 
 /**
@@ -52,43 +52,56 @@ function splitUrl(url: string): { origin: string; path: string; query: [string, 
 function notes(r: CapturedRequest): string[] {
   const out: string[] = [];
   if (r.resBodyTruncated) out.push('// the captured body was truncated: this answers with its first part only');
-  if (Object.values(r.resHeaders ?? {}).includes(REDACTED)) out.push('// redacted response headers are left out');
+  if (r.cancelled) out.push('// the app stopped reading early: this answers with the part that had arrived');
+  if (r.state === 'pending') out.push(`// ${r.status == null ? 'no answer had come in' : 'the body was still arriving'} when this was copied`);
+  if (r.state === 'error' && r.status != null) out.push(`// the real answer began with status ${r.status} and then broke off`);
+  if (hasRedacted(r.resHeaders)) out.push('// redacted response headers are left out');
   return out;
 }
 
 const MSW_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options']);
+
+/** What the handler matches: the url without its query, as a RegExp when MSW would read parts of the path as a pattern. */
+function mswMatcher(origin: string, path: string): string {
+  if (!/[():*+?{}\\]/.test(path)) return JSON.stringify(origin + path);
+  return `/^${(origin + path).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$/`;
+}
 
 /** An MSW (v2) request handler answering like the captured response. */
 export function formatMswHandler(r: CapturedRequest): string {
   const method = (r.method || 'GET').toLowerCase();
   const fn = MSW_METHODS.has(method) ? method : 'all';
   const { origin, path, query } = splitUrl(r.url);
-  const lines = ["import { http, HttpResponse } from 'msw';", ''];
+  const silent = r.state === 'pending' && r.status == null;
+  const lines = [`import { ${silent ? 'delay, http' : 'http, HttpResponse'} } from 'msw';`, ''];
   // MSW matches the path alone; it ignores the query string.
   if (query.length) lines.push(`// captured with ?${new URLSearchParams(query)}: MSW matches the path only`);
   lines.push(...notes(r));
 
   let answer: string;
-  if (r.state === 'error') {
+  if (silent) {
+    answer = "delay('infinite')";
+  } else if (r.state === 'error') {
     answer = 'HttpResponse.error()';
   } else {
     const status = r.status ?? 200;
-    const json = jsonBody(r.resBody, r.resBodyEncoding);
-    const headers = responseHeaders(r, json !== undefined);
+    const json = jsonAnswer(r);
+    const headers = responseHeaders(r);
+    // HttpResponse.json() declares this one itself.
+    if (json !== undefined && headers['content-type'] === 'application/json') delete headers['content-type'];
     const init: string[] = [];
     if (status !== 200) init.push(`status: ${status}`);
     if (Object.keys(headers).length) init.push(`headers: ${literal(headers, '  ')}`);
     const initArg = init.length ? `, { ${init.join(', ')} }` : '';
     if (json !== undefined) {
       answer = `HttpResponse.json(${literal(json, '  ')}${initArg})`;
-    } else if (r.resBody != null && r.resBodyEncoding === 'base64') {
+    } else if (r.resBody && r.resBodyEncoding === 'base64') {
       answer = `new HttpResponse(Uint8Array.from(atob(${JSON.stringify(r.resBody)}), (c) => c.charCodeAt(0))${initArg})`;
     } else {
-      const body = r.resBody == null || r.resBody === '' ? 'null' : JSON.stringify(r.resBody);
-      answer = `new HttpResponse(${body}${initArg})`;
+      answer = `new HttpResponse(${r.resBody ? JSON.stringify(r.resBody) : 'null'}${initArg})`;
     }
   }
-  lines.push(`export const handler = http.${fn}(${JSON.stringify(origin + path)}, () =>`, `  ${answer}`, ');');
+  lines.push(`export const handler = http.${fn}(${mswMatcher(origin, path)}, () =>`, `  ${answer}`, ');');
   return lines.join('\n');
 }
 
@@ -100,34 +113,36 @@ export function formatNock(r: CapturedRequest): string {
   lines.push(...notes(r));
 
   // Match the request body when it was JSON, so a changed payload fails loudly.
-  const reqJson = jsonBody(r.reqBody, r.reqBodyEncoding);
+  const sent = r.reqBody && r.reqBodyEncoding !== 'base64' ? losslessJson(r.reqBody) : undefined;
+  const bodyArg = sent && typeof sent === 'object' ? `, ${literal(sent, '  ')}` : '';
   const intercept =
     method === 'get' || method === 'head' || method === 'delete' || method === 'options'
       ? `.${method}(${JSON.stringify(path)})`
       : ['post', 'put', 'patch'].includes(method)
-        ? `.${method}(${JSON.stringify(path)}${reqJson !== undefined ? `, ${literal(reqJson, '  ')}` : ''})`
+        ? `.${method}(${JSON.stringify(path)}${bodyArg})`
         : `.intercept(${JSON.stringify(path)}, ${JSON.stringify(r.method)})`;
 
   const chain = [`nock(${JSON.stringify(origin)})`, `  ${intercept}`];
   if (query.length) {
-    const q: Record<string, string | string[]> = {};
-    for (const [k, v] of query) {
-      const prev = q[k];
-      q[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v];
-    }
-    chain.push(`  .query(${literal(q, '  ')})`);
+    const q = new Map<string, string[]>();
+    for (const [k, v] of query) q.set(k, [...(q.get(k) ?? []), v]);
+    const params = Object.fromEntries([...q].map(([k, values]) => [k, values.length > 1 ? values : values[0]]));
+    chain.push(`  .query(${literal(params, '  ')})`);
   }
 
-  if (r.state === 'error') {
+  if (r.state === 'pending' && r.status == null) {
+    chain.push('  .delay(2 ** 31 - 1)', '  .reply(200);');
+  } else if (r.state === 'error') {
     chain.push(`  .replyWithError(${JSON.stringify(r.error ?? 'network error')});`);
   } else {
-    const json = jsonBody(r.resBody, r.resBodyEncoding);
-    const headers = responseHeaders(r, false);
+    const json = jsonAnswer(r);
+    const headers = responseHeaders(r);
     const body =
-      json !== undefined
-        ? literal(json, '  ')
-        : r.resBody != null && r.resBodyEncoding === 'base64'
-          ? `Buffer.from(${JSON.stringify(r.resBody)}, 'base64')`
+      r.resBody && r.resBodyEncoding === 'base64'
+        ? `Buffer.from(${JSON.stringify(r.resBody)}, 'base64')`
+        : // nock sends a string as it is, so a lone JSON string needs its quotes.
+          json && typeof json === 'object'
+          ? literal(json, '  ')
           : JSON.stringify(r.resBody ?? '');
     const headerArg = Object.keys(headers).length ? `, ${literal(headers, '  ')}` : '';
     chain.push(`  .reply(${r.status ?? 200}, ${body}${headerArg});`);

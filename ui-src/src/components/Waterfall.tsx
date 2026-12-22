@@ -1,8 +1,10 @@
 import { callSteps, startedAt } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
-import { timingTitle } from '../lib';
+import { fmtWaited, timingTitle } from '../lib';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
+import { useNow } from '../useNow';
+import { MockTag } from './MockTag';
 import { UrlCell } from './RequestTable';
 
 const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
@@ -29,9 +31,9 @@ export function Waterfall({
   onSelect: (id: string) => void;
 }) {
   const calls = tree.children.get(parent.id) ?? [];
+  const now = useNow([parent, ...calls].some((c) => c.state === 'pending'));
   if (calls.length === 0) return <pre>(no outbound calls)</pre>;
 
-  const now = Date.now();
   const origin = startedAt(parent);
   const endOf = (r: CapturedRequest) => (r.state === 'pending' ? now : startedAt(r) + (r.durationMs ?? 0));
   const span = Math.max(endOf(parent), ...calls.map(endOf)) - origin || 1;
@@ -74,7 +76,7 @@ export function Waterfall({
             <button type="button" key={c.id} className="wf-row" onClick={() => onSelect(c.id)} title={c.url}>
               <span className="wf-name">
                 {repeats && <span className="tag dup">×{repeats}</span>}
-                {c.mocked && <span className="tag mock">mock</span>}
+                <MockTag r={c} />
                 <span className={`method ${c.method}`}>{c.method}</span> <UrlCell url={c.url} gql={c.gql} />
               </span>
               <span className={`wf-status ${cls === 'error' ? 'error' : c.status ? `status-${String(c.status)[0]}` : ''}`}>
@@ -91,7 +93,9 @@ export function Waterfall({
                   )}
                 </span>
               </span>
-              <span className="wf-ms">{c.durationMs != null ? `${c.durationMs} ms` : ''}</span>
+              <span className="wf-ms">
+                {c.durationMs != null ? `${c.durationMs} ms` : <span className="pending">{fmtWaited(now - startedAt(c))}</span>}
+              </span>
             </button>
           );
         })}

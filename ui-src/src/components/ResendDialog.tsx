@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CapturedRequest } from '../types';
 import { REDACTED } from '../../../src/protocol';
-import { headersText, parseHeadersText, resendRequest } from '../lib';
+import { type ResendPayload, headersText, isRead, parseHeadersText, resendRequest } from '../lib';
 
 const COMMON_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
@@ -21,6 +21,15 @@ function draftFrom(r: CapturedRequest): Draft {
     body: r.reqBody ?? '',
     bodyEncoding: r.reqBodyEncoding ?? 'utf8',
   };
+}
+
+/** The body, if it was edited. A text box drops the CR of a line break, which multipart bodies need. */
+function editedBody(r: CapturedRequest, draft: Draft): Pick<ResendPayload, 'body' | 'bodyEncoding'> {
+  const before = r.reqBody ?? '';
+  if (draft.body === before) return {};
+  if (draft.body === '') return { body: null };
+  const body = before.includes('\r\n') ? draft.body.replace(/\r?\n/g, '\r\n') : draft.body;
+  return { body, bodyEncoding: draft.bodyEncoding };
 }
 
 export function ResendDialog({
@@ -44,24 +53,29 @@ export function ResendDialog({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const hasRedacted = draft.headersText.includes(REDACTED);
+  const redacted = draft.headersText.includes(REDACTED);
   const hasDpop = Object.keys(parseHeadersText(draft.headersText)).some(
     (k) => k.toLowerCase() === 'dpop'
   );
   const isBinary = draft.bodyEncoding === 'base64';
+  const method = draft.method.trim().toUpperCase();
+  // The collector's rule for one that wasn't edited, see parseResend().
+  const leavesBody = r.reqBody && draft.body === r.reqBody && isRead(method) && method !== r.method;
 
   const submit = async () => {
     setPending(true);
     setError(null);
     try {
-      const hadBody = r.reqBody != null;
       const entry = await resendRequest({
         id: r.id,
-        method: draft.method.trim().toUpperCase(),
+        method,
         url: draft.url.trim(),
-        headers: parseHeadersText(draft.headersText),
-        body: draft.body === '' && !hadBody ? undefined : draft.body,
-        bodyEncoding: draft.bodyEncoding,
+        headers: Object.fromEntries(
+          Object.entries(parseHeadersText(draft.headersText)).map(([name, value]) => [name, [value].flat().join(', ')])
+        ),
+        // A line deleted from the box is a header not to send.
+        replaceHeaders: true,
+        ...editedBody(r, draft),
       });
       onResent(entry.id);
       onClose();
@@ -81,10 +95,10 @@ export function ResendDialog({
     >
       <div className="modal" role="dialog" aria-label="edit and resend request">
         <h3>edit &amp; resend</h3>
-        {hasRedacted && (
+        {redacted && (
           <div className="modal-note">
-            headers with the value {REDACTED} were redacted at capture and will be
-            dropped on send — paste real values to include them
+            what reads {REDACTED} was hidden at capture, and a header with it is dropped on
+            send — paste the real value to include it
           </div>
         )}
         {hasDpop && (
@@ -93,10 +107,16 @@ export function ResendDialog({
             resend will likely be rejected
           </div>
         )}
-        {r.reqBodyTruncated && (
+        {leavesBody ? (
           <div className="modal-note">
-            body was truncated at capture — only the captured bytes will be sent
+            a {method} goes out without the captured body — edit the body to send one along
           </div>
+        ) : (
+          r.reqBodyTruncated && (
+            <div className="modal-note">
+              body was truncated at capture — only the captured bytes will be sent
+            </div>
+          )
         )}
         <div className="modal-row">
           <input

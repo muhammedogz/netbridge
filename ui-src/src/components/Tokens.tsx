@@ -1,4 +1,4 @@
-import { claimTime, type DecodedToken, decodeJwt, startedAt } from '../../../src/protocol';
+import { claimTime, type DecodedToken, decodeJwt, startedAt, tokenTiming } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 
 /** A token and where it was found: a header, or a field of the response body. */
@@ -13,6 +13,8 @@ export function fromHeaders(tokens: DecodedToken[] | undefined): FoundToken[] {
 }
 
 const MAX_BODY_TOKENS = 5;
+/** Levels of a JSON body to look through. */
+const MAX_DEPTH = 50;
 
 /** JWTs in a JSON body (`access_token`, `id_token`, …), or anywhere in a text one. */
 export function tokensInBody(body: string | undefined, encoding: string | undefined): FoundToken[] {
@@ -30,47 +32,27 @@ export function tokensInBody(body: string | undefined, encoding: string | undefi
     for (const m of body.matchAll(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g)) add('body', m[0]);
     return out;
   }
-  const walk = (v: unknown, path: string) => {
+  const walk = (v: unknown, path: string, depth: number) => {
     if (typeof v === 'string') add(path || 'body', v);
+    else if (depth > MAX_DEPTH || out.length >= MAX_BODY_TOKENS) return;
     else if (Array.isArray(v)) {
-      for (const [i, x] of v.entries()) walk(x, `${path}[${i}]`);
+      for (const [i, x] of v.entries()) walk(x, `${path}[${i}]`, depth + 1);
+    } else if (v && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k, depth + 1);
     }
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k);
   };
-  walk(json, '');
+  walk(json, '', 0);
   return out;
 }
 
-function ago(ms: number): string {
-  const s = Math.round(Math.abs(ms) / 1000);
-  if (s < 90) return `${s} s`;
-  const m = Math.round(s / 60);
-  if (m < 90) return `${m} min`;
-  const h = Math.round(m / 60);
-  return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
-}
-
-export interface TokenTiming {
-  /** Expired, or not valid yet, at the time of the call. */
-  bad: boolean;
-  text: string;
-}
-
-/** The token's validity at `at` (the time of the call). */
-export function tokenTiming(claims: Record<string, unknown>, at: number): TokenTiming | null {
-  const exp = claimTime(claims, 'exp');
-  const nbf = claimTime(claims, 'nbf');
-  if (nbf != null && at < nbf) return { bad: true, text: `not valid yet: starts ${ago(nbf - at)} after this call` };
-  if (exp == null) return null;
-  return at >= exp
-    ? { bad: true, text: `expired ${ago(at - exp)} before this call` }
-    : { bad: false, text: `valid for ${ago(exp - at)} more at the time of this call` };
-}
-
-/** True when a request token was expired (or not valid yet) when the call went out. */
-export function hasStaleToken(r: CapturedRequest): boolean {
+/** What was wrong with a request's tokens when the call went out, or null. */
+export function staleToken(r: CapturedRequest): string | null {
   const at = startedAt(r);
-  return (r.reqTokens ?? []).some((t) => tokenTiming(t.claims, at)?.bad);
+  for (const t of r.reqTokens ?? []) {
+    const bad = tokenTiming(t.claims, at)?.bad;
+    if (bad) return bad;
+  }
+  return null;
 }
 
 // Claims worth a row of their own; the rest are in the full JSON.

@@ -4,9 +4,11 @@
  * The filter box takes whitespace-separated terms that must all hold, in the
  * style of the Chrome DevTools network filter:
  *
- *   order_id             free text: url, method, status, source, headers, utf8 bodies
+ *   order_id             free text: url, method, status, source, error, headers, utf8 bodies
  *   -order_id            a leading "-" hides whatever the term matches
  *   host:localhost:4318  keyed: url, host, path, method, status, source, op (GraphQL), kind
+ *   host:=localhost:80   a leading "=" takes the whole attribute, not a part of it
+ *   op:=getuser          of an operation, its type or its name
  *
  * Matching is case-insensitive. A term with an unknown key is plain text, so
  * `localhost:4318` needs no escaping. No input can throw, and terms still
@@ -25,6 +27,8 @@ export interface FilterTerm {
   value: string;
   /** Leading "-": the row must NOT match. */
   negate: boolean;
+  /** Leading "=" on a keyed value: equal to it, rather than containing it. */
+  exact?: true;
 }
 
 // A Map rather than an object literal, so `constructor:x` can never resolve
@@ -51,7 +55,9 @@ export function parseFilter(query: string): FilterTerm[] {
     const colon = token.indexOf(':');
     const key = colon > 0 ? KEYS.get(token.slice(0, colon)) : undefined;
     const value = key ? token.slice(colon + 1) : token;
-    if (value) terms.push({ key: key ?? null, value, negate });
+    const exact = key && value.startsWith('=');
+    if (exact && value.length > 1) terms.push({ key, value: value.slice(1), negate, exact: true });
+    else if (value && !exact) terms.push({ key: key ?? null, value, negate });
   }
   // Free text last: it scans headers and bodies, so the cheap keyed terms get
   // the chance to reject a row first.
@@ -60,7 +66,8 @@ export function parseFilter(query: string): FilterTerm[] {
 
 /** One lower-cased searchable string per row: metadata, headers, utf8 bodies. */
 function haystack(r: CapturedRequest): string {
-  let hay = `${r.method} ${r.url} ${r.status || ''} ${r.source || ''}`;
+  let hay = `${r.method} ${r.url} ${r.status || ''} ${r.source || ''} ${r.error || ''}`;
+  if (r.serverAction) hay += ` ${r.serverAction.name || ''} ${r.serverAction.file || ''}`;
   for (const h of [r.reqHeaders, r.resHeaders]) {
     for (const [k, v] of Object.entries(h || {})) hay += ` ${k}: ${v}`;
   }
@@ -70,15 +77,44 @@ function haystack(r: CapturedRequest): string {
   return hay.toLowerCase();
 }
 
-/** Host (with port) and path (with query) for keyed terms. */
-function urlParts(url: string): { host: string; path: string } {
+/**
+ * What free text each row was found to contain. The list is filtered anew
+ * whenever a request comes in; reading every body each time would freeze a
+ * long session. A row changes in place, and one that did starts over.
+ */
+const searched = new WeakMap<CapturedRequest, { of: unknown[]; hits: Map<string, boolean> }>();
+
+function contains(r: CapturedRequest, text: string, hay: () => string): boolean {
+  const of = [r.state, r.status, r.url, r.error, r.reqHeaders, r.resHeaders, r.reqBody, r.resBody];
+  let known = searched.get(r);
+  if (!known || known.of.some((v, i) => v !== of[i])) searched.set(r, (known = { of, hits: new Map() }));
+  let hit = known.hits.get(text);
+  if (hit === undefined) {
+    // While a term is being typed: what doesn't contain `ord` has no `order`.
+    hit = known.hits.get(text.slice(0, -1)) !== false && hay().includes(text);
+    if (known.hits.size >= 100) known.hits.clear();
+    known.hits.set(text, hit);
+  }
+  return hit;
+}
+
+interface UrlParts {
+  /** As it stands in the url, and with the port it goes to by default. */
+  hosts: string[];
+  /** With the query. */
+  path: string;
+}
+
+/** What the keyed terms look at. */
+function urlParts(url: string): UrlParts {
   try {
     const u = new URL(url);
-    return { host: u.host.toLowerCase(), path: (u.pathname + u.search).toLowerCase() };
+    const hosts = u.port ? [u.host] : [u.host, `${u.host}:${u.protocol === 'https:' ? 443 : 80}`];
+    return { hosts: hosts.map((host) => host.toLowerCase()), path: (u.pathname + u.search).toLowerCase() };
   } catch {
     // Unparseable url: match host: and path: against the whole string.
     const whole = url.toLowerCase();
-    return { host: whole, path: whole };
+    return { hosts: [whole], path: whole };
   }
 }
 
@@ -99,18 +135,20 @@ function statusMatches(r: CapturedRequest, value: string): boolean {
 export function matchesFilter(r: CapturedRequest, terms: readonly FilterTerm[]): boolean {
   // Built on first use: most filters never need the (body-sized) haystack.
   let hay: string | undefined;
-  let parts: { host: string; path: string } | undefined;
+  const text = () => (hay ??= haystack(r));
+  let parts: UrlParts | undefined;
   for (const t of terms) {
+    const has = (value: string) => (t.exact ? value === t.value : value.includes(t.value));
     let hit: boolean;
     switch (t.key) {
       case 'url':
-        hit = r.url.toLowerCase().includes(t.value);
+        hit = has(r.url.toLowerCase());
         break;
       case 'host':
-        hit = (parts ??= urlParts(r.url)).host.includes(t.value);
+        hit = (parts ??= urlParts(r.url)).hosts.some(has);
         break;
       case 'path':
-        hit = (parts ??= urlParts(r.url)).path.includes(t.value);
+        hit = has((parts ??= urlParts(r.url)).path);
         break;
       case 'method':
         hit = r.method.toLowerCase() === t.value;
@@ -127,10 +165,10 @@ export function matchesFilter(r: CapturedRequest, terms: readonly FilterTerm[]):
         break;
       case 'op':
         // A GraphQL operation: `op:getuser`, or `op:mutation` for its type.
-        hit = (r.gql ?? []).some((op) => op.toLowerCase().includes(t.value));
+        hit = (r.gql ?? []).some((op) => op.toLowerCase().split(' ').some(has));
         break;
       default:
-        hit = (hay ??= haystack(r)).includes(t.value);
+        hit = contains(r, t.value, text);
     }
     if (hit === t.negate) return false;
   }

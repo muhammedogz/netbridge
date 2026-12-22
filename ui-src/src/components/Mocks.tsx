@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { REDACTED } from '../../../src/protocol';
+import { REDACTED, asUtf8 } from '../../../src/protocol';
 import type { MockRule } from '../../../src/protocol';
-import { displayBody, headersText, parseHeadersText } from '../lib';
+import { parseDurationMs } from '../filter';
+import { cutNote, displayBody, headersText, messageOf, parseHeadersText } from '../lib';
 import type { CapturedRequest } from '../types';
+import { CopyButton } from './CopyButton';
 
 type Mode = 'respond' | 'fail' | 'delay';
 
@@ -11,6 +13,8 @@ export interface Draft {
   enabled: boolean;
   method: string;
   url: string;
+  /** Only this very url, and not every one it is a part of. */
+  exact: boolean;
   mode: Mode;
   delayMs: string;
   status: string;
@@ -18,12 +22,15 @@ export interface Draft {
   body: string;
   bodyEncoding: 'utf8' | 'base64';
   fail: string;
+  /** What the rule can't take over from the captured request. */
+  notes?: string[];
 }
 
 const EMPTY: Draft = {
   enabled: true,
   method: '',
   url: '',
+  exact: false,
   mode: 'respond',
   delayMs: '',
   status: '200',
@@ -39,19 +46,29 @@ const SKIP_HEADERS = new Set(['content-length', 'content-encoding', 'transfer-en
 
 /** A rule that answers this request the way it was answered when captured. */
 export function draftFromEntry(r: CapturedRequest): Draft {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(r.resHeaders ?? {})) {
-    if (!SKIP_HEADERS.has(k.toLowerCase()) && v !== REDACTED) headers[k] = v;
+    if (SKIP_HEADERS.has(k) || v.includes(REDACTED)) continue;
+    // Joined at capture, though a cookie can have a comma of its own in `expires`.
+    if (k === 'set-cookie') headers[k] = v.split(/,\s*(?=[^\s;,=]+=)/);
+    // A rule sends the charset its content-type names. Not all backends do.
+    else headers[k] = k === 'content-type' && !r.resBodyCharset ? asUtf8(v) : v;
   }
+  const res = messageOf(r, 'response');
+  const notes: string[] = [];
+  if (res.truncated) notes.push(`the body was truncated at capture: below is only the ${cutNote(res)}`);
+  if (r.gql) notes.push('a rule looks at the method and the url: every GraphQL operation sent there gets this answer');
   return {
     ...EMPTY,
+    notes,
     method: r.method,
     url: r.url,
+    exact: true,
     mode: r.state === 'error' ? 'fail' : 'respond',
     status: String(r.status ?? 200),
     headersText: headersText(headers),
     // Pretty-printed when JSON: the rule is there to be edited.
-    body: r.resBodyEncoding === 'base64' ? (r.resBody ?? '') : (displayBody(r.resBody, 'utf8') ?? ''),
+    body: displayBody(res) ?? '',
     bodyEncoding: r.resBodyEncoding ?? 'utf8',
     fail: r.error ?? EMPTY.fail,
   };
@@ -64,6 +81,7 @@ function draftFromRule(rule: MockRule): Draft {
     enabled: rule.enabled,
     method: rule.method,
     url: rule.url,
+    exact: rule.exact === true,
     mode: rule.response ? 'respond' : rule.fail ? 'fail' : 'delay',
     delayMs: rule.delayMs ? String(rule.delayMs) : '',
     status: String(rule.response?.status ?? 200),
@@ -74,11 +92,16 @@ function draftFromRule(rule: MockRule): Draft {
   };
 }
 
+/** The rule to save. Throws when a field doesn't say what was meant. */
 function ruleFromDraft(d: Draft): Record<string, unknown> {
-  const rule: Record<string, unknown> = { enabled: d.enabled, method: d.method.trim(), url: d.url.trim() };
+  const rule: Record<string, unknown> = { enabled: d.enabled, method: d.method.trim(), url: d.url.trim(), exact: d.exact };
   if (d.id) rule.id = d.id;
-  if (d.delayMs.trim()) rule.delayMs = Number(d.delayMs);
+  if (d.delayMs.trim()) {
+    rule.delayMs = parseDurationMs(d.delayMs);
+    if (rule.delayMs === null) throw new Error(`delay: "${d.delayMs.trim()}" is neither ms (500) nor seconds (1.5s)`);
+  }
   if (d.mode === 'respond') {
+    if (!/^\s*\d{3}\s*$/.test(d.status)) throw new Error(`status: "${d.status.trim()}" is not a status code`);
     rule.response = {
       status: Number(d.status),
       headers: parseHeadersText(d.headersText),
@@ -167,6 +190,11 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
           matching calls from the app get this answer instead of reaching the backend — fetch, axios, got and
           other http clients; takes effect immediately
         </div>
+        {draft.notes?.map((note) => (
+          <div key={note} className="modal-note">
+            {note}
+          </div>
+        ))}
         <div className="modal-row">
           <input
             className="modal-method"
@@ -186,9 +214,13 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
             value={draft.url}
             onChange={(e) => set({ url: e.target.value })}
             aria-label="url pattern"
-            placeholder="url contains… (or a pattern with *)"
+            placeholder={draft.exact ? 'the whole url' : 'url contains… (or a pattern with *)'}
           />
         </div>
+        <label className="modal-label">
+          <input type="checkbox" checked={draft.exact} onChange={(e) => set({ exact: e.target.checked })} /> only this exact
+          url, query included
+        </label>
         <div className="modal-row mock-modes" role="radiogroup" aria-label="what the rule does">
           {(
             [
@@ -327,7 +359,8 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
               />
               <span className="mock-id">{rule.id}</span>
               <span className={`method ${rule.method}`}>{rule.method || 'any'}</span>
-              <span className="mock-url" title={rule.url}>
+              <span className="mock-url" title={rule.exact ? `exactly ${rule.url}` : `urls with ${rule.url}`}>
+                {rule.exact && <span className="tag">exact</span>}
                 {rule.url}
               </span>
               <span className="mock-what">{ruleSummary(rule)}</span>
@@ -342,6 +375,14 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
         </div>
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
+          {rules.length > 0 && (
+            <CopyButton
+              className="modal-left"
+              text={() => `${JSON.stringify(rules, null, 2)}\n`}
+              label="copy as a mocks file"
+              title="rules live in memory: keep them in a file and start with --mocks <file>"
+            />
+          )}
           <button type="button" onClick={() => setEditing({ ...EMPTY })}>
             new rule
           </button>

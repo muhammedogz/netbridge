@@ -1,8 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { fmtSize, timingTitle } from '../lib';
+import { startedAt } from '../../../src/protocol';
 import type { InboundKind } from '../../../src/protocol';
-import type { CapturedRequest } from '../types';
+import { cutNote, fmtBytes, fmtWaited, messageOf, queryOf, timingTitle } from '../lib';
 import type { Row, Tree } from '../tree';
+import type { CapturedRequest } from '../types';
+import { useNow } from '../useNow';
+import { MockTag } from './MockTag';
 import { StatusBadge } from './StatusBadge';
 
 // An id segment (`/users/42`, `/orders/<uuid>`) says little on its own.
@@ -27,15 +30,13 @@ export function UrlCell({ url, gql }: { url: string; gql?: string[] }) {
         </>
       );
     }
-    // Next.js tags each client-side navigation with a cache-busting _rsc.
-    u.searchParams.delete('_rsc');
     const path = u.pathname.length > 1 && u.pathname.endsWith('/') ? u.pathname.slice(0, -1) : u.pathname;
     let cut = path.lastIndexOf('/') + 1;
     if (cut > 1 && ID_SEGMENT.test(path.slice(cut))) cut = path.lastIndexOf('/', cut - 2) + 1;
     const segment = path.slice(cut);
     return (
       <>
-        <span className="name">{(segment || u.host) + u.search}</span>
+        <span className="name">{(segment || u.host) + queryOf(u)}</span>
         {segment && <span className="host">{u.host + path.slice(0, cut)}</span>}
       </>
     );
@@ -86,6 +87,11 @@ function Spacer({ height }: { height: number }) {
   );
 }
 
+/** How long a call has been waiting so far; most are over before it is worth a mention. */
+function Waited({ ms }: { ms: number }) {
+  return ms < 1000 ? null : <span className="pending">{fmtWaited(ms)}</span>;
+}
+
 interface Props {
   rows: Row[];
   total: number;
@@ -104,41 +110,75 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [view, setView] = useState({ top: 0, height: 800 });
+  /** The rows in view, and how far the first one is scrolled out of it. */
+  const inViewRef = useRef<{ ids: string[]; offset: number }>({ ids: [], offset: 0 });
+  /** The selection that was last brought into view. */
+  const shownRef = useRef<string | null>(null);
+
+  const look = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const top = el.scrollTop;
+    const first = Math.floor(top / ROW_HEIGHT);
+    const count = Math.ceil(el.clientHeight / ROW_HEIGHT) + 1;
+    inViewRef.current = { ids: rows.slice(first, first + count).map((row) => row.r.id), offset: top - first * ROW_HEIGHT };
+    setView((v) => (v.top === top && v.height === el.clientHeight ? v : { top, height: el.clientHeight }));
+  };
 
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const update = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    const update = () => {
+      if (stickRef.current) el.scrollTop = el.scrollHeight;
+      setView({ top: el.scrollTop, height: el.clientHeight });
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  // Sticky auto-scroll: follow new rows only when the user is near the bottom.
+  // Follow new rows while the user is at the bottom. Anywhere else, what they
+  // are looking at stays put when rows above it come (the list is grouped) or
+  // go (the buffer is full).
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run whenever the rows change
   useLayoutEffect(() => {
     const el = listRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (stickRef.current) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      const { ids, offset } = inViewRef.current;
+      const at = new Map(rows.map((row, i) => [row.r.id, i]));
+      const kept = ids.findIndex((id) => at.has(id));
+      if (kept >= 0) el.scrollTop = ((at.get(ids[kept]) as number) - kept) * ROW_HEIGHT + offset;
+    }
+    look();
   }, [rows]);
 
-  // A selection made elsewhere (a link in the detail pane) scrolls into view.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only on a new selection
+  // A selection made elsewhere (a link in the detail pane) scrolls into view,
+  // once its row is there: the page may have been opened with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only on a new selection, or until its row shows up
   useLayoutEffect(() => {
     const el = listRef.current;
-    if (!el || !selectedId) return;
-    const idx = rows.findIndex((row) => row.r.id === selectedId);
+    if (!el || shownRef.current === selectedId) return;
+    const idx = selectedId ? rows.findIndex((row) => row.r.id === selectedId) : -1;
+    if (idx < 0 && selectedId) return;
+    shownRef.current = selectedId;
     if (idx < 0) return;
     const y = idx * ROW_HEIGHT;
     // The sticky header covers the first row's worth of the viewport.
     if (y < el.scrollTop + ROW_HEIGHT || y > el.scrollTop + el.clientHeight - 2 * ROW_HEIGHT) {
       stickRef.current = false;
       el.scrollTop = Math.max(0, y - el.clientHeight / 3);
+      look();
     }
-  }, [selectedId]);
+  }, [selectedId, rows]);
 
   const start = Math.max(0, Math.floor(view.top / ROW_HEIGHT) - OVERSCAN);
   const end = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW_HEIGHT) + OVERSCAN);
+  const drawn = rows.slice(start, end);
+  const now = useNow(drawn.some(({ r }) => r.state === 'pending'));
 
   return (
     <div
@@ -148,7 +188,7 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
         const el = listRef.current;
         if (!el) return;
         stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-        setView({ top: el.scrollTop, height: el.clientHeight });
+        look();
       }}
     >
       <table>
@@ -165,7 +205,7 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
         </thead>
         <tbody>
           {start > 0 && <Spacer height={start * ROW_HEIGHT} />}
-          {rows.slice(start, end).map(({ r, depth }) => {
+          {drawn.map(({ r, depth }) => {
             const inbound = r.source === 'inbound';
             const calls = inbound ? tree.children.get(r.id) : undefined;
             const repeats = tree.repeats.get(r.id);
@@ -195,7 +235,7 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
                       {r.kind === 'navigation' ? 'nav' : r.kind}
                     </span>
                   )}
-                  {r.mocked && <span className="tag mock">mock</span>}
+                  <MockTag r={r} />
                   {r.gqlErrors && (
                     <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
                       {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
@@ -211,15 +251,22 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
                       {calls.length} call{calls.length === 1 ? '' : 's'}
                     </span>
                   )}
+                  {r.hops && (
+                    <span className="tag hops" title={r.hops.map((h) => `${h.status ?? '…'} ${h.method} ${h.url}`).join('\n')}>
+                      redirected
+                    </span>
+                  )}
                   {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} />}
                 </td>
                 <td>
                   <StatusBadge r={r} />
                 </td>
                 <td className="c-time" title={timingTitle(r)}>
-                  {r.durationMs != null ? `${r.durationMs} ms` : ''}
+                  {r.durationMs != null ? `${r.durationMs} ms` : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
                 </td>
-                <td className="c-size">{fmtSize(r.resBody, r.resBodyEncoding)}</td>
+                <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
+                  {r.size == null ? '' : fmtBytes(r.size)}
+                </td>
                 <td className="src c-via">
                   {r.source || ''}
                   {r.pid ? <span title="pid"> #{r.pid}</span> : null}

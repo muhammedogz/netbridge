@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { InboundKind } from '../../../src/protocol';
-import { cutNote, fmtBytes, fmtWaited, messageOf, queryOf, timingTitle } from '../lib';
+import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, queryOf, timingTitle } from '../lib';
 import type { Row, Tree } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
@@ -262,7 +262,7 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
                   <StatusBadge r={r} />
                 </td>
                 <td className="c-time" title={timingTitle(r)}>
-                  {r.durationMs != null ? `${r.durationMs} ms` : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
+                  {r.durationMs != null ? fmtMs(r.durationMs) : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
                 </td>
                 <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
                   {r.size == null ? '' : fmtBytes(r.size)}

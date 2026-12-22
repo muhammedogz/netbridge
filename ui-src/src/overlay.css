@@ -21,3 +21,4 @@ body.overlay { display: inline-block; }
 .ov-item.on { background: var(--selected); border-color: var(--border); }
 .ov-detail { padding: 8px; overflow-y: auto; max-height: 370px; }
 .ov-detail .wf-row { grid-template-columns: minmax(0, 1.4fr) 30px minmax(50px, 1fr) 48px; }
+.ov-detail .wf-row.stepped { grid-template-columns: 12px minmax(0, 1.4fr) 30px minmax(50px, 1fr) 48px; }

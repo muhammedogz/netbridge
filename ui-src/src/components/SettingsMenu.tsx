@@ -11,11 +11,14 @@ export function SettingsMenu({
   grouped,
   onGrouped,
   onAgent,
+  onHelp,
 }: {
   grouped: boolean;
   onGrouped: (grouped: boolean) => void;
   /** Opens the "connect an AI agent" dialog (MCP server, HTTP API). */
   onAgent: () => void;
+  /** Opens the keys and filter syntax. */
+  onHelp: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -82,6 +85,19 @@ export function SettingsMenu({
             <span className="settings-check" />
             connect an agent…
             <span className="settings-hint">MCP server setup and the HTTP API briefing</span>
+          </button>
+          <div className="copymenu-div" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onHelp();
+            }}
+          >
+            <span className="settings-check" />
+            keys and filter syntax
+            <span className="settings-hint">press ? anywhere</span>
           </button>
         </div>
       )}

@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
 import { DEFAULT_PORT, PORT_RANGE } from '../../../src/protocol';
 import { agentApiInstructions } from '../lib';
+import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
 
 const MCP_JSON = `{
@@ -34,26 +34,11 @@ function Snippet({ text }: { text: string }) {
  * drives itself, or a briefing on the HTTP API to paste into its chat.
  */
 export function AgentDialog({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const origin = window.location.origin;
   const port = window.location.port;
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a mouse shortcut; Esc and close work too
-    <div
-      className="resend-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal agent-modal" role="dialog" aria-label="connect an AI agent">
+    <Modal label="connect an AI agent" className="agent-modal" onClose={onClose}>
         <h3>connect an AI agent</h3>
         <p className="agent-lead">
           Give a coding agent (Claude Code, Cursor, …) the traffic captured here, so it can check what your server
@@ -88,7 +73,6 @@ export function AgentDialog({ onClose }: { onClose: () => void }) {
             close
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

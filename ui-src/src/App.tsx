@@ -283,7 +283,7 @@ export function App({ config }: { config: ViewConfig }) {
           setDurMax('');
         }}
       />
-      <main>
+      <main className={selected ? 'has-detail' : ''}>
         <RequestTable
           rows={rows}
           total={listed.length}

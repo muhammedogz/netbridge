@@ -1,4 +1,4 @@
-import { Bot, FlaskConical, Server, Trash2 } from 'lucide-react';
+import { Bot, CircleHelp, FlaskConical, Server, Trash2 } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
@@ -9,12 +9,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExportMenu } from './components/ExportMenu';
 import { FilterBar } from './components/FilterBar';
 import { AgentDialog } from './components/AgentDialog';
+import { HelpDialog } from './components/HelpDialog';
 import { HostsDialog } from './components/HostsDialog';
 import { MocksDialog } from './components/Mocks';
 import { SettingsMenu } from './components/SettingsMenu';
 import { hostOf } from '../../src/protocol';
 import { buildTree, toRows } from './tree';
-import { type ExportKind, downloadBlob, downloadEntry, exportFile } from './lib';
+import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
   matchesFilter,
   matchesStructured,
@@ -31,7 +32,7 @@ const FILTER_HELP = [
   'url: host: path: method: status: source: op: kind: match one attribute',
   'host:=localhost:80: with "=", the whole attribute and not a part of it',
   'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
-  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane',
+  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane; ? shows them all',
   'e.g. -host:localhost:4318 method:post status:5xx',
 ].join('\n');
 
@@ -68,6 +69,7 @@ export function App({ config }: { config: ViewConfig }) {
   const [showMocks, setShowMocks] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
   const [showHosts, setShowHosts] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [filterText, setFilterText] = useFilterText(config);
   const [methods, setMethods] = useState<ReadonlySet<string>>(new Set());
   const [statuses, setStatuses] = useState<ReadonlySet<StatusClass>>(new Set());
@@ -136,7 +138,7 @@ export function App({ config }: { config: ViewConfig }) {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  // Keyboard: ↑/↓ (or k/j) walk the list, / jumps to the filter. Typing in
+  // Keyboard: ↑/↓ (or k/j) walk the list, / jumps to the filter, ? shows them all. Typing in
   // a field and open dialogs keep their keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -147,6 +149,11 @@ export function App({ config }: { config: ViewConfig }) {
       if (e.key === '/') {
         e.preventDefault();
         document.getElementById('filter')?.focus();
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowHelp(true);
         return;
       }
       const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
@@ -166,6 +173,14 @@ export function App({ config }: { config: ViewConfig }) {
   const selected = selectedId ? (byId.get(selectedId) ?? null) : null;
   const parent = selected?.parentId ? (byId.get(selected.parentId) ?? null) : null;
   const original = selected?.replayOf ? (byId.get(selected.replayOf) ?? null) : null;
+
+  const clearChips = () => {
+    setMethods(new Set());
+    setStatuses(new Set());
+    setSources(new Set());
+    setDurMin('');
+    setDurMax('');
+  };
 
   // From what is on screen, so it works after netbridge has stopped, too.
   const onExport = (kind: ExportKind, entries: readonly CapturedRequest[]) => {
@@ -202,6 +217,15 @@ export function App({ config }: { config: ViewConfig }) {
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
           />
+          <button
+            type="button"
+            className="help"
+            title="keys and filter syntax (?)"
+            aria-label="keys and filter syntax"
+            onClick={() => setShowHelp(true)}
+          >
+            <CircleHelp aria-hidden />
+          </button>
           <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : 'requests in the list'}>
             {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
           </span>
@@ -246,6 +270,7 @@ export function App({ config }: { config: ViewConfig }) {
           <ThemeToggle />
           <SettingsMenu
             onAgent={() => setShowAgent(true)}
+            onHelp={() => setShowHelp(true)}
             grouped={grouped}
             onGrouped={(g) => {
               setGrouped(g);
@@ -275,13 +300,7 @@ export function App({ config }: { config: ViewConfig }) {
         onToggleSource={(src) => setSources((s) => toggled(s, src))}
         onDurMin={setDurMin}
         onDurMax={setDurMax}
-        onClear={() => {
-          setMethods(new Set());
-          setStatuses(new Set());
-          setSources(new Set());
-          setDurMin('');
-          setDurMax('');
-        }}
+        onClear={clearChips}
       />
       <main className={selected ? 'has-detail' : ''}>
         <RequestTable
@@ -293,6 +312,12 @@ export function App({ config }: { config: ViewConfig }) {
           onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
           collapsed={collapsed}
           onToggleCollapsed={(id) => setCollapsed((s) => toggled(s, id))}
+          connection={connection}
+          onHelp={() => setShowHelp(true)}
+          onClearFilter={() => {
+            setFilterText('');
+            clearChips();
+          }}
         />
         <ErrorBoundary
           resetKey={selected ? `${selected.id} ${selected.state}` : ''}
@@ -323,8 +348,13 @@ export function App({ config }: { config: ViewConfig }) {
           />
         </ErrorBoundary>
       </main>
+      {/* What ↑ ↓ moved to, read out: the open call is elsewhere on the page. */}
+      <div className="sr-only" aria-live="polite">
+        {selected ? `${selected.method} ${pathOf(selected.url)} ${selected.status ?? selected.state}` : ''}
+      </div>
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
       {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}
+      {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {showHosts && (
         <HostsDialog
           requests={requests}

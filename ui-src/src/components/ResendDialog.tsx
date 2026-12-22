@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { CapturedRequest } from '../types';
 import { REDACTED } from '../../../src/protocol';
 import { type ResendPayload, headersText, isRead, parseHeadersText, resendRequest } from '../lib';
+import { Modal } from './Modal';
 
 const COMMON_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
@@ -45,14 +46,6 @@ export function ResendDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const redacted = draft.headersText.includes(REDACTED);
   const hasDpop = Object.keys(parseHeadersText(draft.headersText)).some(
     (k) => k.toLowerCase() === 'dpop'
@@ -86,14 +79,7 @@ export function ResendDialog({
   };
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a mouse shortcut; Esc and cancel close it too
-    <div
-      className="resend-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal" role="dialog" aria-label="edit and resend request">
+    <Modal label="edit and resend request" onClose={onClose}>
         <h3>edit &amp; resend</h3>
         {redacted && (
           <div className="modal-note">
@@ -134,6 +120,7 @@ export function ResendDialog({
           </datalist>
           <input
             className="modal-url"
+            data-autofocus
             value={draft.url}
             disabled={pending}
             onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
@@ -189,7 +176,6 @@ export function ResendDialog({
             {pending ? 'sending…' : 'resend'}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

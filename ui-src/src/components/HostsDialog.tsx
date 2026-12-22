@@ -1,7 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { hostStats } from '../../../src/protocol';
 import { fmtBytes } from '../lib';
 import type { CapturedRequest } from '../types';
+import { Modal } from './Modal';
 
 function ms(v: number | undefined): string {
   return v == null ? '' : `${v} ms`;
@@ -20,26 +21,11 @@ export function HostsDialog({
   onPick: (host: string) => void;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const stats = useMemo(() => hostStats(requests, (r) => r.size ?? 0), [requests]);
   const slowest = Math.max(0, ...stats.map((s) => s.p95 ?? 0));
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a mouse shortcut; Esc and close work too
-    <div
-      className="resend-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal hosts-modal" role="dialog" aria-label="hosts">
+    <Modal label="hosts" className="hosts-modal" onClose={onClose}>
         <h3>hosts</h3>
         <div className="modal-label">
           outbound calls per backend, across everything captured except calls a mock rule answered. p50 and p95 are over
@@ -63,7 +49,12 @@ export function HostsDialog({
             <tbody>
               {stats.map((s) => (
                 <tr key={s.host} onClick={() => onPick(s.host)} title={`show only ${s.host}`}>
-                  <td className="hosts-name">{s.host}</td>
+                  <td className="hosts-name">
+                    {/* Its click reaches the row: this is the way in by keyboard. */}
+                    <button type="button" className="linkbtn">
+                      {s.host}
+                    </button>
+                  </td>
                   <td>
                     {s.calls}
                     {s.pending ? <span className="pending"> ({s.pending} running)</span> : null}
@@ -88,7 +79,6 @@ export function HostsDialog({
             close
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -4,6 +4,7 @@ import type { InboundKind } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
 import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, pathOf, queryOf, timingTitle } from '../lib';
 import type { Row, Tree } from '../tree';
+import type { Connection } from '../useRequests';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
 import { MockTag } from './MockTag';
@@ -138,6 +139,40 @@ function Waited({ ms }: { ms: number }) {
   return ms < 1000 ? null : <span className="pending">{fmtWaited(ms)}</span>;
 }
 
+/** What the list says before the first request: how to get one, and what to check when none comes. */
+function FirstRun({ connection, onHelp }: { connection: Connection; onHelp: () => void }) {
+  if (connection === 'lost')
+    return (
+      <div id="empty" role="status">
+        <p className="empty-lead">not connected to netbridge</p>
+        <p>
+          start your app through it, e.g. <code>npx netbridge -- next dev</code>, and this page picks it up
+        </p>
+      </div>
+    );
+  return (
+    <div id="empty" role="status">
+      <p className="empty-lead">
+        <span className="pending">●</span> waiting for your server's first request
+      </p>
+      <ol className="empty-steps">
+        <li>open a page of your app, or call one of its API routes</li>
+        <li>each request it answers shows up here, with the calls its server made for it underneath</li>
+      </ol>
+      <p className="empty-head">nothing after a page load?</p>
+      <ul className="empty-checks">
+        <li>
+          the app has to run under netbridge: <code>npx netbridge -- &lt;your dev command&gt;</code>
+        </li>
+        <li>only the server's calls show here; the browser's own are in its DevTools</li>
+      </ul>
+      <button type="button" className="linkbtn" onClick={onHelp}>
+        keys and filter syntax (?)
+      </button>
+    </div>
+  );
+}
+
 interface Props {
   rows: Row[];
   total: number;
@@ -148,14 +183,29 @@ interface Props {
   onSelect: (id: string) => void;
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
+  connection: Connection;
+  onClearFilter: () => void;
+  onHelp: () => void;
 }
 
 /**
  * The request list. Only the rows in view (plus OVERSCAN) are in the DOM, so
  * a full buffer of thousands of requests scrolls and updates like a short one.
  */
-export function RequestTable({ rows, total, tree, byId, selectedId, onSelect, collapsed, onToggleCollapsed }: Props) {
-  const listRef = useRef<HTMLDivElement>(null);
+export function RequestTable({
+  rows,
+  total,
+  tree,
+  byId,
+  selectedId,
+  onSelect,
+  collapsed,
+  onToggleCollapsed,
+  connection,
+  onClearFilter,
+  onHelp,
+}: Props) {
+  const listRef = useRef<HTMLElement>(null);
   const stickRef = useRef(true);
   const [view, setView] = useState({ top: 0, height: 800 });
   /** The rows in view, and how far the first one is scrolled out of it. */
@@ -248,9 +298,12 @@ export function RequestTable({ rows, total, tree, byId, selectedId, onSelect, co
   };
 
   return (
-    <div
+    <section
       id="list"
       ref={listRef}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take focus for the keyboard to scroll it
+      tabIndex={0}
+      aria-label="requests: ↑ ↓ to move, ? for all keys"
       onScroll={() => {
         const el = listRef.current;
         if (!el) return;
@@ -348,20 +401,15 @@ export function RequestTable({ rows, total, tree, byId, selectedId, onSelect, co
           {end < rows.length && <Spacer height={(rows.length - end) * ROW_HEIGHT} />}
         </tbody>
       </table>
-      {total === 0 && (
-        <div id="empty">
-          waiting for server-side requests…
-          <br />
-          traffic from fetch, ky, axios, got &amp; co. appears here live
-        </div>
-      )}
+      {total === 0 && <FirstRun connection={connection} onHelp={onHelp} />}
       {total > 0 && rows.length === 0 && (
-        <div id="empty">
-          no requests match the filter
-          <br />
-          {total} hidden
+        <div id="empty" role="status">
+          <p>no requests match the filter: {total} hidden</p>
+          <button type="button" onClick={onClearFilter}>
+            show them all
+          </button>
         </div>
       )}
-    </div>
+    </section>
   );
 }

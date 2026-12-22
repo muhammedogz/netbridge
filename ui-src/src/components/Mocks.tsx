@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { REDACTED, asUtf8 } from '../../../src/protocol';
 import type { MockRule } from '../../../src/protocol';
 import { parseDurationMs } from '../filter';
 import { cutNote, displayBody, headersText, messageOf, parseHeadersText } from '../lib';
 import type { CapturedRequest } from '../types';
+import { Modal } from './Modal';
 import { CopyButton } from './CopyButton';
 
 type Mode = 'respond' | 'fail' | 'delay';
@@ -146,21 +147,10 @@ function ruleSummary(rule: MockRule): string {
   return parts.join(' ');
 }
 
-function useEscape(onClose: () => void): void {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-}
-
 export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; onClose: () => void }) {
   const [draft, setDraft] = useState<Draft>(() => ('mode' in initial ? initial : draftFromRule(initial)));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEscape(onClose);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const isBinary = draft.bodyEncoding === 'base64';
 
@@ -177,14 +167,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
   };
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a mouse shortcut; Esc and cancel close it too
-    <div
-      className="resend-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal" role="dialog" aria-label="mock rule">
+    <Modal label="mock rule" onClose={onClose}>
         <h3>{draft.id ? `mock rule ${draft.id}` : 'new mock rule'}</h3>
         <div className="modal-note">
           matching calls from the app get this answer instead of reaching the backend — fetch, axios, got and
@@ -211,6 +194,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
           </datalist>
           <input
             className="modal-url"
+            data-autofocus
             value={draft.url}
             onChange={(e) => set({ url: e.target.value })}
             aria-label="url pattern"
@@ -314,17 +298,13 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
             {pending ? 'saving…' : 'save'}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
 export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: () => void }) {
   const [editing, setEditing] = useState<Draft | MockRule | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEscape(() => {
-    if (!editing) onClose();
-  });
 
   const act = (p: Promise<unknown>) => {
     setError(null);
@@ -334,14 +314,7 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
   if (editing) return <MockEditor initial={editing} onClose={() => setEditing(null)} />;
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a mouse shortcut; Esc and close work too
-    <div
-      className="resend-overlay"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal" role="dialog" aria-label="mock rules">
+    <Modal label="mock rules" onClose={onClose}>
         <h3>mock rules</h3>
         <div className="modal-label">
           the first enabled rule that matches a call answers it. Tip: "mock" in a request's detail pane starts a rule
@@ -390,7 +363,6 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
             close
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

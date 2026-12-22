@@ -65,9 +65,10 @@ button.theme svg { width: 14px; height: 14px; display: block; }
 @keyframes appear { from { visibility: hidden; margin-bottom: -28px; } }
 
 /* structured filter chips */
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 #filterbar { display: flex; align-items: center; gap: 4px 14px; padding: 5px 12px; background: var(--bg2); border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; scrollbar-width: thin; }
 .chip-group { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.chip-label { color: var(--fg-dim); font-size: 11px; margin-right: 2px; }
+.chip-label { float: left; color: var(--fg-dim); font-size: 11px; margin-right: 2px; padding: 0; }
 .chip { background: var(--bg3); color: var(--fg-dim); border: 1px solid var(--border); border-radius: 10px; padding: 2px 9px; font-size: 11px; font-family: var(--mono); cursor: pointer; white-space: nowrap; }
 .chip:hover { border-color: var(--accent); color: var(--fg); }
 .chip.on { border-color: currentColor; background: var(--bg); color: var(--accent); font-weight: 600; }

@@ -135,29 +135,29 @@ export function FilterBar({
   const anyActive = methods.size + statuses.size + sources.size > 0 || !!durMin.trim() || !!durMax.trim();
 
   return (
-    <div id="filterbar" role="group" aria-label="quick filters">
-      <span className="chip-group" role="group" aria-label="status">
-        <span className="chip-label">status</span>
+    <fieldset id="filterbar" aria-label="quick filters">
+      <fieldset className="chip-group">
+        <legend className="chip-label">status</legend>
         {STATUS_ITEMS.map(({ value, cls }) => (
           <Chip key={value} label={value} cls={cls} on={statuses.has(value)} onToggle={() => onToggleStatus(value)} />
         ))}
-      </span>
-      <span className="chip-group" role="group" aria-label="method">
-        <span className="chip-label">method</span>
+      </fieldset>
+      <fieldset className="chip-group">
+        <legend className="chip-label">method</legend>
         {methodChips.map((m) => (
           <Chip key={m} label={m} cls={m} on={methods.has(m)} onToggle={() => onToggleMethod(m)} />
         ))}
-      </span>
+      </fieldset>
       {(sourceChips.length > 1 || sources.size > 0) && (
-        <span className="chip-group" role="group" aria-label="made by">
-          <span className="chip-label">via</span>
+        <fieldset className="chip-group">
+          <legend className="chip-label">via</legend>
           {sourceChips.map((s) => (
             <Chip key={s} label={s} title={SOURCE_TITLE[s]} on={sources.has(s)} onToggle={() => onToggleSource(s)} />
           ))}
-        </span>
+        </fieldset>
       )}
-      <span className="chip-group dur">
-        <span className="chip-label">time</span>
+      <fieldset className="chip-group dur">
+        <legend className="chip-label">time</legend>
         <DurationInput
           value={durMin}
           bad={minBad}
@@ -173,12 +173,12 @@ export function FilterBar({
           title="at most this long, e.g. 500, 500ms, 1.5s"
           onChange={onDurMax}
         />
-      </span>
+      </fieldset>
       {anyActive && (
         <button type="button" className="chip reset" onClick={onClear}>
           ✕ reset
         </button>
       )}
-    </div>
+    </fieldset>
   );
 }

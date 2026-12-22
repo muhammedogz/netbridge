@@ -1,14 +1,16 @@
+import { ArrowLeft, Download, FlaskConical, Pencil, RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { prettyJson } from '../../../src/json';
 import { hasRedacted, noBody, startedAt } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 import {
   type Message,
   contentType,
   cutNote,
-  displayBody,
   downloadBody,
   downloadEntry,
   fmtClock,
+  fmtMs,
   fmtWaited,
   headersText,
   messageOf,
@@ -22,6 +24,7 @@ import { useNow } from '../useNow';
 import { CopyButton } from './CopyButton';
 import { CopyMenu } from './CopyMenu';
 import { GraphqlErrors, GraphqlRequest } from './Graphql';
+import { JsonView } from './JsonView';
 import { MockEditor, draftFromEntry } from './Mocks';
 import { ResendDialog } from './ResendDialog';
 import { KIND_TITLE } from './RequestTable';
@@ -104,17 +107,37 @@ function BodyImage({ m }: { m: Message }) {
   return <img className="body-image" src={`data:${type}${data}`} alt="" />;
 }
 
+/** Longest JSON text drawn as a tree; past it, the plain text is quicker. */
+const TREE_CHARS = 8_000_000;
+
 function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
   const m = messageOf(r, kind);
   const { headers, body, encoding, truncated } = m;
-  const text = useMemo(() => displayBody({ body, encoding, truncated }) ?? '', [body, encoding, truncated]);
+  // displayBody(), with whether it came out as JSON.
+  const pretty = useMemo(
+    () => (body == null || encoding === 'base64' ? null : prettyJson(body, truncated)),
+    [body, encoding, truncated]
+  );
+  const text = pretty ?? body ?? '';
   const drawn = text.slice(0, DRAWN[encoding ?? 'utf8']);
+  const [asText, setAsText] = useState(false);
+  const tree = pretty != null && pretty.length <= TREE_CHARS && !asText;
 
   return (
     <>
       <div className="section">
         <div className="sec-head">
           <h3>{kind} body</h3>
+          {pretty != null && pretty.length <= TREE_CHARS && (
+            <button
+              type="button"
+              className="iconbtn"
+              title={asText ? 'coloured, with blocks that fold' : 'plain text, for selecting and the browser\'s find'}
+              onClick={() => setAsText((v) => !v)}
+            >
+              {asText ? 'as tree' : 'as text'}
+            </button>
+          )}
           {body && (
             <>
               <CopyButton text={text} />
@@ -137,13 +160,15 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
             <BodyImage m={m} />
             {kind === 'response' && encoding !== 'base64' && contentType(headers) === 'text/event-stream' ? (
               <SseBody text={body} />
+            ) : tree ? (
+              <JsonView key={`${r.id} ${kind} ${pretty.length}`} pretty={pretty} truncated={truncated} />
             ) : (
               <pre>
                 {drawn}
                 {drawn.length < text.length && '…'}
               </pre>
             )}
-            {drawn.length < text.length && (
+            {!tree && drawn.length < text.length && (
               <div className="body-note">only the beginning is drawn here: copy and download have all of it</div>
             )}
           </>
@@ -254,8 +279,11 @@ export function DetailPane({
     <div id="detail" className={r ? 'open' : ''} style={r && width ? { width } : undefined}>
       {r && (
         <div className="inner">
-          <button type="button" className="close" aria-label="close" onClick={onClose}>
-            ✕
+          <button type="button" className="close" aria-label="close the detail pane" title="close (Esc)" onClick={onClose}>
+            <span className="close-x">✕</span>
+            <span className="close-back">
+              <ArrowLeft aria-hidden /> list
+            </span>
           </button>
           <h2>
             <span className={`method ${r.method}`}>{r.method}</span> {r.url}{' '}
@@ -271,31 +299,30 @@ export function DetailPane({
               ))}
             </ol>
           )}
-          <div className="meta">
-            <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && r.statusText}
-            <span className="badge" title={timingTitle(r)}>
-              {r.durationMs != null ? `${r.durationMs} ms` : `waiting for ${fmtWaited(now - startedAt(r))}`}
+          <div className="facts-wrap">
+          <div className="facts">
+            <span className="fact status">
+              <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && r.statusText}
             </span>
-            <span className="badge" title={`started ${new Date(startedAt(r)).toLocaleString()}`}>
-              {fmtClock(startedAt(r))}
+            <span className="fact" title={timingTitle(r)}>
+              {r.durationMs != null ? fmtMs(r.durationMs) : `waiting for ${fmtWaited(now - startedAt(r))}`}
             </span>
-            <span className="badge">{r.source || ''}</span>
-            {r.pid != null && <span className="badge">pid {r.pid}</span>}
-            {r.replayOf && (
-              <button
-                type="button"
-                className="badge replay-link"
-                title="jump to the original request"
-                disabled={!original}
-                onClick={() => onSelectEntry(r.replayOf as string)}
-              >
-                replay of {original ? `#${original.seq}` : 'a request no longer in the list'}
-              </button>
+            <span className="fact" title={`started ${new Date(startedAt(r)).toLocaleString()}`}>
+              at {fmtClock(startedAt(r))}
+            </span>
+            {r.kind && (
+              <span className="fact" title={KIND_TITLE[r.kind]}>
+                {r.kind}
+              </span>
             )}
+            <span className="fact" title="what made the call, and the process it ran in">
+              {r.source || ''}
+              {r.pid != null && ` · pid ${r.pid}`}
+            </span>
             {r.parentId && (
               <button
                 type="button"
-                className="badge replay-link"
+                className="fact link"
                 title="the inbound request this call was made for"
                 disabled={!parent}
                 onClick={() => onSelectEntry(r.parentId as string)}
@@ -303,39 +330,53 @@ export function DetailPane({
                 for {parent ? `${parent.method} ${pathOf(parent.url)}` : 'an inbound request no longer in the list'}
               </button>
             )}
-            {repeats && (
-              <span className="badge dup" title="same method, url and body under the same inbound request">
-                ran {repeats}× for this request
-              </span>
+            {r.replayOf && (
+              <button
+                type="button"
+                className="fact link"
+                title="jump to the original request"
+                disabled={!original}
+                onClick={() => onSelectEntry(r.replayOf as string)}
+              >
+                replay of {original ? `#${original.seq}` : 'a request no longer in the list'}
+              </button>
             )}
-            {r.kind && (
-              <span className="badge" title={KIND_TITLE[r.kind]}>
-                {r.kind}
-              </span>
-            )}
-            {r.serverAction && (
-              <span className="badge gql" title={`action id ${r.serverAction.id}`}>
-                server action {r.serverAction.name ?? r.serverAction.id}
-                {r.serverAction.file ? ` · ${r.serverAction.file}` : ''}
-              </span>
-            )}
-            {r.gql && <span className="badge gql">GraphQL {r.gql.join(', ')}</span>}
-            {r.gqlErrors && (
-              <span className="badge bad" title={r.gqlErrors.join('\n')}>
-                {r.gqlErrors.length} GraphQL error{r.gqlErrors.length === 1 ? '' : 's'}
-              </span>
-            )}
-            {stale && (
-              <span className="badge bad" title="a JWT in the request headers: see the Request tab">
-                {stale}
-              </span>
-            )}
-            {r.mocked && <span className="badge mock">{mockText(r)}</span>}
-            {r.cancelled && (
-              <span className="badge" title="its body is what had arrived by then">
-                the app stopped reading before the body ended
-              </span>
-            )}
+          </div>
+          </div>
+          {(repeats || r.serverAction || r.gql || r.gqlErrors || stale || r.mocked || r.cancelled) && (
+            <div className="flags">
+              {repeats && (
+                <span className="badge dup" title="same method, url and body under the same inbound request">
+                  ran {repeats}× for this request
+                </span>
+              )}
+              {r.serverAction && (
+                <span className="badge gql" title={`action id ${r.serverAction.id}`}>
+                  server action {r.serverAction.name ?? r.serverAction.id}
+                  {r.serverAction.file ? ` · ${r.serverAction.file}` : ''}
+                </span>
+              )}
+              {r.gql && <span className="badge gql">GraphQL {r.gql.join(', ')}</span>}
+              {r.gqlErrors && (
+                <span className="badge bad" title={r.gqlErrors.join('\n')}>
+                  {r.gqlErrors.length} GraphQL error{r.gqlErrors.length === 1 ? '' : 's'}
+                </span>
+              )}
+              {stale && (
+                <span className="badge bad" title="a JWT in the request headers: see the Request tab">
+                  {stale}
+                </span>
+              )}
+              {r.mocked && <span className="badge mock">{mockText(r)}</span>}
+              {r.cancelled && (
+                <span className="badge" title="its body is what had arrived by then">
+                  the app stopped reading before the body ended
+                </span>
+              )}
+            </div>
+          )}
+          {r.error && <div className="error call-error">{r.error}</div>}
+          <div className="toolbar" role="toolbar" aria-label="actions on this request">
             {!inbound && (
               <>
                 <CopyMenu r={r} />
@@ -343,12 +384,12 @@ export function DetailPane({
                   type="button"
                   className="iconbtn"
                   title={
-                    're-issue this request unchanged' +
-                    (asIsWarnings.length ? ` — ${asIsWarnings.join('; ')}` : '')
+                    're-issue this request unchanged' + (asIsWarnings.length ? `: ${asIsWarnings.join('; ')}` : '')
                   }
                   disabled={resendingId === r.id}
                   onClick={() => resendAsIs(r.id)}
                 >
+                  <RotateCw aria-hidden />
                   {resendingId === r.id ? 'sending…' : 'resend'}
                 </button>
                 <button
@@ -357,6 +398,7 @@ export function DetailPane({
                   title="edit method, url, headers or body, then resend"
                   onClick={() => setEditing(true)}
                 >
+                  <Pencil aria-hidden />
                   edit &amp; resend
                 </button>
               </>
@@ -368,28 +410,21 @@ export function DetailPane({
                 title="answer this call with a canned response from now on, starting from the captured one"
                 onClick={() => setMocking(true)}
               >
+                <FlaskConical aria-hidden />
                 mock
               </button>
             )}
             <button
               type="button"
-              className="iconbtn"
+              className="iconbtn end"
               title="download this entry as JSON"
               onClick={() => downloadEntry(r)}
             >
-              download entry
+              <Download aria-hidden />
+              entry
             </button>
-            {r.error && (
-              <div className="error" style={{ marginTop: 6 }}>
-                {r.error}
-              </div>
-            )}
-            {resendError && (
-              <div className="error" style={{ marginTop: 6 }}>
-                resend: {resendError}
-              </div>
-            )}
           </div>
+          {resendError && <div className="error call-error">resend: {resendError}</div>}
           <div className="tabbar" role="tablist">
             {((inbound ? ['calls', 'request'] : ['response', 'request']) as Tab[]).map((k) => (
               <button

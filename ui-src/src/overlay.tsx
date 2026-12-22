@@ -199,7 +199,7 @@ function Overlay() {
         </div>
         <div className="ov-detail">
           {shown ? (
-            <Waterfall parent={shown} tree={tree} onSelect={openInNetbridge} />
+            <Waterfall hints={false} parent={shown} tree={tree} onSelect={openInNetbridge} />
           ) : (
             <div className="ov-dim">no outbound calls recorded for this request</div>
           )}

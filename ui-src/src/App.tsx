@@ -1,4 +1,5 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Bot, CircleHelp, FlaskConical, Server, Trash2 } from 'lucide-react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
 import { RequestTable } from './components/RequestTable';
@@ -8,12 +9,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExportMenu } from './components/ExportMenu';
 import { FilterBar } from './components/FilterBar';
 import { AgentDialog } from './components/AgentDialog';
+import { HelpDialog } from './components/HelpDialog';
 import { HostsDialog } from './components/HostsDialog';
 import { MocksDialog } from './components/Mocks';
 import { SettingsMenu } from './components/SettingsMenu';
 import { hostOf } from '../../src/protocol';
 import { buildTree, toRows } from './tree';
-import { type ExportKind, downloadBlob, downloadEntry, exportFile } from './lib';
+import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
   matchesFilter,
   matchesStructured,
@@ -30,7 +32,7 @@ const FILTER_HELP = [
   'url: host: path: method: status: source: op: kind: match one attribute',
   'host:=localhost:80: with "=", the whole attribute and not a part of it',
   'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
-  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane',
+  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane; ? shows them all',
   'e.g. -host:localhost:4318 method:post status:5xx',
 ].join('\n');
 
@@ -67,6 +69,7 @@ export function App({ config }: { config: ViewConfig }) {
   const [showMocks, setShowMocks] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
   const [showHosts, setShowHosts] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [filterText, setFilterText] = useFilterText(config);
   const [methods, setMethods] = useState<ReadonlySet<string>>(new Set());
   const [statuses, setStatuses] = useState<ReadonlySet<StatusClass>>(new Set());
@@ -104,6 +107,8 @@ export function App({ config }: { config: ViewConfig }) {
   const tree = useMemo(() => buildTree(requests), [requests]);
   const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
+  // Stops at the first inbound request, so a long scan happens only in a short list.
+  const answered = useMemo(() => requests.length >= 50 || requests.some((r) => r.source === 'inbound'), [requests]);
 
   useEffect(() => {
     const onHash = () => setSelectedId(idFromHash());
@@ -135,7 +140,7 @@ export function App({ config }: { config: ViewConfig }) {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  // Keyboard: ↑/↓ (or k/j) walk the list, / jumps to the filter. Typing in
+  // Keyboard: ↑/↓ (or k/j) walk the list, / jumps to the filter, ? shows them all. Typing in
   // a field and open dialogs keep their keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -146,6 +151,11 @@ export function App({ config }: { config: ViewConfig }) {
       if (e.key === '/') {
         e.preventDefault();
         document.getElementById('filter')?.focus();
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowHelp(true);
         return;
       }
       const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
@@ -166,6 +176,18 @@ export function App({ config }: { config: ViewConfig }) {
   const parent = selected?.parentId ? (byId.get(selected.parentId) ?? null) : null;
   const original = selected?.replayOf ? (byId.get(selected.replayOf) ?? null) : null;
 
+  // The same functions on every render, so a row whose entry did not change is not drawn again.
+  const onRow = useCallback((id: string) => setSelectedId((cur) => (cur === id ? null : id)), []);
+  const onFold = useCallback((id: string) => setCollapsed((s) => toggled(s, id)), []);
+
+  const clearChips = () => {
+    setMethods(new Set());
+    setStatuses(new Set());
+    setSources(new Set());
+    setDurMin('');
+    setDurMax('');
+  };
+
   // From what is on screen, so it works after netbridge has stopped, too.
   const onExport = (kind: ExportKind, entries: readonly CapturedRequest[]) => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -178,69 +200,98 @@ export function App({ config }: { config: ViewConfig }) {
         <div
           id="live"
           className={connection === 'live' ? 'on' : ''}
+          role="img"
+          aria-label={connection === 'live' ? 'live' : 'not connected'}
           title={connection === 'live' ? 'live: new requests appear as they happen' : 'not connected to netbridge'}
         />
-        <h1>
+        <h1 title="the network tab your server never had">
           netbridge{' '}
           {config.version && (
             <span className="version" title="netbridge version">
               v{config.version}
             </span>
-          )}{' '}
-          <span>— server-side network tab</span>
+          )}
         </h1>
-        <input
-          id="filter"
-          type="text"
-          placeholder="filter… (-exclude, host:, method:, status:)"
-          title={FILTER_HELP}
-          value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-        />
-        <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : undefined}>
-          {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
-        </span>
-        <button type="button" title="connect an AI agent: the MCP server or the HTTP API" onClick={() => setShowAgent(true)}>
-          mcp / api
-        </button>
-        <button type="button" title="calls, failures and timing per backend" onClick={() => setShowHosts(true)}>
-          hosts
-        </button>
-        <button
-          type="button"
-          className={enabledMocks ? 'on' : ''}
-          title="mock rules: answer, delay or fail the app's outbound calls"
-          onClick={() => setShowMocks(true)}
-        >
-          mocks{enabledMocks ? ` · ${enabledMocks}` : ''}
-        </button>
-        <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
-        <button
-          type="button"
-          onClick={async () => {
-            await clearAll();
-            setSelectedId(null);
-          }}
-        >
-          clear
-        </button>
-        <ThemeToggle />
-        <SettingsMenu
-          onAgent={() => setShowAgent(true)}
-          grouped={grouped}
-          onGrouped={(g) => {
-            setGrouped(g);
-            try {
-              localStorage.setItem(GROUP_KEY, g ? '1' : '0');
-            } catch {
-              /* ignore */
-            }
-          }}
-        />
+        <div className="filterbox">
+          <input
+            id="filter"
+            type="text"
+            placeholder="filter: text, status:5xx, -host:…"
+            aria-label="filter requests"
+            aria-describedby="count"
+            title={FILTER_HELP}
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+          />
+          <button
+            type="button"
+            className="help"
+            title="keys and filter syntax (?)"
+            aria-label="keys and filter syntax"
+            onClick={() => setShowHelp(true)}
+          >
+            <CircleHelp aria-hidden />
+          </button>
+          <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : 'requests in the list'}>
+            {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
+          </span>
+        </div>
+        <div className="actions">
+          <button type="button" title="calls, failures and timing per backend" onClick={() => setShowHosts(true)}>
+            <Server aria-hidden />
+            <span className="lbl">hosts</span>
+          </button>
+          <button
+            type="button"
+            className={enabledMocks ? 'on' : ''}
+            title="mock rules: answer, delay or fail the app's outbound calls"
+            onClick={() => setShowMocks(true)}
+          >
+            <FlaskConical aria-hidden />
+            <span className="lbl-narrow">mocks</span>
+            {enabledMocks > 0 && <span title="rules on">{enabledMocks}</span>}
+          </button>
+          <button
+            type="button"
+            className="agent"
+            title="connect an AI agent: the MCP server or the HTTP API"
+            onClick={() => setShowAgent(true)}
+          >
+            <Bot aria-hidden />
+            <span className="lbl">AI agent</span>
+          </button>
+          <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
+          <button
+            type="button"
+            title="clear the list"
+            aria-label="clear the list"
+            onClick={async () => {
+              await clearAll();
+              setSelectedId(null);
+            }}
+          >
+            <Trash2 aria-hidden />
+            <span className="lbl">clear</span>
+          </button>
+          <ThemeToggle />
+          <SettingsMenu
+            onAgent={() => setShowAgent(true)}
+            onHelp={() => setShowHelp(true)}
+            grouped={grouped}
+            onGrouped={(g) => {
+              setGrouped(g);
+              try {
+                localStorage.setItem(GROUP_KEY, g ? '1' : '0');
+              } catch {
+                /* ignore */
+              }
+            }}
+          />
+        </div>
       </header>
       {connection === 'lost' && (
         <div id="lost" role="status">
-          netbridge isn't running any more: this is what it had captured. Once it runs again, the list starts over.
+          netbridge isn't running any more: this is what it had captured, and export still saves it. Once it runs again, the list starts over.
         </div>
       )}
       <FilterBar
@@ -255,23 +306,25 @@ export function App({ config }: { config: ViewConfig }) {
         onToggleSource={(src) => setSources((s) => toggled(s, src))}
         onDurMin={setDurMin}
         onDurMax={setDurMax}
-        onClear={() => {
-          setMethods(new Set());
-          setStatuses(new Set());
-          setSources(new Set());
-          setDurMin('');
-          setDurMax('');
-        }}
+        onClear={clearChips}
       />
-      <main>
+      <main className={selected ? 'has-detail' : ''}>
         <RequestTable
           rows={rows}
           total={listed.length}
           tree={tree}
+          byId={byId}
           selectedId={selectedId}
-          onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
+          onSelect={onRow}
           collapsed={collapsed}
-          onToggleCollapsed={(id) => setCollapsed((s) => toggled(s, id))}
+          onToggleCollapsed={onFold}
+          connection={connection}
+          answered={answered}
+          onHelp={() => setShowHelp(true)}
+          onClearFilter={() => {
+            setFilterText('');
+            clearChips();
+          }}
         />
         <ErrorBoundary
           resetKey={selected ? `${selected.id} ${selected.state}` : ''}
@@ -302,8 +355,13 @@ export function App({ config }: { config: ViewConfig }) {
           />
         </ErrorBoundary>
       </main>
+      {/* What ↑ ↓ moved to, read out: the open call is elsewhere on the page. */}
+      <div className="sr-only" aria-live="polite">
+        {selected ? `${selected.method} ${pathOf(selected.url)} ${selected.status ?? selected.state}` : ''}
+      </div>
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
       {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}
+      {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {showHosts && (
         <HostsDialog
           requests={requests}

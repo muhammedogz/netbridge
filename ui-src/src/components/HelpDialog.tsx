@@ -1,0 +1,56 @@
+import { Modal } from './Modal';
+
+const KEYS: [string, string][] = [
+  ['/', 'go to the filter'],
+  ['↑ ↓  or  k j', 'move through the list; the open call follows'],
+  ['Esc', 'leave the filter, close a menu, a dialog or the open call'],
+  ['?', 'this help'],
+];
+
+const FILTER: [string, string][] = [
+  ['timeout', 'words: every one has to match the url, method, status, error, headers or bodies'],
+  ['-health', 'a leading minus hides what the word matches'],
+  ['status:5xx', 'one attribute: url: host: path: method: status: source: op: kind:'],
+  ['host:=localhost:80', 'with "=", the whole attribute and not a part of it'],
+  ['op:GetUser', 'a GraphQL operation'],
+  ['kind:page', 'what an inbound request was: page, navigation, prefetch, action or api'],
+];
+
+/** Keys and filter syntax, in one place: before this, they hid in a tooltip. */
+export function HelpDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal label="keys and filter syntax" className="help-modal" onClose={onClose}>
+      <h3>keys</h3>
+      <dl className="help-list">
+        {KEYS.map(([k, what]) => (
+          <div key={k}>
+            <dt>
+              <kbd>{k}</kbd>
+            </dt>
+            <dd>{what}</dd>
+          </div>
+        ))}
+      </dl>
+      <h3>filter</h3>
+      <dl className="help-list">
+        {FILTER.map(([k, what]) => (
+          <div key={k}>
+            <dt>
+              <code>{k}</code>
+            </dt>
+            <dd>{what}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="agent-note">
+        e.g. <code>-host:localhost:4318 method:post status:5xx</code>. The chips under the filter add status, method,
+        source and time on top.
+      </p>
+      <div className="modal-actions">
+        <button type="button" onClick={onClose}>
+          close
+        </button>
+      </div>
+    </Modal>
+  );
+}

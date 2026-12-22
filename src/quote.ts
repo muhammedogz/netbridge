@@ -9,6 +9,33 @@ export function quoteNodeOption(value: string): string {
   return `"${value.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 }
 
+const QUOTED = /"((?:\\.|[^"\\])*)"/g;
+
+/**
+ * Take --require modules out of a NODE_OPTIONS value: those that `wanted`
+ * picks. The rest stays as it was written.
+ */
+export function takeRequires(
+  nodeOptions: string,
+  wanted: (module: string) => boolean = () => true
+): { rest: string; modules: string[] } {
+  // Split like Node does: at spaces outside of quotes, which may be anywhere in a word.
+  const words = nodeOptions.match(/(?:"(?:\\.|[^"\\])*"|[^ "])+/g) ?? [];
+  const rest: string[] = [];
+  const modules: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const text = (word: string) => word.replace(QUOTED, (_, inner: string) => inner.replace(/\\(.)/g, '$1'));
+    const word = text(words[i]);
+    const apart = (word === '--require' || word === '-r') && i + 1 < words.length;
+    const module = apart ? text(words[i + 1]) : word.startsWith('--require=') ? word.slice('--require='.length) : undefined;
+    const last = apart ? i + 1 : i;
+    if (module !== undefined && wanted(module)) modules.push(module);
+    else rest.push(...words.slice(i, last + 1));
+    i = last;
+  }
+  return modules.length ? { rest: rest.join(' '), modules } : { rest: nodeOptions.trim(), modules };
+}
+
 /**
  * Quote one argument for a Windows command line (run via cmd.exe /d /s /c).
  * With shell:true Node joins args unquoted, so `-e "a b"` split in two (and

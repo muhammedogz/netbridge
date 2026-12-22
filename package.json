@@ -27,6 +27,7 @@
     "netbridge": "dist/cli.js"
   },
   "main": "dist/preload.js",
+  "preferUnplugged": true,
   "files": [
     "dist",
     "ui",

@@ -45,9 +45,9 @@ export function displayBody(body?: string, encoding?: string): string | null {
   }
 }
 
-export function headersText(obj?: Record<string, string>): string {
+export function headersText(obj?: Record<string, string | string[]>): string {
   return Object.entries(obj || {})
-    .map(([k, v]) => `${k}: ${v}`)
+    .flatMap(([k, v]) => [v].flat().map((value) => `${k}: ${value}`))
     .join('\n');
 }
 

@@ -1,6 +1,7 @@
 /**
  * CLI behavior: --exclude reaching the UI config, option validation, port
- * collision handling, exit status, signal forwarding and preload install.
+ * collision handling, exit status, signal forwarding, preload install, and the
+ * project's own commands.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,7 @@ describe('version', () => {
   });
 
   it('shows it in the start banner and to the UI', async () => {
-    const nb = await runCli({ command: [process.execPath, '-e', 'setTimeout(() => {}, 5000)'] });
+    const nb = await runCli({ command: [process.execPath, '-e', 'setTimeout(() => {}, 60_000)'] });
     try {
       assert.match(nb.output, new RegExp(`netbridge v${version.replace(/\./g, '\\.')} {2}UI`));
       assert.equal((await (await fetch(`${nb.base}/api/config`)).json()).version, version);
@@ -100,6 +101,35 @@ describe('--port', () => {
   });
 });
 
+describe('options', () => {
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+
+  it('take their value after a "=" too', async () => {
+    const nb = await runCli({ args: ['--port=0', '--exclude=host:x.test'], command: [process.execPath, '-e', 'setTimeout(() => {}, 60_000)'] });
+    try {
+      assert.deepEqual((await (await fetch(`${nb.base}/api/config`)).json()).exclude, ['host:x.test']);
+    } finally {
+      await nb.stop();
+    }
+  });
+
+  it('of the command go after it', () => {
+    const wrong = run('--watch', 'node', 'x.js');
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /unknown option --watch\. Options of your own command go after it/);
+    const right = run('--port', '0', process.execPath, '-p', 'process.argv.length', '--', '--port', 'x');
+    assert.equal(right.status, 0);
+    assert.equal(right.stdout.trim(), '3');
+  });
+
+  it('for sizes are checked', () => {
+    const env = { ...process.env, NETBRIDGE_BODY_LIMIT: 'lots' };
+    const r = spawnSync(process.execPath, [CLI, '--port', '0', process.execPath, '-e', '0'], { encoding: 'utf8', env });
+    assert.equal(r.status, 0);
+    assert.match(r.stderr, /NETBRIDGE_BODY_LIMIT=lots is not a size/);
+  });
+});
+
 describe('exit status', () => {
   it("passes the command's exit code through", async () => {
     const nb = await runCli({ command: [process.execPath, '-e', 'process.exit(3)'], waitForUrl: false });
@@ -116,6 +146,15 @@ describe('exit status', () => {
 });
 
 describe('signals', { skip: process.platform === 'win32' }, () => {
+  it('forwards those only some tools send, and ends like the command', async () => {
+    for (const sig of ['SIGHUP', 'SIGUSR2']) {
+      const nb = await runCli({ command: [process.execPath, path.join(FIXTURES, 'signals.mjs')] });
+      await waitFor(() => nb.output.includes('[signals] ready'));
+      nb.child.kill(sig);
+      assert.equal((await nb.exited).code, 128 + os.constants.signals[sig], sig);
+    }
+  });
+
   for (const sig of ['SIGINT', 'SIGTERM']) {
     it(`forwards ${sig} exactly once when not run from a terminal`, async () => {
       const nb = await runCli({ command: [process.execPath, path.join(FIXTURES, 'signals.mjs')] });
@@ -164,5 +203,23 @@ describe('arguments', () => {
     });
     await nb.exited;
     assert.ok(nb.output.includes(`ARGV=${JSON.stringify(args)}`), nb.output);
+  });
+});
+
+describe('commands of the project', { skip: process.platform === 'win32' }, () => {
+  it('are found in node_modules/.bin, from a folder below as well', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-bin-'));
+    try {
+      const bin = path.join(root, 'node_modules', '.bin');
+      const below = path.join(root, 'packages', 'web');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.mkdirSync(below, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'nb-test-dev'), `#!/bin/sh\necho "started in $PWD"\n`, { mode: 0o755 });
+      const nb = await runCli({ command: ['nb-test-dev'], cwd: below, waitForUrl: false });
+      assert.equal((await nb.exited).code, 0, nb.output);
+      assert.ok(nb.output.includes(`started in ${fs.realpathSync(below)}`), nb.output);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

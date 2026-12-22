@@ -46,6 +46,7 @@ export async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 100, label 
  *   /json   JSON body          /gzip  gzip-encoded JSON
  *   /echo   echoes the body    /boom  drops the socket (network error)
  *   /slow   headers now, body trickles over ~1s
+ *   /slow-ish  answers after 50 ms
  *   /big?kb=N  N KiB of text
  */
 export async function startOrigin() {
@@ -65,6 +66,8 @@ export async function startOrigin() {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ echoed: Buffer.concat(chunks).toString('utf8') }));
       });
+    } else if (route === '/slow-ish') {
+      setTimeout(() => res.end('ok'), 50);
     } else if (route === '/boom') {
       req.socket.destroy();
     } else if (route === '/big') {
@@ -98,10 +101,11 @@ export async function startOrigin() {
  * Run the netbridge CLI. Resolves once the collector printed its UI url.
  * `command` is the argv after `--`; `args` are netbridge options.
  */
-export async function runCli({ args = [], command, env = {}, waitForUrl = true, cli = CLI } = {}) {
+export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = true, cli = CLI } = {}) {
   const argv = [cli, '--port', '0', ...args];
   if (command) argv.push('--', ...command);
   const child = spawn(process.execPath, argv, {
+    cwd,
     env: { ...process.env, NETBRIDGE_QUIET: '1', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

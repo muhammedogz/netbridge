@@ -2,14 +2,27 @@
  * Request replay (POST /api/resend): validates a resend payload against the
  * captured entry it refers to, then re-issues it from the collector process.
  */
-import { BodyCollector, ChunkTimeline, chunkSize, encodeBody, nextId, sanitizeHeaders } from '../capture/shared';
-import { REDACTED, tokensInHeaders } from '../protocol';
+import * as http from 'http';
+import * as https from 'https';
+import {
+  BodyCollector,
+  ChunkTimeline,
+  asResponseBody,
+  chunkSize,
+  errorText,
+  nextId,
+  sanitizeHeaders,
+  withoutCredentials,
+} from '../capture/shared';
+import { encodeBodyText } from '../charset';
+import { REDACTED, otherCharset, tokensInHeaders } from '../protocol';
 import type { BodyEncoding, Entry, NetbridgeEvent } from '../protocol';
 
 const RESEND_TIMEOUT_MS = 30_000;
 
-// Computed / hop-by-hop headers: fetch recomputes these, and a stale captured
-// value (content-length after a body edit, the original host) breaks the send.
+// Computed / hop-by-hop headers: http.request recomputes these, and a stale
+// captured value (content-length after a body edit, the original host) breaks
+// the send.
 const DROP_ON_RESEND = new Set([
   'host',
   'content-length',
@@ -22,6 +35,11 @@ const DROP_ON_RESEND = new Set([
   'accept-encoding',
 ]);
 
+/** What fetch adds on its own, and plenty of servers insist on. */
+const DEFAULT_HEADERS: Record<string, string> = { accept: '*/*', 'user-agent': 'node' };
+/** What netbridge can decode, whatever the app asked for. */
+const ACCEPT_ENCODING = 'gzip, deflate, br';
+
 // RFC 9110 token: the only characters legal in an HTTP header name.
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
@@ -29,14 +47,48 @@ export interface ResendSpec {
   method: string;
   url: string;
   headers: Record<string, string>;
+  /** Of the default headers, those left out on purpose. */
+  without?: ReadonlySet<string>;
   body?: string;
   bodyEncoding?: BodyEncoding;
+  /** The text goes out as UTF-8, whatever the content-type says: so did the original. */
+  bodyIsUtf8?: boolean;
   /** The inherited captured body was truncated: the replay is lossy. */
   bodyTruncated?: boolean;
   replayOf?: string;
 }
 
 export type ParseResult = { spec: ResendSpec } | { status: number; error: string };
+
+/**
+ * The headers to send: the captured ones with `given` on top (null leaves one
+ * out), or `given` alone. A string is an error message.
+ */
+function mergeHeaders(captured: Record<string, string>, given: unknown, replace: boolean): Record<string, string> | string {
+  const headers = replace ? {} : { ...captured };
+  if (given === undefined) return headers;
+  // Only a flat object of primitive values, names limited to RFC 9110 tokens,
+  // values without CR/LF. Anything else is a caller bug that must surface as a
+  // 400, not as garbage on the wire.
+  if (!given || typeof given !== 'object' || Array.isArray(given)) return 'headers must be an object of string values';
+  for (const [k, v] of Object.entries(given)) {
+    if (!HEADER_NAME.test(k)) return `invalid header name: ${JSON.stringify(k)}`;
+    const name = k.toLowerCase();
+    if (v === null) {
+      delete headers[name];
+      continue;
+    }
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
+      return `header ${JSON.stringify(k)} must be a string`;
+    }
+    const value = String(v);
+    if (/[\r\n]/.test(value)) return `invalid header value for ${JSON.stringify(k)}`;
+    headers[name] = value;
+  }
+  return headers;
+}
+
+const sendsBody = (method: string) => method !== 'GET' && method !== 'HEAD';
 
 /**
  * Turn a resend payload into a spec. Fields the payload leaves out are
@@ -61,27 +113,10 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
     return { status: 400, error: 'invalid or missing url (http/https only)' };
   }
 
-  // Headers: only a flat object of primitive values, names limited to RFC 9110
-  // tokens, values without CR/LF. Anything else is a caller bug that must
-  // surface as a 400, not as garbage on the wire.
-  let headers: Record<string, string>;
-  if (p.headers !== undefined) {
-    if (!p.headers || typeof p.headers !== 'object' || Array.isArray(p.headers)) {
-      return { status: 400, error: 'headers must be an object of string values' };
-    }
-    headers = {};
-    for (const [k, v] of Object.entries(p.headers)) {
-      if (!HEADER_NAME.test(k)) return { status: 400, error: `invalid header name: ${JSON.stringify(k)}` };
-      if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
-        return { status: 400, error: `header ${JSON.stringify(k)} must be a string` };
-      }
-      const value = String(v);
-      if (/[\r\n]/.test(value)) return { status: 400, error: `invalid header value for ${JSON.stringify(k)}` };
-      headers[k] = value;
-    }
-  } else {
-    headers = base?.reqHeaders ?? {};
-  }
+  const headers = mergeHeaders(base?.reqHeaders ?? {}, p.headers, p.replaceHeaders === true);
+  if (typeof headers === 'string') return { status: 400, error: headers };
+  const named = [...Object.keys(base?.reqHeaders ?? {}), ...Object.keys(p.headers ?? {}).map((name) => name.toLowerCase())];
+  const without = new Set(named.filter((name) => !(name in headers)));
 
   // Body: a string, null (send no body, even if the original had one), or
   // absent (inherit the captured body, including its truncation).
@@ -96,9 +131,18 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
   } else if (p.body !== undefined) {
     return { status: 400, error: 'body must be a string (or null for no body)' };
   } else {
-    body = base?.reqBody;
-    bodyEncoding = base?.reqBodyEncoding;
-    bodyTruncated = base?.reqBodyTruncated === true;
+    if (base?.source === 'inbound' && sendsBody(method)) {
+      return {
+        status: 400,
+        error: 'the body of an inbound request is not captured: pass it as "body" (or null to send none)',
+      };
+    }
+    // A GET that had a body keeps it. A POST turned into a GET leaves its own behind.
+    if (sendsBody(method) || method === base?.method) {
+      body = base?.reqBody;
+      bodyEncoding = base?.reqBodyEncoding;
+      bodyTruncated = base?.reqBodyTruncated === true;
+    }
   }
 
   return {
@@ -106,8 +150,10 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
       method,
       url,
       headers,
+      without,
       body,
       bodyEncoding,
+      bodyIsUtf8: base?.reqBody != null && base.reqBodyEncoding !== 'base64' && !base.reqBodyCharset,
       bodyTruncated,
       replayOf: p.id != null ? String(p.id) : undefined,
     },
@@ -118,79 +164,113 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
  * Re-issue a request. The capture layer only instruments the app process, so
  * replay events are synthesized here and handed to `record`, which puts them
  * in the table and on the live feed. Resolves with the replay's id.
+ *
+ * Sent through http.request rather than fetch: it takes a body on a GET (as
+ * Elasticsearch's API does), adds no headers of its own, and never follows a
+ * redirect, so a 302 stays a 302.
  */
-export async function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => void): Promise<string> {
+export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => void): Promise<string> {
   const id = nextId();
   const started = Date.now();
-  const base = { id, pid: process.pid, source: 'replay' as const, method: spec.method, url: spec.url };
-  const sendHeaders: Record<string, string> = {};
+  const url = withoutCredentials(spec.url);
+  const base = { id, pid: process.pid, source: 'replay' as const, method: spec.method, url };
+  let headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(spec.headers)) {
     const lower = k.toLowerCase();
     // A redacted value would be guaranteed garbage auth: drop it.
-    if (DROP_ON_RESEND.has(lower) || v === REDACTED) continue;
-    sendHeaders[lower] = v;
+    if (!DROP_ON_RESEND.has(lower) && !v.includes(REDACTED)) headers[lower] = v;
   }
-  // undici throws on GET/HEAD bodies.
-  const hasBody = spec.body != null && !['GET', 'HEAD'].includes(spec.method);
+  let body: Buffer | undefined;
+  let charset: string | undefined;
+  if (spec.body && spec.bodyEncoding === 'base64') {
+    body = Buffer.from(spec.body, 'base64');
+  } else if (spec.body && spec.bodyIsUtf8) {
+    body = Buffer.from(spec.body);
+  } else if (spec.body) {
+    ({ bytes: body, headers } = encodeBodyText(spec.body, headers));
+    charset = otherCharset(headers['content-type']);
+  }
+  const defaults = Object.fromEntries(Object.entries(DEFAULT_HEADERS).filter(([name]) => !spec.without?.has(name)));
   record({
     ...base,
     phase: 'start',
     ts: started,
     // Re-sanitize for the store: a user-re-entered token goes on the wire but
     // must never sit unredacted in the buffer or the SSE stream.
-    reqHeaders: sanitizeHeaders(sendHeaders),
-    reqTokens: tokensInHeaders(sendHeaders),
-    ...(hasBody ? { reqBody: spec.body, reqBodyEncoding: spec.bodyEncoding ?? 'utf8' } : {}),
+    reqHeaders: sanitizeHeaders(headers),
+    reqTokens: tokensInHeaders(headers),
+    ...(body ? { reqBody: spec.body, reqBodyEncoding: spec.bodyEncoding ?? 'utf8', reqBodyCharset: charset } : {}),
     // Mark a lossy replay: the sent body is the truncated captured prefix.
-    ...(hasBody && spec.bodyTruncated ? { reqBodyTruncated: true } : {}),
+    ...(body && spec.bodyTruncated ? { reqBodyTruncated: true } : {}),
     ...(spec.replayOf ? { replayOf: spec.replayOf } : {}),
   });
-  try {
-    const res = await fetch(spec.url, {
-      method: spec.method,
-      headers: sendHeaders,
-      body: hasBody
-        ? spec.bodyEncoding === 'base64'
-          ? Buffer.from(spec.body as string, 'base64')
-          : spec.body
-        : undefined,
-      // Show the true wire response (a 302 stays a 302), don't follow.
-      redirect: 'manual',
-      signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
-    });
-    const ttfbMs = Date.now() - started;
+
+  return new Promise((resolve) => {
+    const received = new BodyCollector();
     const timeline = new ChunkTimeline(started);
-    const bodyCollector = new BodyCollector();
-    if (res.body) {
-      for await (const chunk of res.body) {
-        timeline.add(chunkSize(chunk));
-        bodyCollector.push(chunk);
-        if (bodyCollector.truncated) break; // break auto-cancels the stream
-      }
+    let answered: Partial<NetbridgeEvent> = {};
+    let res: http.IncomingMessage | undefined;
+    let settled = false;
+    const settle = (phase: 'end' | 'error', more?: Partial<NetbridgeEvent>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      const ts = Date.now();
+      record({
+        ...base,
+        phase,
+        ts,
+        durationMs: ts - started,
+        ...answered,
+        ...asResponseBody(received.read(res?.headers['content-encoding'], res?.headers['content-type'])),
+        ...timeline.fields(),
+        ...more,
+      });
+      resolve(id);
+    };
+    const fail = (err: unknown) => settle('error', { error: errorText(err) });
+
+    let req: http.ClientRequest | undefined;
+    const deadline = setTimeout(() => {
+      // An endless stream has said enough by now; no answer at all is an error.
+      if (res) settle('end', { cancelled: true });
+      else settle('error', { error: `no answer within ${RESEND_TIMEOUT_MS / 1000} s` });
+      req?.destroy();
+    }, RESEND_TIMEOUT_MS);
+
+    try {
+      req = (new URL(spec.url).protocol === 'https:' ? https : http).request(spec.url, {
+        method: spec.method,
+        headers: {
+          ...defaults,
+          'accept-encoding': ACCEPT_ENCODING,
+          ...headers,
+          ...(body ? { 'content-length': String(body.length) } : {}),
+        },
+      });
+      req.on('error', fail);
+      req.on('close', () => {
+        if (!res) fail(new Error('closed before a response came'));
+      });
+      req.on('response', (incoming) => {
+        res = incoming;
+        answered = {
+          status: incoming.statusCode,
+          statusText: incoming.statusMessage,
+          resHeaders: sanitizeHeaders(incoming.headers),
+          ttfbMs: Date.now() - started,
+        };
+        record({ ...base, phase: 'response', ts: started, ...answered });
+        incoming.on('data', (chunk: Buffer) => {
+          timeline.add(chunkSize(chunk));
+          received.push(chunk);
+        });
+        incoming.on('end', () => settle('end'));
+        incoming.on('error', fail);
+      });
+      req.end(body);
+    } catch (err) {
+      fail(err);
     }
-    const encoded = bodyCollector.isEmpty ? null : encodeBody(bodyCollector.buffer());
-    record({
-      ...base,
-      phase: 'end',
-      ts: Date.now(),
-      status: res.status,
-      statusText: res.statusText,
-      resHeaders: sanitizeHeaders(Object.fromEntries(res.headers)),
-      ...(encoded ? { resBody: encoded.body, resBodyEncoding: encoded.encoding } : {}),
-      ...(bodyCollector.truncated ? { resBodyTruncated: true } : {}),
-      durationMs: Date.now() - started,
-      ttfbMs,
-      resChunks: timeline.value(),
-    });
-  } catch (err) {
-    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
-    record({
-      ...base,
-      phase: 'error',
-      ts: Date.now(),
-      error: String(cause?.code || cause?.message || (err as Error)?.message || err),
-      durationMs: Date.now() - started,
-    });
-  }
-  return id;
+  });
 }

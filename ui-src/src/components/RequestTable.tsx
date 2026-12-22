@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { InboundKind } from '../../../src/protocol';
-import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, queryOf, timingTitle } from '../lib';
+import { statusClassOf } from '../filter';
+import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, pathOf, queryOf, timingTitle } from '../lib';
 import type { Row, Tree } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
@@ -13,9 +14,18 @@ const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,})$/i;
 
 // Name first, like the DevTools Network tab: the last path segment is what
 // tells requests apart, so a narrow column truncates the host, not the name.
-export function UrlCell({ url, gql }: { url: string; gql?: string[] }) {
+export function UrlCell({ url, gql, inbound }: { url: string; gql?: string[]; inbound?: boolean }) {
   try {
     const u = new URL(url);
+    if (inbound) {
+      // The app's own routes: the whole path tells them apart, and `/` is one too.
+      return (
+        <>
+          <span className="name">{pathOf(url)}</span>
+          <span className="host">{u.host}</span>
+        </>
+      );
+    }
     if (gql?.length) {
       // GraphQL: every operation shares the url, so its name leads.
       const [type, ...name] = gql[0].split(' ');
@@ -73,6 +83,42 @@ function ActionCell({ r }: { r: CapturedRequest }) {
   );
 }
 
+export const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
+
+/** From the start of an inbound request to the end of it or its last call. */
+interface Span {
+  start: number;
+  end: number;
+  parent: CapturedRequest;
+}
+
+/**
+ * When a call ran within the request that made it, as a bar: calls that
+ * waited on each other step down, parallel ones line up, as in the
+ * request's waterfall. Rows outside a request have none.
+ */
+function Timeline({ r, span, now }: { r: CapturedRequest; span?: Span; now: number }) {
+  if (!span) return null;
+  const width = span.end - span.start || 1;
+  const start = startedAt(r);
+  const end = r.state === 'pending' ? now : start + (r.durationMs ?? 0);
+  const left = Math.max(0, Math.min(100, ((start - span.start) / width) * 100));
+  const cls = statusClassOf(r);
+  const into = Math.max(0, Math.round(start - span.start));
+  const title =
+    r === span.parent
+      ? `${r.method} ${pathOf(r.url)} and its calls: ${fmtMs(width)}`
+      : `starts ${fmtMs(into)} into ${span.parent.method} ${pathOf(span.parent.url)}`;
+  return (
+    <span className="tl" title={title}>
+      <span
+        className={`wf-bar ${BAR_CLASS[cls ?? ''] ?? 'pending'}${r === span.parent ? ' parent' : ''}`}
+        style={{ left: `${left}%`, width: `max(2px, ${Math.min(100 - left, ((end - start) / width) * 100)}%)` }}
+      />
+    </span>
+  );
+}
+
 /** Row height in px; every row is one line (see `tbody tr` in styles.css). */
 const ROW_HEIGHT = 24;
 /** Rows rendered beyond the viewport on each side, so fast scrolls don't flash. */
@@ -82,7 +128,7 @@ const OVERSCAN = 20;
 function Spacer({ height }: { height: number }) {
   return (
     <tr className="spacer" style={{ height }} aria-hidden>
-      <td colSpan={7} />
+      <td colSpan={8} />
     </tr>
   );
 }
@@ -96,6 +142,8 @@ interface Props {
   rows: Row[];
   total: number;
   tree: Tree;
+  /** Every entry by id, to find the request a call was made for. */
+  byId: ReadonlyMap<string, CapturedRequest>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   collapsed: ReadonlySet<string>;
@@ -106,7 +154,7 @@ interface Props {
  * The request list. Only the rows in view (plus OVERSCAN) are in the DOM, so
  * a full buffer of thousands of requests scrolls and updates like a short one.
  */
-export function RequestTable({ rows, total, tree, selectedId, onSelect, collapsed, onToggleCollapsed }: Props) {
+export function RequestTable({ rows, total, tree, byId, selectedId, onSelect, collapsed, onToggleCollapsed }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [view, setView] = useState({ top: 0, height: 800 });
@@ -180,6 +228,25 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
   const drawn = rows.slice(start, end);
   const now = useNow(drawn.some(({ r }) => r.state === 'pending'));
 
+  // The span of each request whose rows are drawn, worked out once per render.
+  const spans = new Map<string, Span | undefined>();
+  const spanOf = (r: CapturedRequest): Span | undefined => {
+    const id = r.source === 'inbound' ? r.id : r.parentId;
+    if (!id) return undefined;
+    if (spans.has(id)) return spans.get(id);
+    const calls = tree.children.get(id);
+    const parent = r.source === 'inbound' ? r : byId.get(id);
+    let span: Span | undefined;
+    if (parent && calls?.length) {
+      const endOf = (c: CapturedRequest) => (c.state === 'pending' ? now : startedAt(c) + (c.durationMs ?? 0));
+      let end = endOf(parent);
+      for (const c of calls) end = Math.max(end, endOf(c));
+      span = { start: startedAt(parent), end, parent };
+    }
+    spans.set(id, span);
+    return span;
+  };
+
   return (
     <div
       id="list"
@@ -199,6 +266,7 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
             <th>name</th>
             <th>status</th>
             <th className="c-time">time</th>
+            <th className="c-wf">timeline</th>
             <th className="c-size">size</th>
             <th className="c-via">via</th>
           </tr>
@@ -256,13 +324,16 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
                       redirected
                     </span>
                   )}
-                  {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} />}
+                  {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} inbound={inbound} />}
                 </td>
                 <td>
                   <StatusBadge r={r} />
                 </td>
                 <td className="c-time" title={timingTitle(r)}>
                   {r.durationMs != null ? fmtMs(r.durationMs) : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
+                </td>
+                <td className="c-wf">
+                  <Timeline r={r} span={spanOf(r)} now={now} />
                 </td>
                 <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
                   {r.size == null ? '' : fmtBytes(r.size)}

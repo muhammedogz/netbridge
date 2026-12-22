@@ -288,6 +288,7 @@ export function App({ config }: { config: ViewConfig }) {
           rows={rows}
           total={listed.length}
           tree={tree}
+          byId={byId}
           selectedId={selectedId}
           onSelect={(id) => setSelectedId(id === selectedId ? null : id)}
           collapsed={collapsed}

@@ -5,9 +5,7 @@ import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
 import { MockTag } from './MockTag';
-import { UrlCell } from './RequestTable';
-
-const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
+import { BAR_CLASS, UrlCell } from './RequestTable';
 
 /** Share of a call's bar spent waiting for the response headers, in %. */
 function waitShare(c: CapturedRequest, end: number): number | null {

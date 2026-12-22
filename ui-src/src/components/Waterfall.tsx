@@ -36,10 +36,13 @@ export function Waterfall({
   parent,
   tree,
   onSelect,
+  hints = true,
 }: {
   parent: CapturedRequest;
   tree: Tree;
   onSelect: (id: string) => void;
+  /** Whether to say what steps and repeats mean; the overlay bubble has no room. */
+  hints?: boolean;
 }) {
   const calls = tree.children.get(parent.id) ?? [];
   const now = useNow([parent, ...calls].some((c) => c.state === 'pending'));
@@ -80,7 +83,7 @@ export function Waterfall({
         {failed > 0 && <span className="bad">{failed} failed</span>}
         {parent.durationMs != null && <span>{parent.durationMs} ms total</span>}
       </div>
-      {(steps > 1 || repeated > 0) && (
+      {hints && (steps > 1 || repeated > 0) && (
         <ul className="wf-hints">
           {steps > 1 && (
             <li>

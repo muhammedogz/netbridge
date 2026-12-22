@@ -107,6 +107,8 @@ export function App({ config }: { config: ViewConfig }) {
   const tree = useMemo(() => buildTree(requests), [requests]);
   const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
+  // Stops at the first inbound request, so a long scan happens only in a short list.
+  const answered = useMemo(() => requests.length >= 50 || requests.some((r) => r.source === 'inbound'), [requests]);
 
   useEffect(() => {
     const onHash = () => setSelectedId(idFromHash());
@@ -285,7 +287,7 @@ export function App({ config }: { config: ViewConfig }) {
       </header>
       {connection === 'lost' && (
         <div id="lost" role="status">
-          netbridge isn't running any more: this is what it had captured. Once it runs again, the list starts over.
+          netbridge isn't running any more: this is what it had captured, and export still saves it. Once it runs again, the list starts over.
         </div>
       )}
       <FilterBar
@@ -313,6 +315,7 @@ export function App({ config }: { config: ViewConfig }) {
           collapsed={collapsed}
           onToggleCollapsed={(id) => setCollapsed((s) => toggled(s, id))}
           connection={connection}
+          answered={answered}
           onHelp={() => setShowHelp(true)}
           onClearFilter={() => {
             setFilterText('');

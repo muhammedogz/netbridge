@@ -26,29 +26,49 @@ html, body, #root { height: 100%; }
 body { background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: 12px; }
 #root { display: flex; flex-direction: column; }
 
-header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--bg2); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-header h1 { font-size: 13px; font-weight: 600; color: var(--accent); }
-header h1 span { color: var(--fg-dim); font-weight: 400; }
-header h1 .version { font-size: 11px; border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; vertical-align: 1px; }
+header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg2); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+header h1 { font-size: 13px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+header h1 .version { color: var(--fg-dim); font-weight: 400; font-size: 11px; border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; vertical-align: 1px; }
 #live { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
 #live.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
-#filter { flex: 1; max-width: 360px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font-family: var(--mono); font-size: 12px; outline: none; }
+.filterbox { flex: 1 1 200px; max-width: 420px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#filter { flex: 1; min-width: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font-family: var(--mono); font-size: 12px; outline: none; }
 #filter:focus { border-color: var(--accent); }
-#count { color: var(--fg-dim); }
+#count { color: var(--fg-dim); white-space: nowrap; }
+header .actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+header .actions > button, header .actions .copymenu > button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+header .actions svg { width: 14px; height: 14px; flex-shrink: 0; }
 button { background: var(--bg3); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.flash { border-color: var(--green); color: var(--green); }
 header button.on { border-color: var(--accent); color: var(--accent); }
 button.theme { display: inline-flex; align-items: center; padding: 5px 8px; }
 button.theme svg { width: 14px; height: 14px; display: block; }
+/* Out of sight but still read out, so an icon-only button keeps its name. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Narrower: icons only (the labels stay for screen readers and in the tooltips). */
+@media (max-width: 1080px) {
+  header .actions .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  header .actions > button, header .actions .copymenu-main { padding: 5px 8px; }
+}
+/* Narrower still: the filter gets a row of its own; the agent dialog stays in settings. */
+@media (max-width: 640px) {
+  header { flex-wrap: wrap; gap: 8px; row-gap: 6px; }
+  .filterbox { order: 1; flex-basis: 100%; max-width: none; }
+  header .actions { gap: 4px; }
+  header .actions .agent, header h1 .version { display: none; }
+  header .actions .lbl-narrow { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
 /* netbridge can't be reached; a moment's delay, so a mere reconnect doesn't flash it */
 #lost { padding: 6px 12px; background: var(--bg2); border-bottom: 1px solid var(--yellow); color: var(--yellow); flex-shrink: 0; animation: appear 1s steps(1) backwards; }
 @keyframes appear { from { visibility: hidden; margin-bottom: -28px; } }
 
 /* structured filter chips */
-#filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 12px; background: var(--bg2); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.chip { background: var(--bg3); color: var(--fg-dim); border: 1px solid var(--border); border-radius: 10px; padding: 2px 9px; font-size: 11px; font-family: var(--mono); cursor: pointer; }
+#filterbar { display: flex; align-items: center; gap: 4px 14px; padding: 5px 12px; background: var(--bg2); border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; scrollbar-width: thin; }
+.chip-group { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.chip-label { color: var(--fg-dim); font-size: 11px; margin-right: 2px; }
+.chip { background: var(--bg3); color: var(--fg-dim); border: 1px solid var(--border); border-radius: 10px; padding: 2px 9px; font-size: 11px; font-family: var(--mono); cursor: pointer; white-space: nowrap; }
 .chip:hover { border-color: var(--accent); color: var(--fg); }
 .chip.on { border-color: currentColor; background: var(--bg); color: var(--accent); font-weight: 600; }
 .chip.on.GET { color: var(--accent); }
@@ -59,9 +79,8 @@ button.theme svg { width: 14px; height: 14px; display: block; }
 .chip.on.s3 { color: var(--purple); }
 .chip.on.s4 { color: var(--yellow); }
 .chip.on.s5, .chip.on.err { color: var(--red); }
-.chip.reset { border-style: dashed; margin-left: 4px; }
-.chip-sep { width: 1px; height: 14px; background: var(--border); margin: 0 5px; }
-.dur { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 11px; }
+.chip.reset { border-style: dashed; flex-shrink: 0; }
+.dur { color: var(--fg-dim); font-size: 11px; }
 .dur input { width: 60px; background: var(--bg3); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 2px 8px; font-size: 11px; font-family: var(--mono); outline: none; }
 .dur input:focus { border-color: var(--accent); }
 .dur input.set { border-color: var(--accent); background: var(--bg); color: var(--accent); font-weight: 600; }

@@ -1,3 +1,4 @@
+import { Bot, FlaskConical, Server, Trash2 } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
@@ -178,65 +179,84 @@ export function App({ config }: { config: ViewConfig }) {
         <div
           id="live"
           className={connection === 'live' ? 'on' : ''}
+          role="img"
+          aria-label={connection === 'live' ? 'live' : 'not connected'}
           title={connection === 'live' ? 'live: new requests appear as they happen' : 'not connected to netbridge'}
         />
-        <h1>
+        <h1 title="the network tab your server never had">
           netbridge{' '}
           {config.version && (
             <span className="version" title="netbridge version">
               v{config.version}
             </span>
-          )}{' '}
-          <span>— server-side network tab</span>
+          )}
         </h1>
-        <input
-          id="filter"
-          type="text"
-          placeholder="filter… (-exclude, host:, method:, status:)"
-          title={FILTER_HELP}
-          value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-        />
-        <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : undefined}>
-          {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
-        </span>
-        <button type="button" title="connect an AI agent: the MCP server or the HTTP API" onClick={() => setShowAgent(true)}>
-          mcp / api
-        </button>
-        <button type="button" title="calls, failures and timing per backend" onClick={() => setShowHosts(true)}>
-          hosts
-        </button>
-        <button
-          type="button"
-          className={enabledMocks ? 'on' : ''}
-          title="mock rules: answer, delay or fail the app's outbound calls"
-          onClick={() => setShowMocks(true)}
-        >
-          mocks{enabledMocks ? ` · ${enabledMocks}` : ''}
-        </button>
-        <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
-        <button
-          type="button"
-          onClick={async () => {
-            await clearAll();
-            setSelectedId(null);
-          }}
-        >
-          clear
-        </button>
-        <ThemeToggle />
-        <SettingsMenu
-          onAgent={() => setShowAgent(true)}
-          grouped={grouped}
-          onGrouped={(g) => {
-            setGrouped(g);
-            try {
-              localStorage.setItem(GROUP_KEY, g ? '1' : '0');
-            } catch {
-              /* ignore */
-            }
-          }}
-        />
+        <div className="filterbox">
+          <input
+            id="filter"
+            type="text"
+            placeholder="filter: text, status:5xx, -host:…"
+            aria-label="filter requests"
+            aria-describedby="count"
+            title={FILTER_HELP}
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+          />
+          <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : 'requests in the list'}>
+            {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
+          </span>
+        </div>
+        <div className="actions">
+          <button type="button" title="calls, failures and timing per backend" onClick={() => setShowHosts(true)}>
+            <Server aria-hidden />
+            <span className="lbl">hosts</span>
+          </button>
+          <button
+            type="button"
+            className={enabledMocks ? 'on' : ''}
+            title="mock rules: answer, delay or fail the app's outbound calls"
+            onClick={() => setShowMocks(true)}
+          >
+            <FlaskConical aria-hidden />
+            <span className="lbl-narrow">mocks</span>
+            {enabledMocks > 0 && <span title="rules on">{enabledMocks}</span>}
+          </button>
+          <button
+            type="button"
+            className="agent"
+            title="connect an AI agent: the MCP server or the HTTP API"
+            onClick={() => setShowAgent(true)}
+          >
+            <Bot aria-hidden />
+            <span className="lbl">AI agent</span>
+          </button>
+          <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
+          <button
+            type="button"
+            title="clear the list"
+            aria-label="clear the list"
+            onClick={async () => {
+              await clearAll();
+              setSelectedId(null);
+            }}
+          >
+            <Trash2 aria-hidden />
+            <span className="lbl">clear</span>
+          </button>
+          <ThemeToggle />
+          <SettingsMenu
+            onAgent={() => setShowAgent(true)}
+            grouped={grouped}
+            onGrouped={(g) => {
+              setGrouped(g);
+              try {
+                localStorage.setItem(GROUP_KEY, g ? '1' : '0');
+              } catch {
+                /* ignore */
+              }
+            }}
+          />
+        </div>
       </header>
       {connection === 'lost' && (
         <div id="lost" role="status">

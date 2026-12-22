@@ -1,15 +1,19 @@
 /**
  * Call trees in the UI: which outbound calls each inbound request made, which
- * of them repeat, and the row order that shows each call under its request.
+ * of them repeat, the line of code that tells a call apart, and the row order
+ * that shows each call under its request.
  */
-import { callKey } from '../../src/protocol';
+import { callKey, codePlace } from '../../src/protocol';
+import type { CodeLine } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export interface Tree {
   /** Inbound id → the calls made while handling it, in arrival order. */
   children: Map<string, CapturedRequest[]>;
-  /** Call id → how often the same call occurs under the same parent (≥ 2). */
-  repeats: Map<string, number>;
+  /** Call id → the equal calls that went out under the same parent, itself included (≥ 2). */
+  repeats: Map<string, CapturedRequest[]>;
+  /** Lines of code that several others lead to, such as in the app's own wrapper around fetch. */
+  helpers: ReadonlySet<string>;
 }
 
 // The tree is rebuilt on every published frame. Entries are updated in place,
@@ -22,6 +26,47 @@ function cachedKey(r: CapturedRequest): string {
   const key = callKey(r);
   keys.set(r, { method: r.method, url: r.url, body: r.reqBody, size: r.reqBodySize, key });
   return key;
+}
+
+// The same goes for the lines of code, which never change once they are known.
+const places = new WeakMap<CodeLine[], string[]>();
+
+function placesOf(stack: CodeLine[]): string[] {
+  let known = places.get(stack);
+  if (!known) places.set(stack, (known = stack.map((line) => codePlace(line))));
+  return known;
+}
+
+function findHelpers(requests: readonly CapturedRequest[]): Set<string> {
+  const callers = new Map<string, string>();
+  const helpers = new Set<string>();
+  for (const { stack } of requests) {
+    if (!stack) continue;
+    const at = placesOf(stack);
+    for (let i = 0; i < at.length - 1; i++) {
+      const caller = callers.get(at[i]);
+      if (caller === undefined) callers.set(at[i], at[i + 1]);
+      else if (caller !== at[i + 1]) helpers.add(at[i]);
+    }
+  }
+  return helpers;
+}
+
+/**
+ * The line of code to show for a call where there is room for one: the closest
+ * to it that is no helper. Every call of an app can be made by the same line
+ * of its API client, and that one would tell nothing.
+ */
+export function madeAt({ stack }: CapturedRequest, tree: Tree): CodeLine | undefined {
+  if (!stack) return undefined;
+  const at = placesOf(stack).findIndex((place) => !tree.helpers.has(place));
+  return stack[at < 0 ? stack.length - 1 : at];
+}
+
+/** The lines that equal calls are made from, see madeAt(). One line for calls in a loop. */
+export function placesOfAll(calls: readonly CapturedRequest[], tree: Tree): string[] {
+  const lines = calls.map((c) => madeAt(c, tree)).filter((line) => line !== undefined);
+  return [...new Set(lines.map((line) => codePlace(line)))];
 }
 
 /**
@@ -39,21 +84,22 @@ export function buildTree(
     if (!list) children.set(r.parentId, (list = []));
     list.push(r);
   }
-  const repeats = new Map<string, number>();
+  const repeats = new Map<string, CapturedRequest[]>();
   for (const list of children.values()) {
     if (list.length < 2) continue;
     const byKey = new Map<string, CapturedRequest[]>();
     for (const c of list) {
+      if (c.source === 'cache') continue; // it did not go out again
       const k = key(c);
       let same = byKey.get(k);
       if (!same) byKey.set(k, (same = []));
       same.push(c);
     }
     for (const same of byKey.values()) {
-      if (same.length > 1) for (const c of same) repeats.set(c.id, same.length);
+      if (same.length > 1) for (const c of same) repeats.set(c.id, same);
     }
   }
-  return { children, repeats };
+  return { children, repeats, helpers: findHelpers(requests) };
 }
 
 export interface Row {

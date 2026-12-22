@@ -21,6 +21,7 @@ const {
   headersText,
   parseHeadersText,
   pathOf,
+  placeParts,
 } = loadUi('lib.ts');
 const { parseSse, streamedText } = loadUi('components/Stream.tsx');
 
@@ -51,6 +52,9 @@ const post = (over = {}) =>
     reqBodyEncoding: 'utf8',
     ...over,
   });
+
+const stack = [{ file: 'lib/api.ts', line: 6, column: 21, name: 'getJson' }, { file: 'app/page.tsx', line: 12, column: 9 }];
+const cached = { source: 'cache', cache: 'hit', cacheReason: 'revalidate: 60' };
 
 /** The arguments a shell makes of a command line. */
 const shellArgs = (command) =>
@@ -152,6 +156,17 @@ describe('copy as Markdown and JSON', () => {
     );
   });
 
+  it('say where in the code the call was made, in full, and that a cache answered it, always', () => {
+    const r = entry({ stack, ...cached });
+    const says = 'answered by Next.js from its cache (revalidate: 60): no request went out';
+    const [short, full] = [formatRequestMarkdown(r, false), formatRequestMarkdown(r, true)];
+    assert.ok(short.includes(`_${says}_\n`) && full.includes(`_${says}_\n`));
+    assert.match(full, /### Called from\n```\nlib\/api\.ts:6:21 {2}getJson\napp\/page\.tsx:12:9\n```\n/);
+    assert.doesNotMatch(short, /Called from/);
+    const [brief, all] = [false, true].map((everything) => JSON.parse(formatRequestJSON(r, everything)));
+    assert.deepEqual([brief.cache, brief.stack, all.cache, all.stack], [says, undefined, says, stack]);
+  });
+
   it('JSON: bodies are values, unless that would change them', () => {
     const out = JSON.parse(formatRequestJSON(post(), true));
     assert.deepEqual(out.request.body, { name: "O'Brien $x" });
@@ -179,6 +194,18 @@ describe('copy as AI prompt', () => {
     assert.match(answered, /mock rule \(m1\) answered it/);
     assert.match(answered, /Take the mocked outcome as given/);
     assert.match(formatRequestPrompt(entry({ mocked: 'm1', mockAction: 'delay' })), /It is the actual wire traffic/);
+  });
+
+  it("doesn't take what a cache answered for a request, and points at the code", () => {
+    const hit = formatRequestPrompt(entry({ stack, ...cached }));
+    assert.match(hit, /it was answered by Next\.js from its cache \(revalidate: 60\): no request went out/);
+    assert.doesNotMatch(hit, /actual wire traffic/);
+    assert.match(hit, /"Called from" names the lines of my code/);
+    assert.match(task(cached), /safe to answer from a cache/);
+    const shared = { source: 'cache', cache: 'shared' };
+    assert.match(formatRequestPrompt(entry(shared)), /it was given the response to an equal call/);
+    assert.match(task(shared), /This request succeeded/);
+    assert.doesNotMatch(formatRequestPrompt(entry()), /Called from/);
   });
 });
 
@@ -208,6 +235,22 @@ describe('export', () => {
     assert.deepEqual(done.request.queryString, [{ name: 'q', value: '1' }]);
     assert.deepEqual([open.response.status, open.time, open._state], [0, 0, 'pending']);
   });
+
+  it('HAR: has what Chrome shows as the initiator, and as coming from a cache', async () => {
+    const { log } = await read('har', entry({ stack, ...cached }), entry());
+    const [hit, sent] = log.entries;
+    assert.deepEqual(hit._initiator, {
+      type: 'script',
+      stack: {
+        callFrames: [
+          { functionName: 'getJson', scriptId: '', url: 'lib/api.ts', lineNumber: 5, columnNumber: 20 },
+          { functionName: '', scriptId: '', url: 'app/page.tsx', lineNumber: 11, columnNumber: 8 },
+        ],
+      },
+    });
+    assert.equal(hit._fromCache, 'memory');
+    assert.deepEqual([sent._initiator, sent._fromCache, sent._cache], [undefined, undefined, undefined]);
+  });
 });
 
 describe('small print', () => {
@@ -225,6 +268,19 @@ describe('small print', () => {
     assert.equal(pathOf('http://localhost:3000/shop?q=a%20b+c&_rsc=1ab2c&empty'), '/shop?q=a%20b+c&empty');
     assert.equal(pathOf('https://api.test/a%20b?q=%7B'), '/a%20b?q=%7B');
     assert.equal(pathOf('/relative'), '/relative');
+  });
+
+  it('lines of code, what tells them apart first', () => {
+    const parts = (file) => placeParts({ file, line: 12, column: 5 });
+    assert.deepEqual(parts('lib/user.ts'), ['user.ts:12', 'lib']);
+    assert.deepEqual(parts('server.js'), ['server.js:12', '']);
+    // Files that every folder has keep the last folder.
+    assert.deepEqual(parts('app/products/[id]/page.tsx'), ['[id]/page.tsx:12', 'app/products']);
+    assert.deepEqual(parts('app/page.tsx'), ['app/page.tsx:12', '']);
+    assert.deepEqual(parts('page.tsx'), ['page.tsx:12', '']);
+    // Of a package its name says more than the file.
+    assert.deepEqual(parts('../node_modules/@scope/sdk/client.mjs'), ['@scope/sdk', 'client.mjs:12']);
+    assert.deepEqual(parts('node_modules/.pnpm/sdk@1.0.0/node_modules/sdk/lib/http.js'), ['sdk', 'lib/http.js:12']);
   });
 
   it('headers survive a trip through the editor', () => {

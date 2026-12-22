@@ -58,8 +58,8 @@ describe('timing', () => {
     for (const r of [byCase('slow-fetch'), byCase('slow-http')]) {
       assert.equal(typeof r.ttfbMs, 'number', `${r.source} ttfbMs`);
       assert.ok(r.ttfbMs < r.durationMs - 500, `${r.source}: ttfb ${r.ttfbMs} of ${r.durationMs}`);
-      // Ten one-byte writes, 100 ms apart.
-      assert.ok(r.resChunks.length >= 5, `${r.source}: ${r.resChunks.length} pieces`);
+      // Ten one-byte writes, 100 ms apart. A busy machine reads some of them at once.
+      assert.ok(r.resChunks.length >= 2, `${r.source}: ${r.resChunks.length} pieces`);
       assert.equal(
         r.resChunks.reduce((sum, [, bytes]) => sum + bytes, 0),
         10

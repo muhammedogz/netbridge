@@ -139,11 +139,18 @@ function Waited({ ms }: { ms: number }) {
   return ms < 1000 ? null : <span className="pending">{fmtWaited(ms)}</span>;
 }
 
-/** Calls made before the app answered a request (at startup, say) leave the guide in view up to this many. */
+/** Up to this many calls made outside a request (at startup, say) are followed by a line on where the rest go. */
 const FIRST_RUN_ROWS = 50;
 
 /** What the list says before the first request: how to get one, and what to check when none comes. */
-function FirstRun({ connection, onHelp }: { connection: Connection; onHelp: () => void }) {
+function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls: boolean; onHelp: () => void }) {
+  // Calls came in, so the setup works; a script or a worker never answers a request at all.
+  if (calls)
+    return (
+      <p id="outside" role="status">
+        these ran outside any request: open a page or an API route of your app, and its calls show up under it
+      </p>
+    );
   if (connection === 'lost')
     return (
       <div id="empty" role="status">
@@ -187,7 +194,7 @@ interface Props {
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
   connection: Connection;
-  /** Whether any inbound request was captured: before one, the first-run guide stays under the rows. */
+  /** Whether any inbound request was captured: before one, a line under the rows says where its calls will be. */
   answered: boolean;
   onClearFilter: () => void;
   onHelp: () => void;
@@ -407,7 +414,9 @@ export function RequestTable({
           {end < rows.length && <Spacer height={(rows.length - end) * ROW_HEIGHT} />}
         </tbody>
       </table>
-      {(total === 0 || (!answered && total < FIRST_RUN_ROWS)) && <FirstRun connection={connection} onHelp={onHelp} />}
+      {(total === 0 || (!answered && rows.length > 0 && total < FIRST_RUN_ROWS)) && (
+        <FirstRun connection={connection} calls={total > 0} onHelp={onHelp} />
+      )}
       {total > 0 && rows.length === 0 && (
         <div id="empty" role="status">
           <p>no requests match the filter: {total} hidden</p>

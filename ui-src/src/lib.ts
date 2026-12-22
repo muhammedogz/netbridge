@@ -642,7 +642,7 @@ function harEntry(r: CapturedRequest): object {
 export type ExportKind = 'json' | 'har';
 
 /** An entry as the collector has it, without what the UI adds. */
-function rawEntry({ seq, gql, gqlErrors, kind, size, ...entry }: CapturedRequest): object {
+function rawEntry({ seq, rev, gql, gqlErrors, kind, size, ...entry }: CapturedRequest): object {
   return entry;
 }
 

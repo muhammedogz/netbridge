@@ -62,6 +62,7 @@ export class LiveTable {
     if (!this.store.record(e)) return;
     const r = this.store.get(e.id) as CapturedRequest;
     r.seq ??= this.seqs.get(e.id) ?? ++this.lastSeq;
+    r.rev = (r.rev ?? 0) + 1;
     // Bodies come with the start (request) and the end (response) events.
     if (e.phase !== 'response') derive(r);
   }

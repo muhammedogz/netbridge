@@ -186,7 +186,7 @@ describe('export', () => {
   const read = async (kind, ...entries) => JSON.parse(await exportFile(kind, entries, '1.2.3').text());
 
   it('JSON: entries as the collector has them', async () => {
-    const [one, two] = await read('json', entry({ gql: ['query Q'], kind: 'api', size: 23 }), entry({ id: 'two' }));
+    const [one, two] = await read('json', entry({ rev: 3, gql: ['query Q'], kind: 'api', size: 23 }), entry({ id: 'two' }));
     const { seq, ...asCaptured } = entry();
     assert.deepEqual(one, asCaptured);
     assert.equal(two.id, 'two');

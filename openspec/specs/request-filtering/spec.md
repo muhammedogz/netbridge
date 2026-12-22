@@ -5,7 +5,7 @@ Narrow the live request list to what the user is looking for, and hide what they
 ## Requirements
 ### Requirement: Structured filter chips
 
-The UI SHALL provide toggleable filter chips for method (the common verbs GET/POST/PUT/PATCH/DELETE plus any other method actually captured), status class (`2xx`/`3xx`/`4xx`/`5xx`/`error`/`pending`) and source (`fetch`/`http`). Within one dimension selected chips are ORed; across dimensions and with the text filter, conditions are ANDed. A dimension with no chip selected matches everything. A reset control SHALL clear all active chips at once.
+The UI SHALL provide toggleable filter chips for method (the common verbs GET/POST/PUT/PATCH/DELETE plus any other method actually captured), status class (`2xx`/`3xx`/`4xx`/`5xx`/`error`/`pending`) and source (`fetch`, `http`, `undici`, `inbound`, `replay`, of which only those captured are shown, once there are two). Within one dimension selected chips are ORed; across dimensions and with the text filter, conditions are ANDed. A dimension with no chip selected matches everything. A reset control SHALL clear all active chips at once.
 
 #### Scenario: Status class chip
 

@@ -21,6 +21,9 @@ const {
   normalizeMockRule,
   normalizeMockRules,
   callSteps,
+  codePlace,
+  duplicateCounts,
+  madeFrom,
   startedAt,
   tokensInHeaders,
   claimTime,
@@ -414,11 +417,17 @@ describe('hostStats', () => {
   });
 });
 
-describe('hostStats and mocks', () => {
+describe('hostStats and calls that did not go out', () => {
+  const call = (extra) => ({ source: 'http', url: 'http://a.test/', state: 'done', status: 200, durationMs: 1, resBodySize: 10, ...extra });
+
   it('leaves out calls a rule answered, and counts those it only delayed', () => {
-    const call = (mockAction) => ({ source: 'http', url: 'http://a.test/', state: 'done', status: 200, durationMs: 1, resBodySize: 10, mockAction });
-    const [stats] = hostStats([call(), call('delay'), call('response'), call('fail')]);
+    const [stats] = hostStats([call(), ...['delay', 'response', 'fail'].map((mockAction) => call({ mockAction }))]);
     assert.deepEqual([stats.calls, stats.bytes], [2, 20]);
+  });
+
+  it('leaves out calls a cache answered', () => {
+    const [stats] = hostStats([call(), call({ source: 'cache', cache: 'hit' })]);
+    assert.deepEqual([stats.calls, stats.bytes], [1, 10]);
   });
 });
 
@@ -601,6 +610,14 @@ describe('call trees', () => {
     assert.equal(callSteps([{ ts: 0, state: 'pending' }, call(50, 1)]), 1);
   });
 
+  it('takes no notice of what a cache answered: it cost no time, and went out only once', () => {
+    const cached = { ...call(10, 1), source: 'cache' };
+    assert.equal(callSteps([call(0, 10), cached, call(20, 10)]), 2);
+    const keyed = (source) => ({ key: 'GET https://x/', source });
+    assert.deepEqual([...duplicateCounts([keyed('fetch'), keyed('cache')])], []);
+    assert.deepEqual([...duplicateCounts([keyed('fetch'), keyed('cache'), keyed('http')])], [['GET https://x/', 2]]);
+  });
+
   it('keys calls by method, url and body', () => {
     const a = callKey({ method: 'POST', url: 'https://x/graphql', reqBody: '{"q":1}' });
     const b = callKey({ method: 'POST', url: 'https://x/graphql', reqBody: '{"q":2}' });
@@ -609,5 +626,23 @@ describe('call trees', () => {
     // Of a long body only the first part is kept.
     const cut = (reqBodySize) => callKey({ method: 'POST', url: 'https://x/', reqBody: 'same', reqBodySize });
     assert.notEqual(cut(5000), cut(5001));
+  });
+});
+
+describe('lines of code', () => {
+  const line = { file: 'lib/User.ts', line: 3, column: 27, name: 'getUser' };
+
+  it('are written the way editors take them', () => {
+    assert.equal(codePlace(line), 'lib/User.ts:3');
+    assert.equal(codePlace(line, true), 'lib/User.ts:3:27');
+    assert.equal(codePlace({ file: 'lib/User.ts' }, true), 'lib/User.ts');
+  });
+
+  it('are found by a part of the path, the function, or the line itself', () => {
+    for (const text of ['user.ts', 'lib/', 'LIB\\user', 'getuser', 'User.ts:3', 'lib/User.ts:3:27', ':3', 'user.ts:']) {
+      assert.ok(madeFrom(line, text), text);
+    }
+    for (const text of ['user.ts:4', 'user.ts:33', 'getUser:3', 'app/', 'user.tsx']) assert.ok(!madeFrom(line, text), text);
+    assert.ok(!madeFrom({ file: 'lib/User.ts' }, 'user.ts:3'), 'the line is not known');
   });
 });

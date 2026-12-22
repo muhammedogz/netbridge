@@ -9,38 +9,7 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import readline from 'readline';
-import { CLI, FIXTURES, end, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
-
-function startMcp(env = {}, cwd = undefined) {
-  const child = spawn(process.execPath, [CLI, 'mcp'], { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
-  const pending = new Map();
-  const received = [];
-  readline.createInterface({ input: child.stdout }).on('line', (line) => {
-    const msg = JSON.parse(line);
-    received.push(msg);
-    pending.get(msg.id)?.(msg);
-    pending.delete(msg.id);
-  });
-  let next = 1;
-  return {
-    child,
-    received,
-    request(method, params) {
-      const id = next++;
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-      return new Promise((resolve) => pending.set(id, resolve));
-    },
-    async tool(name, args = {}) {
-      const msg = await this.request('tools/call', { name, arguments: args });
-      return { text: msg.result.content[0].text, isError: msg.result.isError === true };
-    },
-    stop() {
-      child.stdin.end();
-      return new Promise((r) => child.on('exit', r));
-    },
-  };
-}
+import { CLI, FIXTURES, end, runCli, settled, sleep, startMcp, startOrigin, waitFor } from './helpers.mjs';
 
 let origin;
 let nb;

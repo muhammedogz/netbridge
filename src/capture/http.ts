@@ -18,6 +18,7 @@ import type * as httpType from 'http';
 import { urlToHttpOptions } from 'url';
 import { mockAction, processEnded, tokensInHeaders } from '../protocol';
 import type { MockRule, NetbridgeEvent } from '../protocol';
+import { callSite } from './callsite';
 import { cancelLater, later, now, soon } from './clock';
 import { currentParent } from './context';
 import { mockFor } from './mocks';
@@ -83,6 +84,7 @@ const hangUp = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRE
 function instrument(req: httpType.ClientRequest, url: string, method: string, rule?: MockRule): void {
   const start = now();
   const parentId = currentParent();
+  const stack = callSite();
   const base = { id: nextId(), pid: process.pid, source: 'http' as const, method, url };
 
   // --- request ---
@@ -100,6 +102,7 @@ function instrument(req: httpType.ClientRequest, url: string, method: string, ru
       parentId,
       mocked: rule?.id,
       mockAction: rule && mockAction(rule),
+      stack: stack(),
       reqHeaders: sanitizeHeaders(headers),
       reqTokens: tokensInHeaders(headers),
       ...asRequestBody(sent.read('', String(headers['content-type'] ?? ''))),

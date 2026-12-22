@@ -1,7 +1,7 @@
 import { ArrowLeft, Download, FlaskConical, Pencil, RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prettyJson } from '../../../src/json';
-import { hasRedacted, noBody, startedAt } from '../../../src/protocol';
+import { cacheText, hasRedacted, noBody, startedAt } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 import {
   type Message,
@@ -19,8 +19,9 @@ import {
   resendRequest,
   timingTitle,
 } from '../lib';
-import type { Tree } from '../tree';
+import { type Tree, placesOfAll } from '../tree';
 import { useNow } from '../useNow';
+import { CalledFrom } from './CodePlace';
 import { CopyButton } from './CopyButton';
 import { CopyMenu } from './CopyMenu';
 import { GraphqlErrors, GraphqlRequest } from './Graphql';
@@ -343,11 +344,15 @@ export function DetailPane({
             )}
           </div>
           </div>
-          {(repeats || r.serverAction || r.gql || r.gqlErrors || stale || r.mocked || r.cancelled) && (
+          {r.stack && <CalledFrom stack={r.stack} />}
+          {(repeats || r.serverAction || r.gql || r.gqlErrors || stale || r.mocked || r.cache || r.cancelled) && (
             <div className="flags">
               {repeats && (
-                <span className="badge dup" title="same method, url and body under the same inbound request">
-                  ran {repeats}× for this request
+                <span
+                  className="badge dup"
+                  title={['same method, url and body under the same inbound request', ...placesOfAll(repeats, tree)].join('\n')}
+                >
+                  ran {repeats.length}× for this request
                 </span>
               )}
               {r.serverAction && (
@@ -368,6 +373,7 @@ export function DetailPane({
                 </span>
               )}
               {r.mocked && <span className="badge mock">{mockText(r)}</span>}
+              {r.cache && <span className="badge cache">{cacheText(r)}</span>}
               {r.cancelled && (
                 <span className="badge" title="its body is what had arrived by then">
                   the app stopped reading before the body ended

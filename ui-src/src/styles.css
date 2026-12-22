@@ -115,12 +115,17 @@ tbody tr.child td.url { padding-left: 28px; }
 .tag { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 7px; margin-right: 6px; border: 1px solid currentColor; vertical-align: 1px; }
 .tag.mock { color: var(--purple); }
 .tag.dup { color: var(--yellow); }
-.tag.calls, .tag.hops { color: var(--fg-dim); }
+.tag.calls, .tag.hops, .tag.cache { color: var(--fg-dim); }
 td.url { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
-td.url .host { color: var(--fg-dim); margin-left: 8px; }
+td .host { color: var(--fg-dim); }
+td .name + .host { margin-left: 8px; }
+/* The line of code that made the call; the timeline goes first when there is no room for both. */
+td.c-from { max-width: 0; width: 20%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+/* No request went out: there is less to look at. */
+tr.cached td.url .name, tr.cached [class^='status-'], tr.cached .c-time, tr.cached .c-size { color: var(--fg-dim); }
 /* Columns give way as the list narrows (a wide detail pane, a small window),
    least useful first; name and status always stay. */
-@container (max-width: 1000px) { .c-via { display: none; } }
+@container (max-width: 1000px) { .c-from { display: none; } }
 @container (max-width: 760px) { .c-wf { display: none; } }
 @container (max-width: 700px) { .c-seq { display: none; } }
 @container (max-width: 600px) { .c-size { display: none; } }
@@ -140,7 +145,6 @@ td.seq { color: var(--fg-dim); text-align: right; width: 1%; user-select: none; 
 .error { color: var(--red); }
 .cut { color: var(--fg-dim); }
 @keyframes pulse { 50% { opacity: 0.4; } }
-.src { color: var(--fg-dim); font-size: 11px; }
 
 #detail { width: 0; border-left: 1px solid var(--border); background: var(--bg2); overflow-y: auto; flex-shrink: 0; transition: width 0.15s ease; }
 #detail.open { width: 46%; min-width: 320px; max-width: calc(100% - 200px); }
@@ -186,6 +190,12 @@ button.fact.link:hover { text-decoration: underline; }
 /* .facts-wrap would cut a ring off. */
 button.fact.link:focus-visible { outline: 0; text-decoration: underline; background: var(--bg3); }
 button.fact.link:disabled { color: var(--fg-dim); cursor: default; text-decoration: none; }
+/* where in the code a call was made, as a stack trace has it */
+.from { display: flex; gap: 12px; margin-top: 6px; line-height: 1.5; }
+.from-label { color: var(--fg-dim); flex-shrink: 0; }
+.from ol { list-style: none; min-width: 0; }
+.from-name { color: var(--fg-dim); margin-left: 12px; }
+.linkbtn.flash { color: var(--green); }
 .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .flags .badge { margin-left: 0; }
 .call-error { margin-top: 8px; word-break: break-word; }
@@ -256,6 +266,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .wf-bar.s2 { background: var(--green); } .wf-bar.s3 { background: var(--purple); }
 .wf-bar.s4 { background: var(--yellow); } .wf-bar.s5 { background: var(--red); }
 .wf-bar.pending { background: var(--accent); animation: pulse 1.2s infinite; }
+.cached .wf-bar { background: var(--fg-dim); }
 /* the part of a bar spent waiting for the response headers */
 .wf-wait { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px 0 0 3px; background: var(--bg); opacity: 0.55; }
 

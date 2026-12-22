@@ -1,6 +1,6 @@
 import { losslessJson, prettyJson } from '../../src/json';
-import { REDACTED, asUtf8, hasRedacted, responseSize, startedAt, storedBytes, utf8Length } from '../../src/protocol';
-import type { BodyEncoding } from '../../src/protocol';
+import { REDACTED, asUtf8, cacheText, codePlace, hasRedacted, responseSize, startedAt, storedBytes, utf8Length } from '../../src/protocol';
+import type { BodyEncoding, CodeLine } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export function fmtBytes(bytes: number): string {
@@ -45,6 +45,29 @@ export function pathOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+// Every folder of a Next.js app has files of these names.
+const SAME_NAME = /^(?:page|layout|route|template|default|loading|error|index)\.\w+(?::|$)/;
+const IN_PACKAGE = /^(?:.*\/)?node_modules\/((?:@[^/]+\/)?[^/]+)\/(.+)$/;
+
+/**
+ * A line of code in two parts, like the name of a request in its column: what
+ * tells it apart, then the rest of its path, which a narrow column cuts.
+ * `user.ts:3`, `[id]/page.tsx:12`, or for the code of a package its name.
+ */
+export function placeParts(line: CodeLine): [name: string, rest: string] {
+  const place = codePlace(line);
+  const inPackage = IN_PACKAGE.exec(place);
+  if (inPackage) return [inPackage[1], inPackage[2]];
+  let cut = place.lastIndexOf('/') + 1;
+  if (cut > 1 && SAME_NAME.test(place.slice(cut))) cut = place.lastIndexOf('/', cut - 2) + 1;
+  return [place.slice(cut), place.slice(0, Math.max(0, cut - 1))];
+}
+
+/** The lines a call was made from, one below the other: `lib/user.ts:3  getUser`. */
+export function stackText(stack: readonly CodeLine[], withColumn = false): string {
+  return stack.map((line) => `${codePlace(line, withColumn)}${line.name ? `  ${line.name}` : ''}`).join('\n');
 }
 
 /** One side of a request: its headers and body. */
@@ -251,6 +274,8 @@ export function formatRequestMarkdown(r: CapturedRequest, full: boolean): string
   for (const hop of r.hops?.slice(1) ?? []) parts.push(`↪ redirected to ${hop.method} ${hop.url}`);
   parts.push(`${mdStatus(r)}${meta.length ? ' · ' + meta.join(' · ') : ''}\n`);
   if (r.mocked) parts.push(`_${mockText(r)}_\n`);
+  if (r.cache) parts.push(`_${cacheText(r)}_\n`);
+  if (full && r.stack) parts.push(`### Called from\n\`\`\`\n${stackText(r.stack, true)}\n\`\`\`\n`);
   if (r.gqlErrors) parts.push(`### GraphQL errors\n${r.gqlErrors.map((e) => `- ${e}`).join('\n')}\n`);
 
   if (full) parts.push(mdHeaders('Request headers', r.reqHeaders));
@@ -294,10 +319,12 @@ export function formatRequestJSON(r: CapturedRequest, full: boolean): string {
   if (r.state === 'error' && r.error) out.error = r.error;
   if (r.cancelled) out.cancelled = true;
   if (r.mocked) out.mocked = mockText(r);
+  if (r.cache) out.cache = cacheText(r);
 
   if (full) {
     out.statusText = r.statusText;
     out.source = r.source;
+    out.stack = r.stack;
     out.pid = r.pid;
     out.seq = r.seq;
     out.startedAt = new Date(startedAt(r)).toISOString();
@@ -439,6 +466,13 @@ export function formatRequestPython(r: CapturedRequest): string {
 /** What to ask about a call, given how it ended. */
 function promptTask(r: CapturedRequest): string {
   const status = `${r.status}${r.statusText ? ` ${r.statusText}` : ''}`;
+  if (r.cache === 'hit') {
+    return (
+      'Tell me whether this data is safe to answer from a cache, how old the answer can get with the options this call ' +
+      "was made with, and what to change if it has to be fresher or can be kept for longer (cache: 'no-store', " +
+      'next.revalidate, next.tags with revalidateTag).'
+    );
+  }
   if (r.state === 'error' && r.status != null) {
     return (
       `The answer broke off: status ${status} came in, but the connection failed before the body was complete` +
@@ -503,7 +537,10 @@ export function formatRequestPrompt(r: CapturedRequest): string {
     (answered
       ? `My server really made this call, but a netbridge mock rule (${r.mocked}) ${r.mockAction === 'fail' ? 'made it fail' : 'answered it'}: ` +
         'the outcome says how my code is tested, not how the real backend behaves.'
-      : 'It is the actual wire traffic my server sent and received — headers and bodies are real, not reconstructed.');
+      : r.cache
+        ? `My code made this call, but it was ${cacheText(r)}. The response is what my code was given.`
+        : 'It is the actual wire traffic my server sent and received — headers and bodies are real, not reconstructed.') +
+    (r.stack ? ' "Called from" names the lines of my code that made it, the innermost first.' : '');
   const task = answered
     ? 'Take the mocked outcome as given. Tell me how my code should handle it, and whether it is a realistic stand-in for ' +
       'what this backend would answer to this request (status, headers, body shape).'
@@ -540,7 +577,7 @@ export function agentApiInstructions(origin: string): string {
   return `netbridge — a server-side HTTP inspector — is running at ${origin}, live-capturing this app's outbound HTTP traffic: method, url, status, headers, full request/response bodies, timing and errors.
 
 Read the capture:
-- GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|undici|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)
+- GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|undici|cache|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)
 - GET  ${origin}/api/requests/<id>   one entry
 - GET  ${origin}/api/health     collector info: { app: "netbridge", version, requests, now, ports, cwd, command }
 - GET  ${origin}/events         SSE stream (the mock rules, the capture so far in one or more snapshot events, then live capture events)
@@ -554,7 +591,7 @@ Mock the app's backends (no app change, takes effect immediately):
 
 Example: \`curl -s ${origin}/api/requests\` shows exactly what the server sent and received. Use it to verify outbound calls, inspect payloads, and diagnose failures (entries with state "error", or status >= 400).
 
-Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
+Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. stack lists the lines of the app's code that made the call, the innermost first: { file, line, column, name }, with file as seen from cwd in /api/health and name the function. Entries with source "cache" are calls that Next.js answered without a request: cache is "hit" (from its cache, cacheReason says why) or "shared" (the response to an equal call of the same render). reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
 
 An MCP server with the same abilities: \`claude mcp add netbridge -- npx -y netbridge mcp\`.`;
 }
@@ -574,6 +611,11 @@ function harQueryString(url: string): { name: string; value: string }[] {
   } catch {
     return [];
   }
+}
+
+/** Lines and columns count from 0 there. */
+function harFrame({ file, line = 1, column = 1, name = '' }: CodeLine): object {
+  return { functionName: name, scriptId: '', url: file, lineNumber: line - 1, columnNumber: column - 1 };
 }
 
 function harEntry(r: CapturedRequest): object {
@@ -627,10 +669,14 @@ function harEntry(r: CapturedRequest): object {
       r.ttfbMs != null && r.ttfbMs <= time
         ? { send: 0, wait: r.ttfbMs, receive: time - r.ttfbMs }
         : { send: 0, wait: time, receive: 0 },
+    // As Chrome writes them, so that its Network tab shows them on import.
+    ...(r.stack ? { _initiator: { type: 'script', stack: { callFrames: r.stack.map(harFrame) } } } : {}),
+    ...(r.cache ? { _fromCache: 'memory' } : {}),
     _source: r.source,
     ...(r.parentId ? { _parentId: r.parentId } : {}),
     ...(r.replayOf ? { _replayOf: r.replayOf } : {}),
     ...(r.mocked ? { _mocked: mockText(r) } : {}),
+    ...(r.cache ? { _cache: cacheText(r) } : {}),
     ...(r.hops ? { _hops: r.hops } : {}),
     ...(r.state === 'error' && r.error ? { _error: r.error } : {}),
     ...(r.state === 'pending' ? { _state: 'pending' } : {}),

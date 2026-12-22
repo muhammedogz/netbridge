@@ -1,29 +1,15 @@
 /**
  * netbridge filter test: the UI's filter language (ui-src/src/filter.ts).
  *
- * filter.ts has no runtime imports, so it is transpiled with the TypeScript
- * compiler and imported from memory. No build step, no browser.
- *
  * Covers: parsing, free-text include/exclude, keyed terms and aliases,
  * combinations, empty/incomplete/odd input, case handling, chips, and
  * seeding the filter from --exclude.
  */
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { test } from 'node:test';
 import nodeAssert from 'node:assert/strict';
-import ts from 'typescript';
+import { loadUi } from './ui-module.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SOURCE = path.join(__dirname, '..', 'ui-src', 'src', 'filter.ts');
-
-const { outputText } = ts.transpileModule(fs.readFileSync(SOURCE, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-});
-const { parseFilter, matchesFilter, matchesStructured, exclusionTerm, withExclusions } = await import(
-  `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
-);
+const { parseFilter, matchesFilter, matchesStructured, exclusionTerm, withExclusions } = loadUi('filter.ts');
 
 function assert(cond, label) {
   nodeAssert.ok(cond, label);
@@ -272,4 +258,24 @@ test('free text follows a row that changes in place', () => {
   eq([hit('done'), hit('don')], [false, false], 'nothing yet');
   Object.assign(r, { state: 'done', status: 200, resBody: 'all done' });
   eq([hit('done'), hit('don'), hit('done!')], [true, true, false], 'found once the body is in');
+});
+
+test('from: matches the code a call was made from', () => {
+  const api = { file: 'lib/api.ts', line: 6, column: 21, name: 'getJson' };
+  const rows = [
+    row('user', { url: 'https://api.test/user', stack: [api, { file: 'lib/user.ts', line: 7, name: 'getUser' }, { file: 'app/page.tsx', line: 12, name: 'Page' }] }),
+    row('menu', { url: 'https://api.test/menu', source: 'cache', stack: [api, { file: 'app/layout.tsx', line: 5, name: 'Layout' }] }),
+    row('got', { url: 'https://api.test/user.ts' }),
+  ];
+  const shown = (query) => rows.filter((r) => matchesFilter(r, parseFilter(query))).map((r) => r.name);
+  eq(shown('from:lib/user'), ['user'], 'a file');
+  eq(shown('from:api.ts'), ['user', 'menu'], 'any line on the way to the call');
+  eq(shown('from:app/page.tsx:12'), ['user'], 'a line');
+  eq(shown('from:app/page.tsx:1'), [], 'that very line');
+  eq(shown('from:app/page.tsx:'), ['user'], 'a line that is still being typed');
+  eq(shown('from:GetUser'), ['user'], 'a function');
+  eq([shown('from:=page'), shown('from:=page.tsx'), shown('from:=app/page.tsx')], [['user'], [], ['user']], '= takes the whole name or path');
+  eq(shown('-from:app/page.tsx'), ['menu', 'got'], 'negated');
+  eq(shown('user.ts'), ['got'], 'plain text looks elsewhere');
+  eq(shown('source:cache'), ['menu'], 'and what a cache answered has a source of its own');
 });

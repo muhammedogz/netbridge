@@ -6,19 +6,19 @@
  *
  *   order_id             free text: url, method, status, source, error, headers, utf8 bodies
  *   -order_id            a leading "-" hides whatever the term matches
- *   host:localhost:4318  keyed: url, host, path, method, status, source, op (GraphQL), kind
+ *   host:localhost:4318  keyed: url, host, path, method, status, source, from, op (GraphQL), kind
  *   host:=localhost:80   a leading "=" takes the whole attribute, not a part of it
  *   op:=getuser          of an operation, its type or its name
+ *   from:lib/user.ts:12  made from this code: a file, a line of it, or a function
  *
  * Matching is case-insensitive. A term with an unknown key is plain text, so
  * `localhost:4318` needs no escaping. No input can throw, and terms still
  * being typed ("-", "host:") are ignored rather than blanking the table.
- *
- * No runtime imports: test/filter.test.mjs loads this file on its own.
  */
+import { madeFrom } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
-export type FilterKey = 'url' | 'host' | 'path' | 'method' | 'status' | 'source' | 'op' | 'kind';
+export type FilterKey = 'url' | 'host' | 'path' | 'method' | 'status' | 'source' | 'from' | 'op' | 'kind';
 
 export interface FilterTerm {
   /** Attribute the term is scoped to; null for free text. */
@@ -42,6 +42,7 @@ const KEYS = new Map<string, FilterKey>([
   ['status', 'status'],
   ['status-code', 'status'], // Chrome DevTools spelling
   ['source', 'source'],
+  ['from', 'from'],
   ['op', 'op'],
   ['operation', 'op'],
   ['kind', 'kind'],
@@ -158,6 +159,10 @@ export function matchesFilter(r: CapturedRequest, terms: readonly FilterTerm[]):
         break;
       case 'source':
         hit = (r.source || '') === t.value;
+        break;
+      case 'from':
+        // Any line on the way to the call, not only the one the list shows.
+        hit = (r.stack ?? []).some((line) => madeFrom(line, t.value, t.exact));
         break;
       case 'kind':
         // An inbound request's kind: page, navigation, prefetch, action, api.

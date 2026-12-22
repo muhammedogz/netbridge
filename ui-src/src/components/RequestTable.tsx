@@ -1,12 +1,14 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
-import type { InboundKind } from '../../../src/protocol';
+import type { CodeLine, InboundKind } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
-import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, pathOf, queryOf, timingTitle } from '../lib';
-import type { Row, Tree } from '../tree';
+import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
+import { type Row, type Tree, madeAt } from '../tree';
 import type { Connection } from '../useRequests';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
+import { CacheTag } from './CacheTag';
+import { CodePlace } from './CodePlace';
 import { MockTag } from './MockTag';
 import { StatusBadge } from './StatusBadge';
 
@@ -189,9 +191,12 @@ interface RowProps {
   depth: 0 | 1;
   selected: boolean;
   collapsed: boolean;
-  /** How many calls an inbound request made. */
+  /** How many calls an inbound request made, and how many of them a cache answered. */
   calls?: number;
+  cached: number;
   repeats?: number;
+  /** The line of code to show for a call, see madeAt(). */
+  line?: CodeLine;
   /** The request whose time the bar is drawn in, and when that ended. */
   parent?: CapturedRequest;
   spanEnd: number;
@@ -208,7 +213,9 @@ const RequestRow = memo(function RequestRow({
   selected,
   collapsed,
   calls,
+  cached,
   repeats,
+  line,
   parent,
   spanEnd,
   now,
@@ -216,7 +223,10 @@ const RequestRow = memo(function RequestRow({
   onToggleCollapsed,
 }: RowProps) {
   const inbound = r.source === 'inbound';
-  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : ''].filter(Boolean).join(' ');
+  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : '', r.cache ? 'cached' : '']
+    .filter(Boolean)
+    .join(' ');
+  const via = `${r.source || ''}${r.pid ? ` #${r.pid}` : ''}`;
   return (
     <tr className={cls} onClick={() => onSelect(r.id)}>
       <td className="seq c-seq">{r.seq}</td>
@@ -241,6 +251,7 @@ const RequestRow = memo(function RequestRow({
           </span>
         )}
         <MockTag r={r} />
+        <CacheTag r={r} />
         {r.gqlErrors && (
           <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
             {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
@@ -254,6 +265,7 @@ const RequestRow = memo(function RequestRow({
         {calls != null && (
           <span className="tag calls" title="outbound calls made while handling this request">
             {calls} call{calls === 1 ? '' : 's'}
+            {cached > 0 && ` · ${cached} cached`}
           </span>
         )}
         {r.hops && (
@@ -273,9 +285,8 @@ const RequestRow = memo(function RequestRow({
       <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
         {r.size == null ? '' : fmtBytes(r.size)}
       </td>
-      <td className="src c-via">
-        {r.source || ''}
-        {r.pid ? <span title="pid"> #{r.pid}</span> : null}
+      <td className="c-from" title={r.stack ? `${stackText(r.stack)}\nvia ${via}` : 'what made it, and the process it ran in'}>
+        {line ? <CodePlace line={line} /> : <span className="host">{via}</span>}
       </td>
     </tr>
   );
@@ -432,13 +443,16 @@ export function RequestTable({
             <th className="c-time">time</th>
             <th className="c-wf">timeline</th>
             <th className="c-size">size</th>
-            <th className="c-via">via</th>
+            <th className="c-from" title="the line of your code that made the call; where it isn't known, what sent it">
+              from
+            </th>
           </tr>
         </thead>
         <tbody>
           {start > 0 && <Spacer height={start * ROW_HEIGHT} />}
           {drawn.map(({ r, depth }) => {
             const span = spanOf(r);
+            const calls = r.source === 'inbound' ? tree.children.get(r.id) : undefined;
             return (
               <RequestRow
                 key={r.id}
@@ -447,8 +461,10 @@ export function RequestTable({
                 depth={depth}
                 selected={r.id === selectedId}
                 collapsed={collapsed.has(r.id)}
-                calls={r.source === 'inbound' ? tree.children.get(r.id)?.length : undefined}
-                repeats={tree.repeats.get(r.id)}
+                calls={calls?.length}
+                cached={calls?.filter((c) => c.cache).length ?? 0}
+                repeats={tree.repeats.get(r.id)?.length}
+                line={madeAt(r, tree)}
                 parent={span?.parent}
                 spanEnd={span?.end ?? 0}
                 now={r.state === 'pending' ? now : 0}

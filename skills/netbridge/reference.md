@@ -24,17 +24,21 @@ curl -s -X DELETE $B/api/mocks/m1          # remove one
 | Field | Meaning |
 |---|---|
 | `url` | required. A substring of the url, or a pattern where `*` matches anything and the pattern must cover the whole url (`https://api.test/users/*/orders`) |
+| `exact` | `true` matches only this very url, query included, and takes `*` literally |
 | `method` | empty or missing for any method |
-| `response` | `{ "status", "headers"?, "body"? }`. A JSON value as `body` is sent as JSON |
+| `response` | `{ "status", "headers"?, "body"? }`. A JSON value as `body` is sent as JSON, `null` as no body. `set-cookie` takes a list for several cookies |
 | `fail` | fail like a refused connection, with this message. Exclusive with `response` |
 | `delayMs` | wait first (0–120000). Alone, it delays the real backend's answer |
 | `enabled` | `false` keeps the rule but turns it off |
 | `id` | send an existing id to replace that rule |
 
 - The first enabled rule that matches wins.
-- Mocked calls stay in the capture with `mocked: "<rule id>"`, so you see what the app actually received.
+- A rule sees the method and the url, not the body: every GraphQL operation sent to one url gets the same answer.
+- Calls a rule touched stay in the capture with `mocked: "<rule id>"` and `mockAction`, so you see what the app actually received.
 - Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …). Calls through undici's own API (`undici.request`, `Client`, `Pool`) are captured but not mocked.
-- `PUT /api/mocks` with a JSON array replaces the whole list. `npx netbridge --mocks mocks.json -- …` loads rules from a file and saves every change back to it, so a mock set can live in the repo.
+- `PUT /api/mocks` with a JSON array replaces the whole list. `npx netbridge --mocks mocks.json -- …` loads rules from a file and saves every change back to it, so a mock set can live in the repo. Edits to the file go live in about a second.
+- A malformed rule is refused with the reason (400 from the API; in the file, netbridge doesn't start, or keeps the rules from before the edit).
+- A process that has just started may make its first `http` calls before a rule added over the API reaches it. For calls at startup, use `--mocks`.
 - Remove the rules you added when you're done: they keep answering until the collector stops.
 
 Done when a fresh capture of the call shows `mocked` set and the app behaves as the rule dictates.
@@ -47,11 +51,13 @@ curl -s -X POST $B/api/resend -H 'content-type: application/json' \
   -d '{"id": "<id>", "url": "https://api.test/v2/orders", "headers": {"authorization": "Bearer …"}, "body": "{\"qty\":2}"}'
 ```
 
-The collector sends it and returns the settled entry (`source: "replay"`, `replayOf: <original id>`). `"body": null` sends no body.
+The collector sends it and returns the settled entry (`source: "replay"`, `replayOf: <original id>`). `headers` go on top of the captured ones; `null` leaves one out, and `"replaceHeaders": true` sends only yours. `"body": null` sends no body, and a `POST` turned into a `GET` leaves its body behind unless you pass one.
 
 - Header values redacted at capture are dropped from the replay. Pass real values in `headers`, or start the app with `NETBRIDGE_REDACT=0` so the capture keeps them.
 - `host`, `content-length` and similar headers are recomputed.
 - Redirects are not followed.
+- Of a body cut at capture (`reqBodyTruncated`), only the kept part is sent. Pass the whole `body`, or raise `NETBRIDGE_BODY_LIMIT` and capture again.
+- The body of an `inbound` request isn't captured: to replay a `POST` the server received, pass its `body`.
 - Signed single-use proofs (DPoP, nonces) can't be regenerated, so servers usually reject a replay that carries one.
 
 ## Waterfalls and repeated calls
@@ -65,7 +71,7 @@ curl -s "$B/api/requests?summary=1&parent=<inbound id>" | jq '.[] | {url, status
 
 - An entry's `ts` is when it last changed: its end time once settled. It started at `ts - durationMs`.
 - Calls whose start/end ranges don't overlap waited on each other. Many sequential steps in one page render is the classic Server Component waterfall; a candidate for `Promise.all` or a parallel fetch.
-- Summaries carry `key` (method + url + a hash of the request body). Two calls with the same `key` under one parent are a repeated call, the usual sign of a missing `cache()` or dedupe. Different GraphQL queries to one endpoint have different keys.
+- Summaries carry `key` (method + url + a hash of the request body; for one that was cut, of the kept part and its size). Two calls with the same `key` under one parent are a repeated call, the usual sign of a missing `cache()` or dedupe. Different GraphQL queries to one endpoint have different keys.
 - Work right after the response (Next's `after()`, a log flush) still counts toward the request. A call that starts more than 2 s after the response and the request's last call is left unparented.
 
 The MCP tool `get_call_tree` computes all of this for you: the timeline, repeats and the number of sequential steps.
@@ -87,23 +93,23 @@ Other clients take the usual config block:
 | Tool | Does |
 |---|---|
 | `list_hosts` | calls, failures, p50/p95/max duration and bytes per backend host: which service is slow or failing |
-| `list_requests` | summaries, filtered by `url` (substring), `method`, `status` (`404`, `4xx`, `error`, `pending`), `source`, `parent`; newest `limit` (default 50) |
+| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, or several: `4xx,5xx,error`), `source`, `parent`, `sinceSeconds`; newest `limit` (default 50) |
 | `get_request` | one entry with headers and decoded bodies (`maxBodyChars` per body) |
 | `get_call_tree` | one inbound request's calls as a timeline with repeats and sequential steps; the latest one without `id` |
 | `resend_request` | as `POST /api/resend` |
 | `clear_requests` | empty the buffer |
 | `list_mocks` / `set_mock` / `delete_mock` | as `/api/mocks` |
 
-It finds the collector on ports 4499–4510. With several netbridge runs at once, set `NETBRIDGE_PORT=<port>` in the MCP server's environment, or pass `port` to a tool.
+It finds the collector on ports 4499–4518. With several netbridge runs at once it takes the one started in the agent's directory, or closest to it, and names the others; set `NETBRIDGE_PORT=<port>` in the MCP server's environment, or pass `port` to a tool, to choose. `resend_request`, `clear_requests`, `set_mock` and `delete_mock` refuse an app started in an unrelated directory unless you pass its `port`.
 
 ## All endpoints
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/requests` | every entry as a JSON array. Query: `parent=`, `source=`, `since=<epoch ms>`, `limit=<newest n>`, `summary=1` |
+| `GET /api/requests` | every entry as a JSON array. Query: `q=<text>`, `parent=`, `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` |
 | `GET /api/requests/<id>` | one entry |
-| `GET /api/health` | `{ app: "netbridge", version, requests, ports }`; `ports` are the ones the app listens on |
-| `GET /events` | SSE: a `snapshot` event, then live capture events |
+| `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, cwd, command }`; `now` is the collector's clock, `ports` are the ones the app listens on |
+| `GET /events` | SSE: the mock rules (`mocks`), the capture so far in one or more `snapshot` events, then live capture events |
 | `POST /api/clear` | empties the buffer (204) |
 | `POST /api/resend` | see above |
 | `GET` / `POST` / `PUT /api/mocks`, `DELETE /api/mocks/<id>` | see above |

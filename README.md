@@ -12,10 +12,12 @@ npx netbridge -- next dev
 ```
 
 ```
-  netbridge v0.6.1  UI  →  http://localhost:4499
+  netbridge v0.7.0  UI  →  http://localhost:4499
 ```
 
-Open the URL. Every outbound call shows up live with its headers, full request and response bodies (decompressed, JSON pretty-printed), status, timing and the pid of the process that sent it. Each call sits under the page render or API route that made it, so you can see which page fired what. Native `fetch`, ky, axios, got, superagent and node-fetch are captured with their bodies, and so are calls through undici's own API (response bodies need undici 7 or later).
+![A product page and the backend calls it made: two sequential fetches, then four in parallel, one of them a repeat](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
+
+Open the URL. Every outbound call shows up live with its headers, full request and response bodies (responses decompressed, JSON pretty-printed), status, timing and the pid of the process that sent it. Each call sits under the page render or API route that made it, so you can see which page fired what. Native `fetch`, ky, axios, got, superagent and node-fetch are captured with their bodies, and so are calls through undici's own API (response bodies need undici 7 or later).
 
 ## Quick start
 
@@ -31,6 +33,7 @@ npx netbridge
 #   › command [1]:            ← Enter runs dev; type a number or any command
 
 # or add a script to your project
+npm install -D netbridge
 npx netbridge init        # adds "dev:netbridge": "netbridge -- <your dev command>"
 npm run dev:netbridge
 ```
@@ -41,27 +44,31 @@ Any command that ends up running Node works:
 netbridge -- pnpm dev
 netbridge -- node server.js
 netbridge -- npm run start:dev      # NestJS, Express, anything
+netbridge -- turbo run dev          # a monorepo, in Turborepo's strict env mode too
 netbridge --port 5000 -- next dev   # custom UI port
 netbridge --exclude localhost:4318 -- pnpm dev   # hide OpenTelemetry exports in the UI
 netbridge --mocks api.mocks.json -- pnpm dev     # load and save mock rules
 netbridge --overlay -- next dev     # a netbridge bubble on your app's pages
+netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
 ```
 
 ## The UI
 
 The table shows method, url, status, timing, size and the process that made each call. It follows new traffic while you're scrolled to the bottom and stays put when you scroll up.
 
-The filter box matches url, method, status, headers and bodies. Terms separated by spaces must all match. A leading `-` hides what a term matches, and keyed terms like `host:` look at one attribute (see [Filtering](#filtering)). Under the box, chips toggle methods, status classes (`2xx` `3xx` `4xx` `5xx` `error` `pending`) and sources (`fetch`, `http`, `undici`, `inbound`, `replay`). Chips in one group are ORed and everything else is ANDed, so clicking `4xx` and `5xx` leaves only the failures. The `time` boxes take `500`, `500ms`, `1s` or `1.5s`. Fill in min, max or both: max `1s` alone shows everything up to a second, min `500ms` alone shows only the slow calls.
+The filter box matches url, method, status, headers, bodies and error messages. Terms separated by spaces must all match. A leading `-` hides what a term matches, and keyed terms like `host:` look at one attribute (see [Filtering](#filtering)). Under the box, chips toggle methods, status classes (`2xx` `3xx` `4xx` `5xx` `error` `pending`) and sources (`fetch`, `http`, `undici`, `inbound`, `replay`). Chips in one group are ORed and everything else is ANDed, so clicking `4xx` and `5xx` leaves only the failures. The `time` boxes take `500`, `500ms`, `1s` or `1.5s`. Fill in min, max or both: max `1s` alone shows everything up to a second, min `500ms` alone shows only the slow calls.
 
-Click a row for the detail pane with headers, pretty-printed bodies, and copy and download buttons per body. `Esc` closes it. If you're typing in the filter box, the first `Esc` only leaves the box. The keyboard works too: `↑` and `↓` (or `k` and `j`) walk the list with the pane following, and `/` jumps to the filter box.
+Click a row for the detail pane with headers, pretty-printed bodies, and copy and download buttons per body. A redirect that `fetch` followed is part of its call: the row is tagged `redirected` and the pane lists each hop. `Esc` closes the pane. If you're typing in the filter box, the first `Esc` only leaves the box. The keyboard works too: `↑` and `↓` (or `k` and `j`) walk the list with the pane following, and `/` jumps to the filter box.
 
-"copy request" copies the selected request as Markdown, JSON, cURL, a `fetch` call, Python `requests` or an AI prompt (see [For AI agents](#for-ai-agents)). It also turns the call into a test double: an MSW handler or a nock scope that answers with the captured status, headers and body, ready to paste into a test. "export" downloads the session as raw JSON or as HAR 1.2, which opens in Chrome DevTools, Insomnia and other HAR viewers.
+"copy request" copies the selected request as Markdown, JSON, cURL, a `fetch` call, Python `requests` or an AI prompt (see [For AI agents](#for-ai-agents)). It also turns the call into a test double: an MSW handler or a nock scope that answers with the captured status, headers and body, ready to paste into a test. "export" downloads the session as raw JSON or as HAR 1.2, which opens in Chrome DevTools, Insomnia and other HAR viewers. With a filter on, its menu also offers only the rows shown.
 
-**hosts** sums up every backend the app called: calls, failures, p50, p95 and max duration, and bytes received, busiest first. It answers "which service is slow" at a glance; click a host to filter the list to it.
+**hosts** sums up every backend the app called: calls, failures, p50, p95 and max duration, and bytes received, busiest first. It answers "which service is slow" at a glance; click a host to filter the list to it. Replays and calls a mock rule answered are left out.
 
 The header also holds **mocks** (see [Mocking backends](#mocking-backends)), **mcp / api** (see [For AI agents](#for-ai-agents)), a theme switch (light, dark, or follow the system) and a settings menu. The settings menu picks the list layout, grouped or flat, and remembers it in the browser.
 
 The UI loads nothing from the internet and is served from `127.0.0.1`. It keeps only the rows in view in the DOM, so a buffer of thousands of requests scrolls as fast as a short one.
+
+netbridge stops when your command does, but an open tab keeps what was captured: you can still read, filter, copy and export it. For a script that is over before you get to open the UI, `--keep-open` keeps netbridge running until you press Ctrl+C.
 
 ## Calls per request
 
@@ -83,7 +90,7 @@ Inbound rows say what the request was, from the headers Next.js sends: `page` fo
 
 A call's detail pane links back to its request ("for GET /dashboard"), and the `▸` caret folds a request's calls away. If you'd rather have the old view, one row per outbound call in arrival order, pick **flat list** in the settings menu. The flat list leaves inbound requests out unless the `inbound` source chip is on.
 
-There's nothing to set up. The preload follows each request handler through `await`s, timers and promise chains with `AsyncLocalStorage`, the same mechanism Next.js uses for `headers()` and `cookies()`. An inbound request is recorded only once it makes an outbound call, which keeps static files and HMR pings out of the list. Calls made outside any request (startup, cron jobs) show on their own.
+There's nothing to set up. The preload follows each request handler through `await`s, timers and promise chains with `AsyncLocalStorage`, the same mechanism Next.js uses for `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler). An inbound request is recorded only once it makes an outbound call, which keeps static files and HMR pings out of the list. Calls made outside any request (startup, cron jobs) show on their own.
 
 Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that cutoff, an OpenTelemetry batch export would land under whichever request first started the exporter's timer.
 
@@ -91,7 +98,7 @@ Work right after the response, such as Next's `after()` or a log flush, still co
 
 Each call's time splits in two: waiting until the response headers came in (time to first byte), then the body. The waterfall draws the waiting part of each bar lighter, and the time column's tooltip gives both numbers. A slow call with a long wait means a slow server; a short wait and a long body means a big or streamed download.
 
-A response whose body is still coming after 100 ms shows up early, with its status and headers, and finishes when the last byte is in. That's how an LLM call looks while it streams. The detail pane's **timing** strip draws one tick per piece of the body as it came off the wire. A `text/event-stream` body opens as a list of events, with the raw text one click away. For Anthropic and OpenAI streams it also puts the streamed text back together from the deltas, so you can read what the model said.
+A response whose body is still coming after 100 ms shows up early, with its status and headers, and finishes when the last byte is in. That's how an LLM call looks while it streams. If the app stops reading before the end, the status says `cut` and the body is what had arrived by then. A longer body the app never reads keeps its call open, in the list as on the wire, until the app lets go of it. The detail pane's **timing** strip draws one tick per piece of the body as it came off the wire. A `text/event-stream` body opens as a list of events, with the raw text one click away. For Anthropic and OpenAI streams it also puts the streamed text back together from the deltas, so you can read what the model said.
 
 ## GraphQL
 
@@ -109,18 +116,19 @@ This works with redaction on. The header value stays `«redacted»`, and netbrid
 
 A mock rule answers the app's outbound calls in place of the backend, with a canned response, a delay or a network failure. Reach for it when the backend doesn't exist yet, is down, or you need to see its error path. The app doesn't change, and a rule applies to the next call, even in a dev server that's already running.
 
-The quickest start is a captured request. Select it and press **mock**, and the editor opens with its url and its captured response, ready to edit. **mocks** in the header lists the rules, each with a switch to turn it off.
+The quickest start is a captured request. Select it and press **mock**, and the editor opens with its captured response, ready to edit, for exactly that url. Untick "only this exact url" to match more. **mocks** in the header lists the rules, each with a switch to turn it off.
 
 | Field | Meaning |
 |---|---|
 | `url` | a url substring, or a pattern where `*` matches anything (`https://api.test/users/*/orders`) |
+| `exact` | `true` matches only this very url, query included, and takes `*` literally |
 | `method` | empty for any |
-| `response` | `{ "status", "headers", "body" }` to answer with. A JSON value as `body` is sent as JSON |
+| `response` | `{ "status", "headers", "body" }` to answer with. A JSON value as `body` is sent as JSON, `null` as no body. `set-cookie` takes a list for several cookies |
 | `fail` | fail like a refused connection, with this message |
 | `delayMs` | wait first. Without `response` or `fail`, the call still goes to the real backend and only its answer is held back, which simulates a slow network |
 | `enabled` | `false` keeps the rule but turns it off |
 
-The first enabled rule that matches wins. Mocked calls stay in the list with a `mock` tag, so you see what the app actually got.
+The first enabled rule that matches wins. A rule looks at the method and the url, not at the body, so every GraphQL operation sent to one url gets the same answer. Calls a rule touched stay in the list with a `mock`, `mock fail` or `delayed` tag, so you see what the app actually got.
 
 `--mocks <file>` loads rules from a JSON array and writes every change back, so a set of mocks can live in your repo:
 
@@ -132,11 +140,13 @@ The first enabled rule that matches wins. Mocked calls stay in the list with a `
 ]
 ```
 
-Mocks cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch and the like). Calls through undici's own API are captured but not mocked.
+Edits you make to the file reach the running app in about a second. A rule with a mistake in it, such as a `status` next to the `url` instead of inside `response`, is reported with the reason: at the start netbridge stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only; **copy as a mocks file** in the rule list copies them in this format.
+
+Mocks cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch and the like). Calls through undici's own API are captured but not mocked. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started: `fetch` waits for it, the `http` module can't. For calls made right at startup, use `--mocks`.
 
 ## The bubble (`--overlay`)
 
-`netbridge --overlay -- next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It shows how many server calls the page made and whether any failed or repeated. Click it to see the waterfall of each request since the page loaded (the page itself, then the API routes and server actions it called), with a link to open the full detail in netbridge.
+`netbridge --overlay -- next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It shows how many server calls the page made and whether any failed or repeated; going to another page starts the count over, once that page makes a call. Click it to see the waterfall of each request since the page loaded (the page itself, then the API routes and server actions it called), with a link to open the full detail in netbridge. With the app open in several tabs, the API calls and navigations of the others count too, since a request doesn't say which tab sent it.
 
 It's opt-in because it changes your HTML. On a page load, netbridge asks your server for an uncompressed response and appends one `<script>` tag. The bubble is an iframe served by the collector, so captured data never enters your page's JavaScript. If React re-renders the whole document and drops the bubble, the bubble puts itself back.
 
@@ -151,10 +161,11 @@ The filter box works like the Chrome DevTools network filter. Terms separated by
 
 | Term | Shows requests that |
 |---|---|
-| `order_id` | contain it in the url, method, status, headers or a text body |
+| `order_id` | contain it in the url, method, status, headers, error message or a text body |
 | `-order_id` | don't contain it. A leading `-` turns any term into an exclusion |
 | `url:/api/` | contain it in the url |
 | `host:localhost:4318` | go to that host (port included). `domain:` works too |
+| `host:=localhost:80` | go to exactly that host, so not to `localhost:8080`. A `=` after `host:`, `url:`, `path:` or `op:` compares the whole value |
 | `path:/v1/` | contain it in the path or query string |
 | `method:post` | use that method |
 | `status:404` `status:4xx` | got that status (`x` is any digit). `status:error` and `status:pending` match failed and in-flight requests |
@@ -187,9 +198,11 @@ The UI then opens with `-url:localhost:4318` in the filter box. `--exclude` is r
 | Alternative | The catch |
 |---|---|
 | Browser DevTools | Only sees requests the browser makes. Server-side traffic never touches the browser. |
-| Node `--experimental-network-inspection` | Node refuses the flag in `NODE_OPTIONS`, so it can't reach worker processes. Next.js runs its server as a child process, which leaves the flag capturing nothing. Response bodies arrive as raw compressed bytes or empty, and you're stuck with Chrome and the `chrome://inspect` flow. |
+| [Next.js Request Insights](https://nextjs.org/docs/app/guides/request-insights) | Next.js 16.5 and later, experimental. It lists the `fetch` calls of each render with their timing and, unlike netbridge, the ones a cache answered. It shows no headers or bodies, hides query strings, and leaves out axios and other `http` clients. |
+| Node `--experimental-network-inspection` | Node refuses the flag in `NODE_OPTIONS`, so it can't reach worker processes. Next.js runs its server as a child process, which leaves the flag capturing nothing. Response bodies arrive still compressed, or empty for `fetch` on Node 22, and you're stuck with Chrome and the `chrome://inspect` flow. |
+| [node-network-devtools](https://github.com/GrinZero/node-network-devtools) | Shows Node's calls in Chrome's Network panel, with HAR export and replay. It's one flat list, without the page render or route behind each call, and it starts an entry file (`nnd dev src/app.js`) rather than any command. |
 | OpenTelemetry | Spans carry metadata, never bodies. You need instrumentation setup plus a local trace backend. |
-| mitmproxy / Charles / Proxyman | An external install, a CA certificate to trust, `NODE_TLS_REJECT_UNAUTHORIZED=0`, and undici ignores `HTTP_PROXY` anyway. |
+| HTTP Toolkit / mitmproxy / Charles / Proxyman | An external install and a CA certificate to trust, or `NODE_TLS_REJECT_UNAUTHORIZED=0`. Node ignores `HTTP_PROXY` unless you also set `NODE_USE_ENV_PROXY=1` (HTTP Toolkit sets Node up for you), and a proxy can't tell which page render a call was made for. |
 | `console.log` | You always forget one, and it's gone on the next request. |
 
 netbridge needs no proxy, no certificates, no TLS downgrade and no code changes, and it works in any browser.
@@ -213,15 +226,17 @@ netbridge -- next dev
 ```
 
 - The preload runs before your framework boots, so even a framework-patched `fetch` (Next.js caching) goes through the capture layer.
-- netbridge decompresses gzip, brotli and deflate responses before showing them.
-- The capture layer never throws into your app and never keeps your process alive. Outside the netbridge CLI it does nothing at all.
+- netbridge decompresses gzip, brotli and deflate responses before showing them, and zstd ones where Node can.
+- The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. Outside the netbridge CLI it does nothing at all.
 
 ## Security and privacy defaults
 
 - The collector binds to `127.0.0.1` only.
 - Web pages you have open can't reach it either. It answers only requests addressed to a loopback host name, which blocks DNS rebinding. It refuses writes from any origin but its own UI, and it accepts captures only from processes it launched, which carry a per-run token.
-- netbridge redacts the values of `authorization`, `cookie`, `set-cookie` and `x-api-key` headers by default (`NETBRIDGE_REDACT=0` to turn that off).
-- Bodies are capped at 256 KB per request (`NETBRIDGE_BODY_LIMIT` to change).
+- netbridge redacts header values that hold a credential: any header whose name ends in `authorization`, `cookie`, `token`, `secret`, `password` or `key` (`x-api-key`, `private-token`, but not the likes of `idempotency-key`), any value that reads `Bearer …` or `Basic …`, and a JWT inside any other value. A secret in a header with another name, such as `x-session`, stays readable. `NETBRIDGE_REDACT=0` turns redaction off.
+- Query strings and bodies are kept as they are. A token or password in one is readable in the UI, in an export, and by an agent that uses the API or the MCP server.
+- Reading the captures takes no password, so any program running on your machine can.
+- Only the first 256 KB of each body are kept (`NETBRIDGE_BODY_LIMIT` to change).
 - Captures live in memory only, up to 4000 requests and 256 MB of bodies and headers (`NETBRIDGE_BUFFER_LIMIT`). The oldest go first. Nothing is written to disk and nothing leaves your machine.
 - This is a development tool. Keep it out of production processes.
 
@@ -229,18 +244,19 @@ netbridge -- next dev
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `NETBRIDGE_BODY_LIMIT` | `262144` | max captured body bytes per request |
-| `NETBRIDGE_BUFFER_LIMIT` | `268435456` | total body and header size kept (collector and UI) before the oldest requests are dropped |
+| `NETBRIDGE_BODY_LIMIT` | `256KB` | how much to keep of each request and response body, at most `32MB`. Takes a unit (`512KB`, `2MB`) or plain bytes |
+| `NETBRIDGE_BUFFER_LIMIT` | `256MB` | total body and header size kept (collector and UI) before the oldest requests are dropped |
 | `NETBRIDGE_REDACT` | `1` | redact sensitive header values |
-| `NETBRIDGE_QUIET` | `0` | suppress the per-process capture banner |
-| `NETBRIDGE_ALLOWED_HOSTS` | | extra host names the UI may be opened under, comma-separated, for remote dev proxies (Codespaces, Gitpod). Loopback names always work |
+| `NETBRIDGE_QUIET` | `0` | `1` suppresses the line each captured process prints in a terminal |
+| `NETBRIDGE_ALLOWED_HOSTS` | | extra host names the UI may be opened under, comma-separated, for remote dev proxies (Codespaces, Gitpod). `localhost`, `127.0.0.1` and `[::1]` always work |
 
 CLI flags:
 
-- `--port <n>` picks the UI port. A busy port moves to the next free one.
+- `--port <n>` picks the UI port. A busy port moves to the next free one; `0` takes any free one.
 - `--exclude <pattern>` opens the UI with matching requests hidden, and is repeatable (see [Filtering](#filtering)).
 - `--mocks <file>` loads and saves mock rules (see [Mocking backends](#mocking-backends)).
 - `--overlay` adds the in-page bubble (see [The bubble](#the-bubble---overlay)).
+- `--keep-open` keeps the UI up after the command ends, until Ctrl+C. It's meant for scripts and test runs.
 - `--version` prints the installed version. The UI header and the start banner show it too.
 
 ## DevTools extension (optional)
@@ -265,7 +281,7 @@ claude mcp add netbridge -- npx -y netbridge mcp
 
 | Tool | Does |
 |---|---|
-| `list_requests` | lists captures, filtered by url, method, status, source, or the inbound request that made the calls |
+| `list_requests` | lists captures, filtered by url, text in headers or bodies, method, status, source, age, or the inbound request that made the calls |
 | `list_hosts` | calls, failures and p50/p95/max duration per backend host |
 | `get_request` | one request with headers and decoded bodies |
 | `get_call_tree` | one page render's calls with timing, repeats and sequential steps |
@@ -273,7 +289,7 @@ claude mcp add netbridge -- npx -y netbridge mcp
 | `clear_requests` | empties the buffer before the agent triggers something |
 | `list_mocks`, `set_mock`, `delete_mock` | stub a backend while the agent works |
 
-It finds the running collector on ports 4499 to 4510. With several running, set `NETBRIDGE_PORT` in its environment to pin one.
+It finds the running collector on ports 4499 to 4518. With several running, it takes the one started in the agent's directory or closest to it, and names the others. The tools that change something (`resend_request`, `clear_requests`, `set_mock`, `delete_mock`) don't touch an app from an unrelated directory unless the agent passes its `port`. Set `NETBRIDGE_PORT` in its environment to pin one. It speaks the 2026-07-28 version of MCP as well as the older ones.
 
 **The briefing.** The **mcp / api** button in the header, also under "connect an agent" in the settings menu, opens a dialog with the MCP commands to copy (Claude Code, plus a config block for Cursor, Claude Desktop and other clients). Its **copy briefing** button copies a short text for agents without MCP. It lists the endpoints below with a curl example and explains how to read entries (truncation flags, base64 bodies, redacted headers). Paste it into the chat and the agent can read your traffic on its own.
 
@@ -283,12 +299,12 @@ The endpoints, all on `127.0.0.1`:
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/requests` | every captured request as a JSON array, with headers, full bodies, timing and errors. Optional query: `parent=<id>` (the calls one inbound request made), `source=`, `since=<epoch ms>`, `limit=<newest n>`, `summary=1` (no headers or bodies) |
+| `GET /api/requests` | every captured request as a JSON array, with headers, full bodies, timing and errors. Optional query: `q=<text>` (in the url, headers, bodies or error), `parent=<id>` (the calls one inbound request made), `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` (no headers or bodies) |
 | `GET /api/requests/<id>` | one entry |
-| `GET /api/health` | `{ app: "netbridge", version, requests, ports }`, so scripts can find a running collector. `ports` are the ones the app listens on |
-| `GET /events` | SSE stream, a `snapshot` event followed by live capture events |
+| `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, cwd, command }`, so scripts can find a running collector. `now` is its clock, `ports` are the ones the app listens on, and `cwd` and `command` say what was started where |
+| `GET /events` | SSE stream: the mock rules (`mocks`), the capture so far in one or more `snapshot` events, then live capture events |
 | `POST /api/clear` | empties the capture buffer |
-| `POST /api/resend` | re-sends a captured request. `{"id"}` sends it as it was; add `method`, `url`, `headers` or `body` to edit it first. Needs `content-type: application/json`. Returns the finished replay entry |
+| `POST /api/resend` | re-sends a captured request. `{"id"}` sends it as it was; add `method`, `url`, `headers` or `body` to edit it first. `headers` go on top of the captured ones: `null` leaves one out, and `"replaceHeaders": true` sends only yours. `"body": null` sends none. Needs `content-type: application/json`. Returns the finished replay entry |
 | `GET /api/mocks` | the mock rules |
 | `POST /api/mocks` | adds a rule, or replaces the one with the same `id`. `PUT` replaces the whole list. Needs `content-type: application/json` |
 | `DELETE /api/mocks/<id>` | removes a rule |
@@ -302,6 +318,9 @@ A replay can differ from the original in a few ways:
 - Header values redacted at capture (`«redacted»`) are left out. Paste real values in the editor to send them.
 - netbridge drops computed headers (`host`, `content-length`, …) and lets the client recompute them.
 - Redirects aren't followed, so a 302 shows as a 302.
+- Of a body over the capture limit, only the part that was kept is sent. Raise `NETBRIDGE_BODY_LIMIT` to replay large uploads.
+- A `POST` turned into a `GET` leaves its body behind, unless you give it one.
+- The body of an inbound request isn't captured. To replay a `POST` your server received, over the API, pass its `body`.
 - A signed single-use proof such as DPoP can't be regenerated, because the signing key lives in your app. Servers usually reject such a replay, and the editor warns you when it sees one.
 
 ## Scope: what went over the wire
@@ -316,8 +335,8 @@ netbridge shows the requests that actually left your server. Two things follow f
 - Inbound requests (browser to your server) appear only as the parent of the calls they made. One that calls nothing doesn't show up. The browser's own DevTools already covers that side.
 - Next.js Edge middleware and Edge functions don't run in Node, so netbridge can't see them.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
-- A `FormData` request body shows with a multipart boundary of netbridge's own. fetch picks its own random boundary on the wire, so only the separator lines differ.
-- Child processes that aren't Node (curl, python) are invisible.
+- Calls over Node's `http2` module, which gRPC clients use, don't show up. Neither do WebSocket messages: at most the handshake does.
+- Child processes that aren't Node (curl, python) are invisible. So is code that runs in Bun itself (`bun app.ts`), since Bun ignores `NODE_OPTIONS`; `bun run dev` is fine when the script starts a Node tool.
 
 ## Development
 
@@ -328,7 +347,7 @@ pnpm test       # node:test suites against the built CLI (no network needed)
 pnpm lint       # Biome
 ```
 
-`node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, undici and real clients (axios, got, ky, node-fetch), request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
+`node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
 
 ## License
 

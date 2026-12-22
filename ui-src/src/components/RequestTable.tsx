@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { InboundKind } from '../../../src/protocol';
-import { cutNote, fmtBytes, fmtWaited, messageOf, queryOf, timingTitle } from '../lib';
+import { statusClassOf } from '../filter';
+import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, pathOf, queryOf, timingTitle } from '../lib';
 import type { Row, Tree } from '../tree';
+import type { Connection } from '../useRequests';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
 import { MockTag } from './MockTag';
@@ -13,9 +15,18 @@ const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,})$/i;
 
 // Name first, like the DevTools Network tab: the last path segment is what
 // tells requests apart, so a narrow column truncates the host, not the name.
-export function UrlCell({ url, gql }: { url: string; gql?: string[] }) {
+export function UrlCell({ url, gql, inbound }: { url: string; gql?: string[]; inbound?: boolean }) {
   try {
     const u = new URL(url);
+    if (inbound) {
+      // The app's own routes: the whole path tells them apart, and `/` is one too.
+      return (
+        <>
+          <span className="name">{pathOf(url)}</span>
+          <span className="host">{u.host}</span>
+        </>
+      );
+    }
     if (gql?.length) {
       // GraphQL: every operation shares the url, so its name leads.
       const [type, ...name] = gql[0].split(' ');
@@ -73,6 +84,41 @@ function ActionCell({ r }: { r: CapturedRequest }) {
   );
 }
 
+export const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
+
+/** An inbound request, and when it or its last call ended. */
+interface Span {
+  parent: CapturedRequest;
+  end: number;
+}
+
+/**
+ * When a call ran within the request that made it, as a bar: calls that
+ * waited on each other step down, parallel ones line up, as in the
+ * request's waterfall. Rows outside a request have none.
+ */
+function Timeline({ r, parent, spanEnd, now }: { r: CapturedRequest; parent: CapturedRequest; spanEnd: number; now: number }) {
+  const from = startedAt(parent);
+  const width = spanEnd - from || 1;
+  const start = startedAt(r);
+  const end = r.state === 'pending' ? now : start + (r.durationMs ?? 0);
+  const left = Math.max(0, Math.min(100, ((start - from) / width) * 100));
+  const cls = statusClassOf(r);
+  const into = Math.max(0, Math.round(start - from));
+  const title =
+    r === parent
+      ? `${r.method} ${pathOf(r.url)} and its calls: ${fmtMs(width)}`
+      : `starts ${fmtMs(into)} into ${parent.method} ${pathOf(parent.url)}`;
+  return (
+    <span className="tl" title={title}>
+      <span
+        className={`wf-bar ${BAR_CLASS[cls ?? ''] ?? 'pending'}${r === parent ? ' parent' : ''}`}
+        style={{ left: `${left}%`, width: `max(2px, ${Math.min(100 - left, ((end - start) / width) * 100)}%)` }}
+      />
+    </span>
+  );
+}
+
 /** Row height in px; every row is one line (see `tbody tr` in styles.css). */
 const ROW_HEIGHT = 24;
 /** Rows rendered beyond the viewport on each side, so fast scrolls don't flash. */
@@ -82,7 +128,7 @@ const OVERSCAN = 20;
 function Spacer({ height }: { height: number }) {
   return (
     <tr className="spacer" style={{ height }} aria-hidden>
-      <td colSpan={7} />
+      <td colSpan={8} />
     </tr>
   );
 }
@@ -92,22 +138,185 @@ function Waited({ ms }: { ms: number }) {
   return ms < 1000 ? null : <span className="pending">{fmtWaited(ms)}</span>;
 }
 
+/** Up to this many calls made outside a request (at startup, say) are followed by a line on where the rest go. */
+const FIRST_RUN_ROWS = 50;
+
+/** What the list says before the first request: how to get one, and what to check when none comes. */
+function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls: boolean; onHelp: () => void }) {
+  // Calls came in, so the setup works; a script or a worker never answers a request at all.
+  if (calls)
+    return (
+      <p id="outside" role="status">
+        these ran outside any request: open a page or an API route of your app, and its calls show up under it
+      </p>
+    );
+  if (connection === 'lost')
+    return (
+      <div id="empty" role="status">
+        <p className="empty-lead">not connected to netbridge</p>
+        <p>
+          start your app through it, e.g. <code>npx netbridge -- next dev</code>, and this page picks it up
+        </p>
+      </div>
+    );
+  return (
+    <div id="empty" role="status">
+      <p className="empty-lead">
+        <span className="pending">●</span> waiting for your server's first request
+      </p>
+      <ol className="empty-steps">
+        <li>open a page of your app, or call one of its API routes</li>
+        <li>each request it answers shows up here, with the calls its server made for it underneath</li>
+      </ol>
+      <p className="empty-head">nothing after a page load?</p>
+      <ul className="empty-checks">
+        <li>
+          the app has to run under netbridge: <code>npx netbridge -- &lt;your dev command&gt;</code>
+        </li>
+        <li>only the server's calls show here; the browser's own are in its DevTools</li>
+      </ul>
+      <button type="button" className="linkbtn" onClick={onHelp}>
+        keys and filter syntax (?)
+      </button>
+    </div>
+  );
+}
+
+interface RowProps {
+  r: CapturedRequest;
+  /** Entries change in place: a new number is what draws the row again. */
+  rev: number;
+  depth: 0 | 1;
+  selected: boolean;
+  collapsed: boolean;
+  /** How many calls an inbound request made. */
+  calls?: number;
+  repeats?: number;
+  /** The request whose time the bar is drawn in, and when that ended. */
+  parent?: CapturedRequest;
+  spanEnd: number;
+  /** The current time, for a row that still waits; 0 for the others. */
+  now: number;
+  onSelect: (id: string) => void;
+  onToggleCollapsed: (id: string) => void;
+}
+
+/** One row. Moving the selection or a new call leaves the others alone. */
+const RequestRow = memo(function RequestRow({
+  r,
+  depth,
+  selected,
+  collapsed,
+  calls,
+  repeats,
+  parent,
+  spanEnd,
+  now,
+  onSelect,
+  onToggleCollapsed,
+}: RowProps) {
+  const inbound = r.source === 'inbound';
+  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : ''].filter(Boolean).join(' ');
+  return (
+    <tr className={cls} onClick={() => onSelect(r.id)}>
+      <td className="seq c-seq">{r.seq}</td>
+      <td className={`method c-method ${r.method}`}>{r.method}</td>
+      <td className="url" title={r.url}>
+        {inbound && (
+          <button
+            type="button"
+            className="caret"
+            aria-label={collapsed ? 'show calls' : 'hide calls'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapsed(r.id);
+            }}
+          >
+            {collapsed ? '▸' : '▾'}
+          </button>
+        )}
+        {r.kind && (
+          <span className={`tag kind ${r.kind}`} title={KIND_TITLE[r.kind]}>
+            {r.kind === 'navigation' ? 'nav' : r.kind}
+          </span>
+        )}
+        <MockTag r={r} />
+        {r.gqlErrors && (
+          <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
+            {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
+          </span>
+        )}
+        {repeats && (
+          <span className="tag dup" title={`the same call ran ${repeats} times for this request`}>
+            ×{repeats}
+          </span>
+        )}
+        {calls != null && (
+          <span className="tag calls" title="outbound calls made while handling this request">
+            {calls} call{calls === 1 ? '' : 's'}
+          </span>
+        )}
+        {r.hops && (
+          <span className="tag hops" title={r.hops.map((h) => `${h.status ?? '…'} ${h.method} ${h.url}`).join('\n')}>
+            redirected
+          </span>
+        )}
+        {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} inbound={inbound} />}
+      </td>
+      <td>
+        <StatusBadge r={r} />
+      </td>
+      <td className="c-time" title={timingTitle(r)}>
+        {r.durationMs != null ? fmtMs(r.durationMs) : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
+      </td>
+      <td className="c-wf">{parent && <Timeline r={r} parent={parent} spanEnd={spanEnd} now={now} />}</td>
+      <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
+        {r.size == null ? '' : fmtBytes(r.size)}
+      </td>
+      <td className="src c-via">
+        {r.source || ''}
+        {r.pid ? <span title="pid"> #{r.pid}</span> : null}
+      </td>
+    </tr>
+  );
+});
+
 interface Props {
   rows: Row[];
   total: number;
   tree: Tree;
+  /** Every entry by id, to find the request a call was made for. */
+  byId: ReadonlyMap<string, CapturedRequest>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
+  connection: Connection;
+  /** Whether any inbound request was captured: before one, a line under the rows says where its calls will be. */
+  answered: boolean;
+  onClearFilter: () => void;
+  onHelp: () => void;
 }
 
 /**
  * The request list. Only the rows in view (plus OVERSCAN) are in the DOM, so
  * a full buffer of thousands of requests scrolls and updates like a short one.
  */
-export function RequestTable({ rows, total, tree, selectedId, onSelect, collapsed, onToggleCollapsed }: Props) {
-  const listRef = useRef<HTMLDivElement>(null);
+export function RequestTable({
+  rows,
+  total,
+  tree,
+  byId,
+  selectedId,
+  onSelect,
+  collapsed,
+  onToggleCollapsed,
+  connection,
+  answered,
+  onClearFilter,
+  onHelp,
+}: Props) {
+  const listRef = useRef<HTMLElement>(null);
   const stickRef = useRef(true);
   const [view, setView] = useState({ top: 0, height: 800 });
   /** The rows in view, and how far the first one is scrolled out of it. */
@@ -180,10 +389,32 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
   const drawn = rows.slice(start, end);
   const now = useNow(drawn.some(({ r }) => r.state === 'pending'));
 
+  // The span of each request whose rows are drawn, worked out once per render.
+  const spans = new Map<string, Span | undefined>();
+  const spanOf = (r: CapturedRequest): Span | undefined => {
+    const id = r.source === 'inbound' ? r.id : r.parentId;
+    if (!id) return undefined;
+    if (spans.has(id)) return spans.get(id);
+    const calls = tree.children.get(id);
+    const parent = r.source === 'inbound' ? r : byId.get(id);
+    let span: Span | undefined;
+    if (parent && calls?.length) {
+      const endOf = (c: CapturedRequest) => (c.state === 'pending' ? now : startedAt(c) + (c.durationMs ?? 0));
+      let end = endOf(parent);
+      for (const c of calls) end = Math.max(end, endOf(c));
+      span = { parent, end };
+    }
+    spans.set(id, span);
+    return span;
+  };
+
   return (
-    <div
+    <section
       id="list"
       ref={listRef}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take focus for the keyboard to scroll it
+      tabIndex={0}
+      aria-label="requests: ↑ ↓ to move, ? for all keys"
       onScroll={() => {
         const el = listRef.current;
         if (!el) return;
@@ -199,6 +430,7 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
             <th>name</th>
             <th>status</th>
             <th className="c-time">time</th>
+            <th className="c-wf">timeline</th>
             <th className="c-size">size</th>
             <th className="c-via">via</th>
           </tr>
@@ -206,91 +438,39 @@ export function RequestTable({ rows, total, tree, selectedId, onSelect, collapse
         <tbody>
           {start > 0 && <Spacer height={start * ROW_HEIGHT} />}
           {drawn.map(({ r, depth }) => {
-            const inbound = r.source === 'inbound';
-            const calls = inbound ? tree.children.get(r.id) : undefined;
-            const repeats = tree.repeats.get(r.id);
-            const cls = [r.id === selectedId ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : '']
-              .filter(Boolean)
-              .join(' ');
+            const span = spanOf(r);
             return (
-              <tr key={r.id} className={cls} onClick={() => onSelect(r.id)}>
-                <td className="seq c-seq">{r.seq}</td>
-                <td className={`method c-method ${r.method}`}>{r.method}</td>
-                <td className="url" title={r.url}>
-                  {inbound && (
-                    <button
-                      type="button"
-                      className="caret"
-                      aria-label={collapsed.has(r.id) ? 'show calls' : 'hide calls'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleCollapsed(r.id);
-                      }}
-                    >
-                      {collapsed.has(r.id) ? '▸' : '▾'}
-                    </button>
-                  )}
-                  {r.kind && (
-                    <span className={`tag kind ${r.kind}`} title={KIND_TITLE[r.kind]}>
-                      {r.kind === 'navigation' ? 'nav' : r.kind}
-                    </span>
-                  )}
-                  <MockTag r={r} />
-                  {r.gqlErrors && (
-                    <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
-                      {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {repeats && (
-                    <span className="tag dup" title={`the same call ran ${repeats} times for this request`}>
-                      ×{repeats}
-                    </span>
-                  )}
-                  {calls && (
-                    <span className="tag calls" title="outbound calls made while handling this request">
-                      {calls.length} call{calls.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {r.hops && (
-                    <span className="tag hops" title={r.hops.map((h) => `${h.status ?? '…'} ${h.method} ${h.url}`).join('\n')}>
-                      redirected
-                    </span>
-                  )}
-                  {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} />}
-                </td>
-                <td>
-                  <StatusBadge r={r} />
-                </td>
-                <td className="c-time" title={timingTitle(r)}>
-                  {r.durationMs != null ? `${r.durationMs} ms` : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
-                </td>
-                <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
-                  {r.size == null ? '' : fmtBytes(r.size)}
-                </td>
-                <td className="src c-via">
-                  {r.source || ''}
-                  {r.pid ? <span title="pid"> #{r.pid}</span> : null}
-                </td>
-              </tr>
+              <RequestRow
+                key={r.id}
+                r={r}
+                rev={r.rev}
+                depth={depth}
+                selected={r.id === selectedId}
+                collapsed={collapsed.has(r.id)}
+                calls={r.source === 'inbound' ? tree.children.get(r.id)?.length : undefined}
+                repeats={tree.repeats.get(r.id)}
+                parent={span?.parent}
+                spanEnd={span?.end ?? 0}
+                now={r.state === 'pending' ? now : 0}
+                onSelect={onSelect}
+                onToggleCollapsed={onToggleCollapsed}
+              />
             );
           })}
           {end < rows.length && <Spacer height={(rows.length - end) * ROW_HEIGHT} />}
         </tbody>
       </table>
-      {total === 0 && (
-        <div id="empty">
-          waiting for server-side requests…
-          <br />
-          traffic from fetch, ky, axios, got &amp; co. appears here live
-        </div>
+      {(total === 0 || (!answered && rows.length > 0 && total < FIRST_RUN_ROWS)) && (
+        <FirstRun connection={connection} calls={total > 0} onHelp={onHelp} />
       )}
       {total > 0 && rows.length === 0 && (
-        <div id="empty">
-          no requests match the filter
-          <br />
-          {total} hidden
+        <div id="empty" role="status">
+          <p>no requests match the filter: {total} hidden</p>
+          <button type="button" onClick={onClearFilter}>
+            show them all
+          </button>
         </div>
       )}
-    </div>
+    </section>
   );
 }

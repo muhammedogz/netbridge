@@ -1,3 +1,4 @@
+import { Download } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ExportKind } from '../lib';
 import type { CapturedRequest } from '../types';
@@ -60,12 +61,14 @@ export function ExportMenu({
         title="download all captured requests as JSON"
         onClick={() => run('json', all)}
       >
-        export
+        <Download aria-hidden />
+        <span className="lbl">export</span>
       </button>
       <button
         type="button"
         className="copymenu-caret"
         title="export format options"
+        aria-label="export format options"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}

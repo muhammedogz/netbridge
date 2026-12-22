@@ -56,19 +56,19 @@ netbridge --keep-open -- node import.js   # a script: keep the UI up after it en
 
 ## The UI
 
-The table lists each call with its method, url, status, time, size and the process that made it. It follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
+The table lists each call with its method, url, status, time, size and the process that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
 
-Click a row to read headers and bodies. Every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following, `/` jumps to the filter box, and `Esc` closes the pane.
+Click a row to read headers and bodies. JSON is coloured and folds, and every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following, `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
 
 **Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The chips below the box narrow the list by method, status and source, the `time` boxes by duration. [Filtering](#filtering) has the whole syntax.
 
-**Copy request.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
+**Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
 
 **Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. With a filter on, the menu also offers only the rows shown.
 
 **Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to filter the list to it. Replays and calls a mock rule answered don't count.
 
-**Mocks** and **mcp / api** have sections of their own: [Mocking backends](#mocking-backends) and [For AI agents](#for-ai-agents). The settings menu switches between the grouped and the flat list.
+**Mocks** and **AI agent** have sections of their own: [Mocking backends](#mocking-backends) and [For AI agents](#for-ai-agents). The settings menu switches between the grouped and the flat list.
 
 netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. If a script is over before you get to open the UI, add `--keep-open`, and netbridge stays up until you press Ctrl+C.
 
@@ -83,7 +83,7 @@ netbridge knows which request your server was handling when it made a call. The 
            orders      api.example.com/v1/    200   300 ms   http
 ```
 
-Click the header row and its **Calls** tab draws a waterfall of everything the request called. It counts two things:
+Click the header row and its **Calls** tab draws a waterfall of everything the request called, with the step each call ran in. It counts two things:
 
 - **Sequential steps.** Calls that overlap in time form one step. Five calls in five steps waited for each other, the classic Server Component waterfall. Five calls in one step ran in parallel.
 - **Repeated calls**, marked `×2`. The same method, url and body went out more than once for one request, usually because a `cache()` is missing. The body counts, so different GraphQL queries to one endpoint are not repeats.
@@ -299,7 +299,7 @@ claude mcp add netbridge -- npx -y netbridge mcp
 
 It finds the running collector on ports 4499 to 4518. With several running, it takes the one started in the agent's directory or closest to it, and names the others. The tools that change something (`resend_request`, `clear_requests`, `set_mock`, `delete_mock`) don't touch an app from an unrelated directory unless the agent passes its `port`. Set `NETBRIDGE_PORT` in its environment to pin one. It speaks the 2026-07-28 version of MCP as well as the older ones.
 
-**The briefing.** The **mcp / api** button in the header, also under "connect an agent" in the settings menu, has the MCP command for Claude Code and a config block for Cursor, Claude Desktop and other clients. Its **copy briefing** button is for agents without MCP. It copies a short text that lists the endpoints below, with a curl example, and explains how to read an entry. Paste it into the chat and the agent can read your traffic on its own.
+**The briefing.** The **AI agent** button in the header, also under "connect an agent" in the settings menu, has the MCP command for Claude Code and a config block for Cursor, Claude Desktop and other clients. Its **copy briefing** button is for agents without MCP. It copies a short text that lists the endpoints below, with a curl example, and explains how to read an entry. Paste it into the chat and the agent can read your traffic on its own.
 
 **The AI prompt.** "AI prompt" in a request's copy menu copies the whole call with a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
 

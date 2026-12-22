@@ -15,21 +15,32 @@ const STATUS_ITEMS: { value: StatusClass; cls: string }[] = [
 const BASE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const SOURCES = ['fetch', 'http', 'undici', 'inbound', 'replay'];
 
+const SOURCE_TITLE: Record<string, string> = {
+  fetch: 'calls made with fetch',
+  http: 'calls made with node:http and the clients on it (axios, got, …)',
+  undici: 'calls made with undici directly',
+  inbound: 'the requests your app answered',
+  replay: 'calls resent from here',
+};
+
 function Chip({
   label,
   on,
   cls,
+  title,
   onToggle,
 }: {
   label: string;
   on: boolean;
   cls?: string;
+  title?: string;
   onToggle: () => void;
 }) {
   return (
     <button
       type="button"
       className={`chip${on ? ` on${cls ? ` ${cls}` : ''}` : ''}`}
+      title={title}
       aria-pressed={on}
       onClick={onToggle}
     >
@@ -107,6 +118,13 @@ export function FilterBar({
     return [...BASE_METHODS, ...[...extra].sort()];
   }, [requests, methods]);
 
+  // Only the sources there is something to pick from, and any picked one.
+  const sourceChips = useMemo(() => {
+    const seen = new Set<string>(sources);
+    for (const r of requests) if (r.source) seen.add(r.source);
+    return SOURCES.filter((s) => seen.has(s));
+  }, [requests, sources]);
+
   // Unparseable text, or min above max, is flagged and ignored by the filter.
   const minMs = parseDurationMs(durMin);
   const maxMs = parseDurationMs(durMax);
@@ -117,21 +135,29 @@ export function FilterBar({
   const anyActive = methods.size + statuses.size + sources.size > 0 || !!durMin.trim() || !!durMax.trim();
 
   return (
-    <div id="filterbar">
-      {methodChips.map((m) => (
-        <Chip key={m} label={m} cls={m} on={methods.has(m)} onToggle={() => onToggleMethod(m)} />
-      ))}
-      <span className="chip-sep" />
-      {STATUS_ITEMS.map(({ value, cls }) => (
-        <Chip key={value} label={value} cls={cls} on={statuses.has(value)} onToggle={() => onToggleStatus(value)} />
-      ))}
-      <span className="chip-sep" />
-      {SOURCES.map((s) => (
-        <Chip key={s} label={s} on={sources.has(s)} onToggle={() => onToggleSource(s)} />
-      ))}
-      <span className="chip-sep" />
-      <span className="dur">
-        time
+    <fieldset id="filterbar" aria-label="quick filters">
+      <fieldset className="chip-group">
+        <legend className="chip-label">status</legend>
+        {STATUS_ITEMS.map(({ value, cls }) => (
+          <Chip key={value} label={value} cls={cls} on={statuses.has(value)} onToggle={() => onToggleStatus(value)} />
+        ))}
+      </fieldset>
+      <fieldset className="chip-group">
+        <legend className="chip-label">method</legend>
+        {methodChips.map((m) => (
+          <Chip key={m} label={m} cls={m} on={methods.has(m)} onToggle={() => onToggleMethod(m)} />
+        ))}
+      </fieldset>
+      {(sourceChips.length > 1 || sources.size > 0) && (
+        <fieldset className="chip-group">
+          <legend className="chip-label">via</legend>
+          {sourceChips.map((s) => (
+            <Chip key={s} label={s} title={SOURCE_TITLE[s]} on={sources.has(s)} onToggle={() => onToggleSource(s)} />
+          ))}
+        </fieldset>
+      )}
+      <fieldset className="chip-group dur">
+        <legend className="chip-label">time</legend>
         <DurationInput
           value={durMin}
           bad={minBad}
@@ -147,12 +173,12 @@ export function FilterBar({
           title="at most this long, e.g. 500, 500ms, 1.5s"
           onChange={onDurMax}
         />
-      </span>
+      </fieldset>
       {anyActive && (
         <button type="button" className="chip reset" onClick={onClear}>
           ✕ reset
         </button>
       )}
-    </div>
+    </fieldset>
   );
 }

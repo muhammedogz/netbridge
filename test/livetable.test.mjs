@@ -31,6 +31,16 @@ describe('LiveTable', () => {
     assert.deepEqual(seqs(t), ['a:1', 'b:2', 'c:3', 'd:4']);
   });
 
+  it('counts the changes to an entry: the list draws a row again when it goes up', () => {
+    const t = new LiveTable();
+    t.event(event('a', 'start'));
+    const [r] = t.rows();
+    const first = r.rev;
+    t.event(event('a', 'end', { status: 200, durationMs: 5 }));
+    assert.equal(t.rows()[0], r);
+    assert.ok(r.rev > first);
+  });
+
   it('keeps row numbers over a reconnect to the same netbridge', () => {
     const t = new LiveTable();
     t.opened();

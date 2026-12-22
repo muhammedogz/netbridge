@@ -1,7 +1,7 @@
 /**
  * CLI behavior: --exclude reaching the UI config, option validation, port
- * collision handling, exit status, signal forwarding, preload install, and the
- * project's own commands.
+ * collision handling, exit status, signal forwarding, preload install, the
+ * project's own commands and `netbridge init`.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -221,5 +221,50 @@ describe('commands of the project', { skip: process.platform === 'win32' }, () =
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('netbridge init', () => {
+  let root;
+  before(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-init-'));
+  });
+  after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  /** Run it on a package.json; resolves with the file it leaves and what it says. */
+  function init(name, text, files = {}) {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), text);
+    for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), content);
+    const r = spawnSync(process.execPath, [CLI, 'init'], { cwd: dir, encoding: 'utf8' });
+    return { ...r, dir, text: fs.readFileSync(path.join(dir, 'package.json'), 'utf8') };
+  }
+
+  it('adds one line, and leaves the rest of package.json as it is written', () => {
+    const before = '{\n    "name": "shop",\n    "files": ["a", "b"],\n    "scripts": {\n        "dev": "next dev",\n        "test": "x"\n    }\n}';
+    const { status, text, stdout } = init('npm', before);
+    assert.equal(status, 0);
+    assert.equal(text, before.replace('"next dev",', '"next dev",\n        "dev:netbridge": "netbridge -- npm run dev",'));
+    assert.match(stdout, /npm install -D netbridge/);
+    assert.match(init('npm', text).stdout, /already exists/);
+  });
+
+  it("uses the workspace's package manager", () => {
+    init('mono', '{"private":true}', { 'pnpm-lock.yaml': '' });
+    const { text, stdout } = init(path.join('mono', 'web'), '{"scripts":{"dev":"vite"},"dependencies":{"netbridge":"*"}}\n');
+    assert.equal(JSON.parse(text).scripts['dev:netbridge'], 'netbridge -- pnpm run dev');
+    assert.ok(text.endsWith('\n'));
+    assert.doesNotMatch(stdout, /install it/);
+    const declared = init('declared', '{"packageManager":"yarn@4.1.0","scripts":{"dev":"vite"}}', { 'package-lock.json': '{}' });
+    assert.equal(JSON.parse(declared.text).scripts['dev:netbridge'], 'netbridge -- yarn dev');
+  });
+
+  it('says what is missing', () => {
+    const none = init('no-dev', '{"scripts":{"start":"node ."}}');
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no "dev" script/);
+    assert.equal(none.text, '{"scripts":{"start":"node ."}}');
+    assert.match(init('broken', '{oops').stderr, /not valid JSON/);
   });
 });

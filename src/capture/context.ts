@@ -4,7 +4,7 @@
  * handling it can name it as its parent, with no help from the app.
  */
 import { AsyncLocalStorage } from 'async_hooks';
-import type { Hop } from '../protocol';
+import type { CodeLine, Hop } from '../protocol';
 import { now } from './clock';
 
 export interface InboundContext {
@@ -13,6 +13,8 @@ export interface InboundContext {
   open(): void;
   /** When the response closed, then pushed forward by each call made after it. */
   idleSince?: number;
+  /** Urls of the calls that went out from under the fetch of Next.js, see cached.ts. */
+  sent?: Set<string>;
 }
 
 /**
@@ -65,4 +67,49 @@ export function outsideFetch<T>(fn: () => T): T {
 
 export function currentFetch(): FetchCall | undefined {
   return inFetch.getStore();
+}
+
+/**
+ * One call of the fetch that Next.js puts over ours (see cached.ts). Ours is
+ * asked only when Next.js has no answer of its own, and by then the app's
+ * lines are gone from the stack.
+ */
+export interface CallAbove {
+  url: string;
+  stack: () => CodeLine[] | undefined;
+  /** Ours was asked, and has brought an answer. */
+  answered: boolean;
+  /** The call this one was made during, such as by a cache that is kept behind an API. */
+  during?: CallAbove;
+}
+
+const above = new AsyncLocalStorage<CallAbove>();
+
+export function newCallAbove(url: string, stack: CallAbove['stack']): CallAbove {
+  return { url, stack, answered: false, during: above.getStore() };
+}
+
+export function runAbove<T>(call: CallAbove, fn: () => T): T {
+  return above.run(call, fn);
+}
+
+/** The calls above that ours is asked for `url` by, the closest first: more than one when Next.js is wrapped twice. */
+export function callsAbove(url: string): CallAbove[] {
+  const calls: CallAbove[] = [];
+  for (let call = above.getStore(); call; call = call.during) if (call.url === url) calls.push(call);
+  return calls;
+}
+
+/** Ours has an answer for these. Next.js may give it to an equal call of the same render as well. */
+export function answered(calls: CallAbove[]): void {
+  const ctx = inbound.getStore();
+  for (const call of calls) {
+    call.answered = true;
+    if (ctx) (ctx.sent ??= new Set()).add(call.url);
+  }
+}
+
+/** Whether a call to `url` went out for the inbound request being handled. */
+export function wentOut(url: string): boolean {
+  return inbound.getStore()?.sent?.has(url) ?? false;
 }

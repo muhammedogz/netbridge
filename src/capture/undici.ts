@@ -14,6 +14,7 @@
 import * as dc from 'diagnostics_channel';
 import { processEnded, tokensInHeaders } from '../protocol';
 import type { Hop, NetbridgeEvent } from '../protocol';
+import { callSite } from './callsite';
 import { now } from './clock';
 import { currentFetch, currentParent } from './context';
 import {
@@ -114,6 +115,7 @@ function created(request: any): void {
     phase: 'start',
     ts: start,
     parentId: currentParent(),
+    stack: callSite()(),
     reqHeaders: sanitizeHeaders(headers),
     reqTokens: tokensInHeaders(headers),
     ...(state.bodyKnown ? asRequestBody(state.sent.read('', state.sentType)) : {}),

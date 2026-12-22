@@ -201,6 +201,9 @@ button.fact.link:disabled { color: var(--fg-dim); cursor: default; text-decorati
 .jlines { box-sizing: border-box; }
 .jl { height: 16px; line-height: 16px; white-space: pre; padding-right: 10px; color: var(--fg-dim); }
 .jl .fold { display: inline-block; width: 22px; height: 16px; padding: 0; border: 0; background: none; color: var(--fg-dim); font-size: 10px; line-height: 16px; text-align: center; vertical-align: top; border-radius: 3px; }
+/* Drawn, not written: text selected across the lines stays valid JSON. */
+.jl .fold[aria-expanded='true']::before { content: '▾'; }
+.jl .fold[aria-expanded='false']::before { content: '▸'; }
 .jl button.fold:hover { color: var(--accent); background: var(--bg3); }
 .j-key { color: var(--purple); }
 .j-str { color: var(--code); }

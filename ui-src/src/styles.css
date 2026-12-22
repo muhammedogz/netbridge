@@ -112,11 +112,16 @@ td.url { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; co
 td.url .host { color: var(--fg-dim); margin-left: 8px; }
 /* Columns give way as the list narrows (a wide detail pane, a small window),
    least useful first; name and status always stay. */
-@container (max-width: 820px) { .c-via { display: none; } }
+@container (max-width: 1000px) { .c-via { display: none; } }
+@container (max-width: 760px) { .c-wf { display: none; } }
 @container (max-width: 700px) { .c-seq { display: none; } }
 @container (max-width: 600px) { .c-size { display: none; } }
 @container (max-width: 500px) { .c-method { display: none; } }
 @container (max-width: 420px) { .c-time { display: none; } }
+th.c-wf, td.c-wf { width: 16%; min-width: 90px; }
+.tl { position: relative; display: block; height: 8px; background: var(--bg3); border-radius: 3px; }
+.tl .wf-bar { opacity: 0.9; }
+.tl .wf-bar.parent { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 td.seq { color: var(--fg-dim); text-align: right; width: 1%; user-select: none; }
 .method { font-weight: 600; }
 .method.GET { color: var(--accent); } .method.POST { color: var(--green); }

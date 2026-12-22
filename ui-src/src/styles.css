@@ -269,6 +269,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .mock-modes { flex-wrap: wrap; gap: 14px; align-items: center; }
 .mock-num { width: 70px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-family: var(--mono); font-size: 12px; }
 #empty { padding: 40px 24px; max-width: 560px; margin: 0 auto; color: var(--fg-dim); line-height: 1.7; }
+#outside { padding: 12px 10px; color: var(--fg-dim); }
 #empty p { margin-bottom: 10px; }
 #empty code { color: var(--fg); }
 .empty-lead { color: var(--fg); font-size: 13px; }

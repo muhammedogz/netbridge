@@ -182,6 +182,7 @@ button.fact.link:disabled { color: var(--fg-dim); cursor: default; text-decorati
 .toolbar .iconbtn, .toolbar .copymenu-main { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; }
 .toolbar svg { width: 12px; height: 12px; }
 .toolbar .end { margin-left: auto; }
+.toolbar .end:first-child { margin-left: 0; }
 .hoplist { list-style: none; color: var(--fg-dim); word-break: break-all; }
 .hoplist li::before { content: '↪ '; }
 .body-image { display: block; max-width: 100%; max-height: 240px; margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; }
@@ -223,6 +224,11 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .wf-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--fg-dim); margin-bottom: 8px; }
 .wf-summary .warn { color: var(--yellow); }
 .wf-summary .bad { color: var(--red); }
+.wf-hints { list-style: none; display: flex; flex-direction: column; gap: 4px; margin: -2px 0 10px; padding: 7px 10px; border-left: 2px solid var(--yellow); background: var(--bg); color: var(--fg-dim); font-size: 11px; line-height: 1.5; }
+.wf-hints b { color: var(--yellow); font-weight: 600; }
+.wf-hints code { color: var(--fg); }
+.wf-row.stepped { grid-template-columns: 16px minmax(0, 1.2fr) 34px minmax(80px, 1fr) 58px; }
+.wf-step { color: var(--fg-dim); text-align: right; font-size: 11px; }
 .wf-rows { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); overflow: hidden; }
 .wf-row { display: grid; grid-template-columns: minmax(0, 1.2fr) 34px minmax(80px, 1fr) 58px; align-items: center; gap: 8px; padding: 3px 8px; background: none; border: 0; border-bottom: 1px solid var(--row-border); border-radius: 0; text-align: left; width: 100%; }
 .wf-row:last-child { border-bottom: 0; }

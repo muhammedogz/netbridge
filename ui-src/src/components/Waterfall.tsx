@@ -14,6 +14,19 @@ function waitShare(c: CapturedRequest, end: number): number | null {
   return Math.min(100, (c.ttfbMs / total) * 100);
 }
 
+/** Past this many calls a page's steps are only counted, not numbered call by call. */
+const NUMBERED = 200;
+
+/**
+ * Which step each call ran in: callSteps() over the calls that started up to
+ * and including it, so the numbers always agree with the count.
+ */
+function stepNumbers(calls: readonly CapturedRequest[]): Map<string, number> | null {
+  if (calls.length > NUMBERED) return null;
+  const sorted = [...calls].sort((a, b) => startedAt(a) - startedAt(b));
+  return new Map(sorted.map((c, i) => [c.id, callSteps(sorted.slice(0, i + 1))]));
+}
+
 /**
  * The calls one inbound request made, on a shared time axis: the request
  * starts at 0 and the axis spans until it (or its last call) finished. Calls
@@ -43,6 +56,7 @@ export function Waterfall({
     return cls === 'error' || cls === '5xx' || cls === '4xx';
   }).length;
   const steps = callSteps(calls);
+  const stepOf = steps > 1 ? stepNumbers(calls) : null;
 
   return (
     <div className="waterfall">
@@ -66,12 +80,39 @@ export function Waterfall({
         {failed > 0 && <span className="bad">{failed} failed</span>}
         {parent.durationMs != null && <span>{parent.durationMs} ms total</span>}
       </div>
+      {(steps > 1 || repeated > 0) && (
+        <ul className="wf-hints">
+          {steps > 1 && (
+            <li>
+              <b>{steps} steps:</b> these calls ran one after another, each step waiting for the one before. Calls that
+              don't need each other's answer can start together, with <code>Promise.all</code>.
+            </li>
+          )}
+          {repeated > 0 && (
+            <li>
+              <b>{repeated} repeated:</b> the same call ran more than once for this request (marked ×). Make it once
+              and share the answer, with React's <code>cache()</code> or by passing it down.
+            </li>
+          )}
+        </ul>
+      )}
       <div className="wf-rows">
         {calls.map((c) => {
           const cls = statusClassOf(c);
           const repeats = tree.repeats.get(c.id);
           return (
-            <button type="button" key={c.id} className="wf-row" onClick={() => onSelect(c.id)} title={c.url}>
+            <button
+              type="button"
+              key={c.id}
+              className={`wf-row${stepOf ? ' stepped' : ''}`}
+              onClick={() => onSelect(c.id)}
+              title={c.url}
+            >
+              {stepOf && (
+                <span className="wf-step" title={`step ${stepOf.get(c.id)}`}>
+                  {stepOf.get(c.id)}
+                </span>
+              )}
               <span className="wf-name">
                 {repeats && <span className="tag dup">×{repeats}</span>}
                 <MockTag r={c} />

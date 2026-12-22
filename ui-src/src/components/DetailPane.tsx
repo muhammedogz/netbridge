@@ -299,6 +299,7 @@ export function DetailPane({
               ))}
             </ol>
           )}
+          <div className="facts-wrap">
           <div className="facts">
             <span className="fact status">
               <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && r.statusText}
@@ -340,6 +341,7 @@ export function DetailPane({
                 replay of {original ? `#${original.seq}` : 'a request no longer in the list'}
               </button>
             )}
+          </div>
           </div>
           {(repeats || r.serverAction || r.gql || r.gqlErrors || stale || r.mocked || r.cancelled) && (
             <div className="flags">

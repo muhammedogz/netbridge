@@ -71,6 +71,7 @@ if (process.platform !== 'win32') {
   await new Promise((resolve) => unix.listen(sock, resolve));
   await get({ socketPath: sock, path: '/containers/json?case=unix' });
   unix.close();
+  fs.rmSync(path.dirname(sock), { recursive: true, force: true });
 }
 
 console.log('[edge] all requests done');

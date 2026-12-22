@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { loadViewConfig } from './useFilterText';
 import './styles.css';
 
@@ -9,7 +10,19 @@ import './styles.css';
 loadViewConfig().then((config) => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App config={config} />
+      <ErrorBoundary
+        fallback={(error) => (
+          <div id="empty">
+            <span className="error">the netbridge UI ran into an error: {error.message}</span>
+            <br />
+            <button type="button" onClick={() => location.reload()}>
+              reload
+            </button>
+          </div>
+        )}
+      >
+        <App config={config} />
+      </ErrorBoundary>
     </StrictMode>
   );
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-
-export type ExportKind = 'json' | 'har';
+import type { ExportKind } from '../lib';
+import type { CapturedRequest } from '../types';
 
 const ITEMS: { kind: ExportKind; label: string }[] = [
   { kind: 'json', label: 'JSON — raw' },
@@ -11,7 +11,16 @@ const ITEMS: { kind: ExportKind; label: string }[] = [
  * Header export split button: plain click keeps the historical behavior
  * (raw JSON download), the caret opens the format menu (JSON / HAR).
  */
-export function ExportMenu({ onExport }: { onExport: (kind: ExportKind) => Promise<void> }) {
+export function ExportMenu({
+  onExport,
+  all,
+  shown,
+}: {
+  onExport: (kind: ExportKind, entries: readonly CapturedRequest[]) => void;
+  all: readonly CapturedRequest[];
+  /** What the filter lets through, when it hides something. */
+  shown: readonly CapturedRequest[] | null;
+}) {
   const [open, setOpen] = useState(false);
   const [flash, setFlash] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -35,8 +44,8 @@ export function ExportMenu({ onExport }: { onExport: (kind: ExportKind) => Promi
 
   useEffect(() => () => clearTimeout(flashTimer.current), []);
 
-  const run = async (kind: ExportKind) => {
-    await onExport(kind);
+  const run = (kind: ExportKind, entries: readonly CapturedRequest[]) => {
+    onExport(kind, entries);
     setOpen(false);
     setFlash(true);
     clearTimeout(flashTimer.current);
@@ -49,7 +58,7 @@ export function ExportMenu({ onExport }: { onExport: (kind: ExportKind) => Promi
         type="button"
         className={`copymenu-main ${flash ? 'flash' : ''}`}
         title="download all captured requests as JSON"
-        onClick={() => run('json')}
+        onClick={() => run('json', all)}
       >
         export
       </button>
@@ -66,10 +75,17 @@ export function ExportMenu({ onExport }: { onExport: (kind: ExportKind) => Promi
       {open && (
         <div className="copymenu-pop right" role="menu">
           {ITEMS.map((item) => (
-            <button type="button" key={item.kind} role="menuitem" onClick={() => run(item.kind)}>
+            <button type="button" key={item.kind} role="menuitem" onClick={() => run(item.kind, all)}>
               {item.label}
             </button>
           ))}
+          {shown && <div className="copymenu-div" />}
+          {shown &&
+            ITEMS.map((item) => (
+              <button type="button" key={item.kind} role="menuitem" onClick={() => run(item.kind, shown)}>
+                {item.label}, only the {shown.length} shown
+              </button>
+            ))}
         </div>
       )}
     </span>

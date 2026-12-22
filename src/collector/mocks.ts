@@ -5,26 +5,77 @@
  */
 import * as fs from 'fs';
 import type * as http from 'http';
+import { mockedBody } from '../charset';
+import { losslessJson } from '../json';
 import { normalizeMockRule, normalizeMockRules } from '../protocol';
 import type { MockRule } from '../protocol';
+import { say } from '../say';
+
+/** How often the --mocks file is read again, to pick up edits. */
+const WATCH_MS = 1000;
+
+/**
+ * A rule as written to the file. A JSON body goes in as JSON, the way one
+ * would write it by hand, unless that would change more than its whitespace.
+ */
+function forFile(rule: MockRule): unknown {
+  const { response } = rule;
+  if (!response?.body || response.bodyEncoding || !/\bjson\b/i.test(String(response.headers?.['content-type']))) return rule;
+  const value = losslessJson(response.body);
+  return value && typeof value === 'object' ? { ...rule, response: { ...response, body: value } } : rule;
+}
 
 export class MockStore {
   private rules: MockRule[] = [];
+  /** What the file held when it was last read or written. */
+  private saved: string | undefined;
   private streams = new Set<http.ServerResponse>();
   private listeners: ((rules: MockRule[]) => void)[] = [];
 
   /** Loads `file` when it exists; throws a readable error when it is invalid. */
   constructor(private readonly file?: string) {
-    if (!file || !fs.existsSync(file)) return;
+    const error = this.reload();
+    if (error) throw new Error(error);
+  }
+
+  /** Apply edits made to the file from now on. */
+  watch(): void {
+    if (!this.file) return;
+    let reported: string | undefined;
+    // Compares the text: a watcher takes a moment to start, and misses what
+    // is written meanwhile.
+    const timer = setInterval(() => {
+      const before = this.rules;
+      const error = this.reload();
+      if (error && error !== reported) say(`[netbridge] ${error}`);
+      reported = error;
+      if (this.rules !== before) this.publish();
+    }, WATCH_MS);
+    timer.unref();
+  }
+
+  /** Take over the file's rules if someone else changed it. Returns what is wrong with it. */
+  private reload(): string | undefined {
+    const { file } = this;
+    if (!file) return undefined;
+    let text: string;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : `can't read ${file}: ${(err as Error).message}`;
+    }
+    if (text === this.saved) return undefined;
     let raw: unknown;
     try {
-      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      raw = JSON.parse(text);
     } catch (err) {
-      throw new Error(`mocks file ${file} is not valid JSON: ${(err as Error).message}`);
+      return `mocks file ${file} is not valid JSON: ${(err as Error).message}`;
     }
     const rules = normalizeMockRules(raw);
-    if (typeof rules === 'string') throw new Error(`mocks file ${file}: ${rules}`);
+    if (typeof rules === 'string') return `mocks file ${file}: ${rules}`;
+    this.saved = text;
     this.rules = rules;
+    return undefined;
   }
 
   list(): MockRule[] {
@@ -40,9 +91,14 @@ export class MockStore {
     this.listeners.push(listener);
   }
 
+  // Every change starts from the file as it is now, so that saving never
+  // undoes an edit made there; one that broke the file has to be fixed first.
+
   replace(raw: unknown): MockRule[] | string {
     const rules = normalizeMockRules(raw);
     if (typeof rules === 'string') return rules;
+    const error = this.reload();
+    if (error) return error;
     this.rules = rules;
     this.changed();
     return rules;
@@ -50,6 +106,8 @@ export class MockStore {
 
   /** Add a rule, or replace the one with the same id. */
   upsert(raw: unknown): MockRule | string {
+    const error = this.reload();
+    if (error) return error;
     const rule = normalizeMockRule(raw, this.freshId());
     if (typeof rule === 'string') return rule;
     const idx = this.rules.findIndex((r) => r.id === rule.id);
@@ -58,7 +116,10 @@ export class MockStore {
     return rule;
   }
 
-  remove(id: string): boolean {
+  /** False when there is no such rule; a string is an error. */
+  remove(id: string): boolean | string {
+    const error = this.reload();
+    if (error) return error;
     const next = this.rules.filter((r) => r.id !== id);
     if (next.length === this.rules.length) return false;
     this.rules = next;
@@ -75,11 +136,18 @@ export class MockStore {
   private changed(): void {
     if (this.file) {
       try {
-        fs.writeFileSync(this.file, `${JSON.stringify(this.rules, null, 2)}\n`);
+        const text = `${JSON.stringify(this.rules.map(forFile), null, 2)}\n`;
+        fs.writeFileSync(this.file, text);
+        this.saved = text;
       } catch (err) {
-        console.error(`[netbridge] could not save mocks to ${this.file}:`, (err as Error).message);
+        say(`[netbridge] could not save mocks to ${this.file}: ${(err as Error).message}`);
       }
     }
+    this.publish();
+  }
+
+  /** Tell the app's processes and the UI. */
+  private publish(): void {
     const line = `${JSON.stringify(this.rules)}\n`;
     for (const res of this.streams) {
       try {
@@ -107,40 +175,38 @@ export class MockStore {
    * rule's error after the delay.
    */
   serve(id: string, req: http.IncomingMessage, res: http.ServerResponse): void {
-    req.resume();
     const rule = this.get(id);
+    let timer: NodeJS.Timeout | undefined;
+    res.on('close', () => clearTimeout(timer));
     if (rule?.fail) {
+      req.resume();
       // Safety net in case the app process never cuts the call.
-      const t = setTimeout(() => res.destroy(), (rule.delayMs ?? 0) + 30_000);
-      res.on('close', () => clearTimeout(t));
+      timer = setTimeout(() => res.destroy(), (rule.delayMs ?? 0) + 30_000);
       return;
     }
     const response = rule?.response;
-    if (!response) {
-      res.writeHead(502, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: `netbridge mock rule ${id} no longer exists` }));
-      return;
-    }
     const send = () => {
       if (res.destroyed) return;
+      if (!response) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: `netbridge mock rule ${id} no longer exists` }));
+        return;
+      }
       try {
-        const body =
-          response.body == null
-            ? undefined
-            : Buffer.from(response.body, response.bodyEncoding === 'base64' ? 'base64' : 'utf8');
-        res.writeHead(response.status, response.headers ?? {});
-        res.end(body);
+        const { bytes, headers } = mockedBody(response);
+        res.writeHead(response.status, headers);
+        res.end(bytes);
       } catch {
         // A rule that Node can't send (it runs inside a timer here, where a
         // throw would take the collector down): cut the call instead.
         res.destroy();
       }
     };
-    if (!rule.delayMs) {
-      send();
-      return;
-    }
-    const t = setTimeout(send, rule.delayMs);
-    res.on('close', () => clearTimeout(t));
+    // Not before the request is all there: an answer ends the connection, and
+    // a client that is still uploading takes that for a failure.
+    req.resume().on('end', () => {
+      if (rule?.delayMs) timer = setTimeout(send, rule.delayMs);
+      else send();
+    });
   }
 }

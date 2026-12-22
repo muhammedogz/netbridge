@@ -14,13 +14,13 @@ export interface Tree {
 
 // The tree is rebuilt on every published frame. Entries are updated in place,
 // so a key is reused while the method, url and body it was made from stand.
-const keys = new WeakMap<CapturedRequest, { method: string; url: string; body?: string; key: string }>();
+const keys = new WeakMap<CapturedRequest, { method: string; url: string; body?: string; size?: number; key: string }>();
 
 function cachedKey(r: CapturedRequest): string {
   const hit = keys.get(r);
-  if (hit && hit.body === r.reqBody && hit.url === r.url && hit.method === r.method) return hit.key;
+  if (hit && hit.body === r.reqBody && hit.size === r.reqBodySize && hit.url === r.url && hit.method === r.method) return hit.key;
   const key = callKey(r);
-  keys.set(r, { method: r.method, url: r.url, body: r.reqBody, key });
+  keys.set(r, { method: r.method, url: r.url, body: r.reqBody, size: r.reqBodySize, key });
   return key;
 }
 
@@ -65,20 +65,15 @@ export interface Row {
 /**
  * Rows in arrival order. Grouped, each inbound request is followed by its
  * calls (unless collapsed); a call whose request is filtered out stays at
- * its own place. Flat, every entry is a row of its own; `showInbound: false`
- * leaves out the inbound requests themselves.
+ * its own place. Flat, every entry is a row of its own.
  */
 export function toRows(
   filtered: readonly CapturedRequest[],
   tree: Tree,
   grouped: boolean,
-  collapsed: ReadonlySet<string>,
-  showInbound = true
+  collapsed: ReadonlySet<string>
 ): Row[] {
-  if (!grouped) {
-    const list = showInbound ? filtered : filtered.filter((r) => r.source !== 'inbound');
-    return list.map((r) => ({ r, depth: 0 }));
-  }
+  if (!grouped) return filtered.map((r) => ({ r, depth: 0 }));
   const visible = new Set(filtered.map((r) => r.id));
   const rows: Row[] = [];
   for (const r of filtered) {

@@ -77,25 +77,39 @@ export function drained(res: http.ServerResponse): Promise<void> {
   });
 }
 
+/** Longest stretch of work on one answer while other requests wait, in ms. */
+const MAX_TURN_MS = 25;
+
 /**
  * Write a JSON array one item at a time, waiting for the socket to drain.
  * One JSON.stringify over the whole table can pass V8's maximum string
  * length (~512M chars) and throw; this never builds more than one item. An
- * item that cannot be serialized is skipped.
+ * item that cannot be serialized is skipped. `view` is what to write of an
+ * item, worked out as its turn comes: with a table full of large bodies all
+ * of them together take seconds, and calls keep coming in meanwhile.
  */
-export async function streamJsonArray(res: http.ServerResponse, items: readonly unknown[]): Promise<void> {
+export async function streamJsonArray<T>(
+  res: http.ServerResponse,
+  items: readonly T[],
+  view: (item: T) => unknown = (item) => item
+): Promise<void> {
   res.writeHead(200, { 'content-type': 'application/json' });
   let sep = '[';
+  let turn = Date.now();
   for (const item of items) {
     let json: string;
     try {
-      json = JSON.stringify(item);
+      json = JSON.stringify(view(item));
     } catch {
       continue;
     }
-    if (!res.write(sep + json)) await drained(res);
-    if (res.destroyed) return;
+    const full = !res.write(sep + json);
     sep = ',';
+    if (full) await drained(res);
+    else if (Date.now() - turn > MAX_TURN_MS) await new Promise(setImmediate);
+    else continue;
+    if (res.destroyed) return;
+    turn = Date.now();
   }
   res.end(sep === '[' ? '[]' : ']');
 }

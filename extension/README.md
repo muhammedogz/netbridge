@@ -5,7 +5,7 @@ your server-side network traffic right next to the browser's own Network tab —
 client and server requests in one window.
 
 It contains no capture logic: the panel auto-discovers a running netbridge
-collector on localhost (ports 4499–4510, or a manual port) and embeds its UI.
+collector on localhost (ports 4499–4518, or a manual port) and embeds its UI.
 Stop/restart your dev process freely — the panel reconnects automatically.
 
 With several apps running through netbridge at once, the panel shows the

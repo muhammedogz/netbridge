@@ -1,0 +1,19 @@
+/** Size limits, from the environment. Shared by the app processes and the collector. */
+
+const MB = 1024 * 1024;
+const UNITS: Record<string, number> = { k: 1024, m: MB, g: 1024 * MB };
+
+/** A size in bytes, plain or with a unit (`512KB`, `2MB`); undefined for anything else. */
+export function parseBytes(value: string | undefined): number | undefined {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(?:([kmg])i?b?|b)?\s*$/i.exec(value ?? '');
+  return m ? Math.floor(Number(m[1]) * (UNITS[m[2]?.toLowerCase()] ?? 1)) : undefined;
+}
+
+/** Body bytes kept per request and per response. */
+export const BODY_LIMIT = Math.min(parseBytes(process.env.NETBRIDGE_BODY_LIMIT) ?? 256 * 1024, 32 * MB);
+
+/**
+ * Longest event on its way to the collector, in bytes. Follows the body
+ * limit: one event can carry two bodies, and JSON or base64 makes each longer.
+ */
+export const MAX_EVENT_BYTES = Math.max(16 * MB, 8 * BODY_LIMIT);

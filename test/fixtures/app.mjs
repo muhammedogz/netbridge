@@ -78,10 +78,36 @@ const routes = {
     const res = await undici.request(`${target}/json?via=undici`);
     return await res.body.text();
   },
+  // Has seen enough once the headers are in.
+  async '/undici-left'() {
+    const { body } = await require('undici').request(`${target}/slow?via=undici`);
+    body.on('error', () => {}).destroy();
+    return 'left';
+  },
 };
+
+// One connection for everybody: a call may have to wait for another request's.
+let pool;
 
 const server = http.createServer(async (req, res) => {
   const path = (req.url || '/').split('?')[0];
+  if (path === '/on-end') {
+    // Works on the body once it is in, the way of a plain Node server.
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', async () => {
+      await fetchText(`${target}/json?for=${Buffer.concat(chunks)}`);
+      res.end('done');
+    });
+    return;
+  }
+  if (path === '/pool') {
+    pool ??= new (require('undici').Pool)(target, { connections: 1 });
+    const answer = await pool.request({ path: `/slow-ish${new URL(req.url, target).search}`, method: 'GET' });
+    await answer.body.dump();
+    res.end('done');
+    return;
+  }
   if (path === '/html') {
     await fetchText(`${target}/json?for=html`);
     const html = '<!doctype html><html><body><h1>app</h1></body></html>';

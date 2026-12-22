@@ -5,9 +5,11 @@
  *   GET  /              the web UI
  *   GET  /events        SSE stream of capture events (backlog + live)
  *   POST /ingest        NDJSON capture events from preloaded app processes
- *   GET  /api/health    discovery: { app: "netbridge", version, requests, ports }
+ *   GET  /api/health    discovery: { app: "netbridge", version, requests, now,
+ *                       ports, cwd, command }
  *   GET  /api/requests  JSON dump of the merged request table; optional query:
- *                       parent=<id> source=<s> since=<ms> limit=<n> summary=1
+ *                       parent=<id> source=<s> since=<ms> q=<text> limit=<n>
+ *                       summary=1
  *   GET  /api/requests/<id>  one entry
  *   GET  /api/config    view settings for the UI (--exclude patterns)
  *   POST /api/clear     reset the buffer
@@ -17,26 +19,30 @@
  *   *    /__mock/<id>   answers an http-module call a rule mocks (token)
  */
 import * as http from 'http';
-import { summarize } from '../protocol';
-import type { Entry, NetbridgeEvent } from '../protocol';
+import { PORT_RANGE, mergeEvent, summarize } from '../protocol';
+import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
 import { refusal, tokenMatches } from './guard';
-import { jsonError, readBody, readJson, sendJson, streamJsonArray } from './http-util';
+import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
+import { BODY_LIMIT } from '../limits';
 import { packageVersion } from '../version';
+import { Ingest } from './ingest';
 import { MockStore } from './mocks';
 import { executeResend, parseResend } from './resend';
 import { SseHub } from './sse';
 import { serveStatic } from './static';
-import { RequestStore, isEvent, isListen } from './store';
+import { RequestStore } from './store';
 
-// Hard cap on a single /ingest body: a buggy or runaway producer must never be
-// able to OOM the collector. Comfortably fits a batch of NDJSON capture events.
-const MAX_INGEST_BYTES = 16 * 1024 * 1024;
-// Cap on a /api/resend payload: an edited body plus headers fits comfortably.
-const MAX_RESEND_BYTES = 4 * 1024 * 1024;
+// Cap on a /api/resend payload or a mock rule: an edited body plus headers.
+const MAX_JSON_BYTES = Math.max(4 * 1024 * 1024, 8 * BODY_LIMIT);
+/** How long close() waits for the last events, coming in and going out. */
+const CLOSE_MS = 500;
 
 export interface CollectorHandle {
   port: number;
-  close(): void;
+  /** Requests in the buffer. */
+  size(): number;
+  /** Take in what the app's processes still have to say, pass it on, and stop. */
+  close(): Promise<void>;
 }
 
 export interface CollectorOptions {
@@ -50,6 +56,9 @@ export interface CollectorOptions {
   allowedHosts?: ReadonlySet<string>;
   /** Mock rules (and the --mocks file they are saved to). */
   mocks?: MockStore;
+  /** What is being run, and where; lets a client tell collectors apart. */
+  command?: string;
+  cwd?: string;
 }
 
 /** Whether a process is still running (a port it reported may be stale). */
@@ -62,6 +71,29 @@ function alive(pid: number): boolean {
   }
 }
 
+/** Whether `text` is in an entry: url, headers, bodies or error, in any case. */
+function textMatcher(text: string): (e: Entry) => boolean {
+  const re = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  const inHeaders = (h?: Record<string, string>) => Object.entries(h ?? {}).some(([k, v]) => re.test(`${k}: ${v}`));
+  return (e) =>
+    re.test(e.url) ||
+    re.test(e.error ?? '') ||
+    (e.reqBodyEncoding !== 'base64' && re.test(e.reqBody ?? '')) ||
+    (e.resBodyEncoding !== 'base64' && re.test(e.resBody ?? '')) ||
+    inHeaders(e.reqHeaders) ||
+    inHeaders(e.resHeaders);
+}
+
+/** The id a path ends with, decoded. */
+function idAfter(prefix: string, pathname: string): string {
+  const id = pathname.slice(prefix.length);
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id; // no escape after all, such as `%`
+  }
+}
+
 /** The /api/requests query: which entries, and whether to drop bodies. */
 function selectEntries(all: Entry[], query: URLSearchParams): Entry[] {
   let list = all;
@@ -70,7 +102,10 @@ function selectEntries(all: Entry[], query: URLSearchParams): Entry[] {
   const since = Number(query.get('since'));
   if (parent) list = list.filter((e) => e.parentId === parent);
   if (source) list = list.filter((e) => e.source === source);
-  if (since > 0) list = list.filter((e) => e.ts >= since);
+  // A call still running is of interest however long ago it began.
+  if (since > 0) list = list.filter((e) => e.ts >= since || e.state === 'pending');
+  const text = query.get('q');
+  if (text) list = list.filter(textMatcher(text));
   const limit = Number(query.get('limit'));
   if (limit > 0 && list.length > limit) list = list.slice(-limit);
   return list;
@@ -95,27 +130,24 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
   // The bound port, for the Origin check; set once listening.
   let listeningPort = 0;
 
-  function record(event: NetbridgeEvent): void {
-    store.record(event);
-    hub.event(event);
+  // A summary reads the bodies (GraphQL, sizes, repeats), and the overlay
+  // asks for the same ones every second or so. Kept once a call is over.
+  const summaries = new WeakMap<Entry, EntrySummary>();
+  function summaryOf(entry: Entry): EntrySummary {
+    const known = summaries.get(entry);
+    if (known) return known;
+    const summary = summarize(entry);
+    if (entry.state !== 'pending') summaries.set(entry, summary);
+    return summary;
   }
 
-  async function ingest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const body = await readBody(req, res, MAX_INGEST_BYTES);
-    if (!body) return;
-    for (const line of body.toString('utf8').split('\n')) {
-      if (!line.trim()) continue;
-      let event: unknown;
-      try {
-        event = JSON.parse(line);
-      } catch {
-        continue; // skip malformed lines
-      }
-      if (isEvent(event)) record(event);
-      else if (isListen(event)) ports.set(event.port, event.pid);
-    }
-    res.writeHead(204).end();
+  function record(event: NetbridgeEvent): void {
+    const before = store.get(event.id);
+    if (before) summaries.delete(before);
+    if (store.record(event)) hub.event(event);
   }
+
+  const ingest = new Ingest({ store, record, onListen: (port, pid) => ports.set(port, pid) });
 
   async function resend(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     // This endpoint makes the collector issue outbound requests. On top of the
@@ -126,14 +158,19 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     if (!/^application\/json\b/i.test(ctype.trim())) {
       return jsonError(res, 415, 'content-type must be application/json');
     }
-    const payload = await readJson(req, res, MAX_RESEND_BYTES);
+    const payload = await readJson(req, res, MAX_JSON_BYTES);
     if (payload === undefined) return;
     const parsed = parseResend(payload, (id) => store.get(id));
     if ('error' in parsed) return jsonError(res, parsed.status, parsed.error);
     // Both success and network failure are recorded entries: reply 200 with
-    // the settled entry either way so callers get the result inline.
-    const id = await executeResend(parsed.spec, record);
-    sendJson(res, 200, store.get(id) ?? { id });
+    // the settled entry either way so callers get the result inline. Put
+    // together here, since the table may be cleared meanwhile.
+    let entry: Entry | undefined;
+    await executeResend(parsed.spec, (event) => {
+      entry = mergeEvent(entry, event);
+      record(event);
+    });
+    sendJson(res, 200, entry);
   }
 
   async function editMocks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -143,7 +180,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     if (!/^application\/json\b/i.test(ctype.trim())) {
       return jsonError(res, 415, 'content-type must be application/json');
     }
-    const payload = await readJson(req, res, MAX_RESEND_BYTES);
+    const payload = await readJson(req, res, MAX_JSON_BYTES);
     if (payload === undefined) return;
     const result = req.method === 'PUT' ? mocks.replace(payload) : mocks.upsert(payload);
     if (typeof result === 'string') return jsonError(res, 400, result);
@@ -153,10 +190,16 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = req.url || '/';
     const method = req.method;
-    const { pathname, searchParams } = new URL(url, 'http://collector');
-
     const refused = refusal(req, listeningPort, options.token, options.allowedHosts);
     if (refused) return jsonError(res, refused.status, refused.error);
+
+    let parsed: URL;
+    try {
+      parsed = new URL(url, 'http://collector');
+    } catch {
+      return jsonError(res, 400, 'invalid url');
+    }
+    const { pathname, searchParams } = parsed;
 
     // Only the app processes netbridge launched hold the token.
     if (pathname === '/api/mocks/stream' || pathname.startsWith('/__mock/')) {
@@ -164,10 +207,10 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         return jsonError(res, 401, 'missing or invalid token');
       }
       if (pathname === '/api/mocks/stream') return mocks.subscribe(req, res);
-      return mocks.serve(decodeURIComponent(pathname.slice('/__mock/'.length)), req, res);
+      return mocks.serve(idAfter('/__mock/', pathname), req, res);
     }
 
-    if (method === 'POST' && url === '/ingest') return ingest(req, res);
+    if (method === 'POST' && url === '/ingest') return ingest.handle(req, res);
     if (method === 'POST' && url === '/api/resend') return resend(req, res);
     if (method === 'POST' && url === '/api/clear') {
       store.clear();
@@ -175,17 +218,19 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       res.writeHead(204).end();
       return;
     }
-    if (method === 'GET' && url === '/events') return hub.subscribe(req, res, store.values());
-    if (method === 'GET' && url === '/api/health') {
+    if (method === 'GET' && pathname === '/events') return hub.subscribe(req, res, store.values(), mocks.list());
+    if (method === 'GET' && pathname === '/api/health') {
       const live = [...ports].filter(([, pid]) => alive(pid)).map(([port]) => port);
-      return sendJson(res, 200, { app: 'netbridge', version, requests: store.size, ports: live });
+      const { cwd, command } = options;
+      const health: Health = { app: 'netbridge', version, requests: store.size, now: Date.now(), ports: live, cwd, command };
+      return sendJson(res, 200, health);
     }
     if (method === 'GET' && pathname === '/api/requests') {
       const list = selectEntries(store.values(), searchParams);
-      return streamJsonArray(res, searchParams.get('summary') === '1' ? list.map(summarize) : list);
+      return searchParams.get('summary') === '1' ? streamJsonArray(res, list, summaryOf) : streamJsonArray(res, list);
     }
     if (method === 'GET' && pathname.startsWith('/api/requests/')) {
-      const entry = store.get(decodeURIComponent(pathname.slice('/api/requests/'.length)));
+      const entry = store.get(idAfter('/api/requests/', pathname));
       return entry ? sendJson(res, 200, entry) : jsonError(res, 404, 'unknown request id');
     }
     if (pathname === '/api/mocks') {
@@ -193,10 +238,11 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       if (method === 'PUT' || method === 'POST') return editMocks(req, res);
     }
     if (method === 'DELETE' && pathname.startsWith('/api/mocks/')) {
-      const removed = mocks.remove(decodeURIComponent(pathname.slice('/api/mocks/'.length)));
+      const removed = mocks.remove(idAfter('/api/mocks/', pathname));
+      if (typeof removed === 'string') return jsonError(res, 400, removed);
       return removed ? void res.writeHead(204).end() : jsonError(res, 404, 'unknown mock rule');
     }
-    if (method === 'GET' && url === '/api/config') return sendJson(res, 200, viewConfig);
+    if (method === 'GET' && pathname === '/api/config') return sendJson(res, 200, viewConfig);
     if (method === 'GET') {
       if (serveStatic(url, res)) return;
       if (url === '/' || url.startsWith('/?')) {
@@ -213,6 +259,16 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       else res.destroy();
     });
   });
+  // An app's process keeps one request open for as long as it runs; Node
+  // would cut it after five minutes.
+  server.requestTimeout = 0;
+
+  async function close(): Promise<void> {
+    const patience = new Promise<void>((resolve) => setTimeout(resolve, CLOSE_MS));
+    await Promise.race([ingest.idle(), patience]);
+    await Promise.race([hub.close(), patience]);
+    server.close();
+  }
 
   return new Promise((resolve, reject) => {
     let attempts = 0;
@@ -224,7 +280,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         server.removeListener('listening', onListening);
         // Stop before 65536: server.listen() throws a synchronous RangeError on
         // an out-of-range port, which would escape this handler uncaught.
-        if (err.code === 'EADDRINUSE' && attempts < 20 && port < 65535) {
+        if (err.code === 'EADDRINUSE' && attempts < PORT_RANGE && port < 65535) {
           tryListen(port + 1);
         } else {
           reject(err);
@@ -234,7 +290,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         server.removeListener('error', onError);
         const address = server.address();
         listeningPort = address && typeof address === 'object' ? address.port : port;
-        resolve({ port: listeningPort, close: () => server.close() });
+        resolve({ port: listeningPort, size: () => store.size, close });
       };
       server.once('error', onError);
       server.once('listening', onListening);

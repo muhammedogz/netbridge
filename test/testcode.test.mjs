@@ -1,27 +1,12 @@
 /**
  * "copy as MSW handler / nock" (ui-src/src/testcode.ts): the generated test
- * doubles. The module is transpiled with the TypeScript compiler and loaded
- * from memory, its protocol import pointed at the built dist/protocol.js.
+ * doubles.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'fs';
-import { createRequire } from 'module';
-import path from 'path';
-import ts from 'typescript';
-import { ROOT } from './helpers.mjs';
+import { loadUi } from './ui-module.mjs';
 
-const require = createRequire(import.meta.url);
-const { outputText } = ts.transpileModule(fs.readFileSync(path.join(ROOT, 'ui-src', 'src', 'testcode.ts'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-});
-const mod = { exports: {} };
-new Function('require', 'module', 'exports', outputText)(
-  (id) => (id.endsWith('src/protocol') ? require(path.join(ROOT, 'dist', 'protocol.js')) : require(id)),
-  mod,
-  mod.exports
-);
-const { formatMswHandler, formatNock } = mod.exports;
+const { formatMswHandler, formatNock } = loadUi('testcode.ts');
 
 const created = {
   method: 'POST',
@@ -58,7 +43,39 @@ describe('nock', () => {
     assert.match(code, /\.reply\(201, \{ "id": 7, "qty": 2 \}, \{ "content-type": "application\/json", "x-request-id": "r-1" \}\);/);
   });
 
+  it('takes query parameters of any name', () => {
+    const code = formatNock({ ...created, url: 'https://api.test/cars?constructor=ferrari&toString=1&toString=2' });
+    assert.match(code, /\.query\(\{ "constructor": "ferrari", "toString": \[ "1", "2" \] \}\)/);
+  });
+
   it('replies with the error of a failed call', () => {
     assert.match(formatNock({ method: 'GET', url: 'https://api.test/down', state: 'error', error: 'ECONNREFUSED' }), /\.replyWithError\("ECONNREFUSED"\);/);
+  });
+});
+
+describe('both', () => {
+  const answer = (over) => ({ method: 'GET', url: 'https://api.test/x', state: 'done', status: 200, resHeaders: { 'content-type': 'application/json' }, ...over });
+
+  it('leave JSON as text when a literal would change it', () => {
+    const r = answer({ resBody: '{"id":9007199254740993}' });
+    assert.match(formatMswHandler(r), /new HttpResponse\("\{\\"id\\":9007199254740993\}", \{ headers: \{ "content-type": "application\/json" \} \}\)/);
+    assert.match(formatNock(r), /\.reply\(200, "\{\\"id\\":9007199254740993\}"/);
+    // nock sends a string as it is: a JSON string has to keep its quotes.
+    assert.match(formatNock(answer({ resBody: '"ok"' })), /\.reply\(200, "\\"ok\\""/);
+  });
+
+  it('match a path that MSW would read as a pattern', () => {
+    const code = formatMswHandler(answer({ url: 'https://api.test/v1/models:list(a)' }));
+    const pattern = /http\.get\((\/.*\/), \(\) =>/.exec(code)[1];
+    const re = new Function(`return ${pattern}`)();
+    assert.ok(re.test('https://api.test/v1/models:list(a)'));
+    assert.ok(!re.test('https://api.test/v1/models'));
+  });
+
+  it('hang like a call that never got its answer', () => {
+    const open = answer({ state: 'pending', status: undefined, resHeaders: undefined });
+    assert.match(formatMswHandler(open), /^import \{ delay, http \} from 'msw';[\s\S]*delay\('infinite'\)/);
+    assert.match(formatNock(open), /\.delay\(2 \*\* 31 - 1\)/);
+    assert.match(formatNock(open), /no answer had come in when this was copied/);
   });
 });

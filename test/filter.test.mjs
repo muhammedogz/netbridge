@@ -105,6 +105,8 @@ eq(parseFilter('--x'), [term(null, '-x', true)], 'only the first "-" negates');
 eq(parseFilter(':x'), [term(null, ':x')], 'a leading colon is plain text');
 eq(keys('constructor:x __proto__:y'), [null, null], 'Object.prototype names are not keys');
 eq(keys('body method:get -host:x'), ['method', 'host', null], 'keyed terms sort before free text');
+eq(parseFilter('host:=A.test'), [{ ...term('host', 'a.test'), exact: true }], '"=" takes the whole attribute');
+eq(parseFilter('host:= =x'), [term(null, '=x')], '"=" is for keyed values, and needs one');
 
 // --- free text --------------------------------------------------------------
 });
@@ -118,6 +120,7 @@ eq(visible('ORDER_id'), ['users'], 'case-insensitive');
 eq(visible('application/json'), ['users'], 'matches header values');
 eq(visible('example.com orders'), ['created', 'deleted'], 'terms AND together');
 eq(visible('b3JkZXJfaWQ'), [], 'base64 bodies are not searched');
+eq(visible('econnrefused'), ['refused'], 'matches the error');
 eq(visible('-localhost:4318'), allBut('traces', 'metrics', 'config'), '-term hides matches in bodies too');
 for (const q of ['order_id', 'localhost', 'post', 'example.com']) {
   const shown = visible(q);
@@ -135,6 +138,9 @@ eq(visible('-HOST:LocalHost:4318'), allBut('traces', 'metrics'), 'keyed terms ar
 eq(visible('domain:localhost:4318'), ['traces', 'metrics'], 'domain: is host:');
 eq(visible('host:4318'), ['traces', 'metrics'], 'host: includes the port');
 eq(visible('host:/v1'), [], 'host: does not look at the path');
+eq(visible('host:=example.com'), [], 'host:= does not take a part of the host');
+eq(visible('host:=api.example.com'), ['users', 'created', 'deleted'], 'host:= takes the whole host');
+eq(visible('-host:=localhost:4318'), allBut('traces', 'metrics'), 'host:= can be negated');
 eq(visible('path:/v1/'), ['traces', 'metrics'], 'path: matches the path');
 eq(visible('path:page=2'), ['users'], 'path: includes the query string');
 eq(visible('path:localhost'), [], 'path: does not look at the host');
@@ -241,4 +247,29 @@ test('op: matches GraphQL operations', () => {
   eq(shown('op:cart'), ['addOrder'], 'any operation of a batch');
   eq(shown('operation:query'), ['getUser', 'addOrder'], 'operation: alias');
   eq(shown('-op:getuser'), ['addOrder', 'rest'], 'negated');
+  rows.push(row('getUserList', { method: 'POST', url: 'https://api.test/graphql', gql: ['query GetUserList'] }));
+  eq(shown('op:=getuser'), ['getUser'], '= takes the whole name');
+  eq(shown('op:=query'), ['getUser', 'addOrder', 'getUserList'], 'or the type');
+  eq(shown('op:=user'), [], 'not a part of either');
+});
+
+test('host: knows the port a url leaves out', () => {
+  const rows = [
+    row('http', { url: 'http://localhost/a' }),
+    row('https', { url: 'https://localhost/a' }),
+    row('8080', { url: 'http://localhost:8080/a' }),
+  ];
+  const shown = (query) => rows.filter((r) => matchesFilter(r, parseFilter(query))).map((r) => r.name);
+  eq(shown('host:=localhost:80'), ['http'], 'the default of http');
+  eq(shown('host:=localhost:443'), ['https'], 'and of https');
+  eq(shown('host:=localhost'), ['http', 'https'], 'left out here too');
+  eq(shown('-host:=localhost:8080'), ['http', 'https'], 'one that is written');
+});
+
+test('free text follows a row that changes in place', () => {
+  const r = row('stream', { url: 'https://api.test/chat', state: 'pending', status: undefined });
+  const hit = (query) => matchesFilter(r, parseFilter(query));
+  eq([hit('done'), hit('don')], [false, false], 'nothing yet');
+  Object.assign(r, { state: 'done', status: 200, resBody: 'all done' });
+  eq([hit('done'), hit('don'), hit('done!')], [true, true, false], 'found once the body is in');
 });

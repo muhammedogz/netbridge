@@ -1,6 +1,7 @@
 /**
  * CLI behavior: --exclude reaching the UI config, option validation, port
- * collision handling, exit status, signal forwarding and preload install.
+ * collision handling, exit status, signal forwarding, preload install, the
+ * project's own commands and `netbridge init`.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,7 @@ describe('version', () => {
   });
 
   it('shows it in the start banner and to the UI', async () => {
-    const nb = await runCli({ command: [process.execPath, '-e', 'setTimeout(() => {}, 5000)'] });
+    const nb = await runCli({ command: [process.execPath, '-e', 'setTimeout(() => {}, 60_000)'] });
     try {
       assert.match(nb.output, new RegExp(`netbridge v${version.replace(/\./g, '\\.')} {2}UI`));
       assert.equal((await (await fetch(`${nb.base}/api/config`)).json()).version, version);
@@ -100,6 +101,35 @@ describe('--port', () => {
   });
 });
 
+describe('options', () => {
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+
+  it('take their value after a "=" too', async () => {
+    const nb = await runCli({ args: ['--port=0', '--exclude=host:x.test'], command: [process.execPath, '-e', 'setTimeout(() => {}, 60_000)'] });
+    try {
+      assert.deepEqual((await (await fetch(`${nb.base}/api/config`)).json()).exclude, ['host:x.test']);
+    } finally {
+      await nb.stop();
+    }
+  });
+
+  it('of the command go after it', () => {
+    const wrong = run('--watch', 'node', 'x.js');
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /unknown option --watch\. Options of your own command go after it/);
+    const right = run('--port', '0', process.execPath, '-p', 'process.argv.length', '--', '--port', 'x');
+    assert.equal(right.status, 0);
+    assert.equal(right.stdout.trim(), '3');
+  });
+
+  it('for sizes are checked', () => {
+    const env = { ...process.env, NETBRIDGE_BODY_LIMIT: 'lots' };
+    const r = spawnSync(process.execPath, [CLI, '--port', '0', process.execPath, '-e', '0'], { encoding: 'utf8', env });
+    assert.equal(r.status, 0);
+    assert.match(r.stderr, /NETBRIDGE_BODY_LIMIT=lots is not a size/);
+  });
+});
+
 describe('exit status', () => {
   it("passes the command's exit code through", async () => {
     const nb = await runCli({ command: [process.execPath, '-e', 'process.exit(3)'], waitForUrl: false });
@@ -116,6 +146,15 @@ describe('exit status', () => {
 });
 
 describe('signals', { skip: process.platform === 'win32' }, () => {
+  it('forwards those only some tools send, and ends like the command', async () => {
+    for (const sig of ['SIGHUP', 'SIGUSR2']) {
+      const nb = await runCli({ command: [process.execPath, path.join(FIXTURES, 'signals.mjs')] });
+      await waitFor(() => nb.output.includes('[signals] ready'));
+      nb.child.kill(sig);
+      assert.equal((await nb.exited).code, 128 + os.constants.signals[sig], sig);
+    }
+  });
+
   for (const sig of ['SIGINT', 'SIGTERM']) {
     it(`forwards ${sig} exactly once when not run from a terminal`, async () => {
       const nb = await runCli({ command: [process.execPath, path.join(FIXTURES, 'signals.mjs')] });
@@ -156,13 +195,86 @@ describe('preload path', () => {
 });
 
 describe('arguments', () => {
-  it('reach the command exactly, spaces and quotes included', async () => {
-    const args = ['a b', 'say "hi"', 'x&y', ''];
+  it('reach the command exactly, spaces, quotes and line breaks included', async () => {
+    const args = ['a b', 'say "hi"', 'x&y', 'two\nlines', ''];
     const nb = await runCli({
       command: [process.execPath, '-e', 'console.log("ARGV=" + JSON.stringify(process.argv.slice(1)))', ...args],
       waitForUrl: false,
     });
     await nb.exited;
     assert.ok(nb.output.includes(`ARGV=${JSON.stringify(args)}`), nb.output);
+  });
+});
+
+describe('commands of the project', () => {
+  it('are found in node_modules/.bin, from a folder below as well', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-bin-'));
+    try {
+      const bin = path.join(root, 'node_modules', '.bin');
+      const below = path.join(root, 'packages', 'web');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.mkdirSync(below, { recursive: true });
+      // The way npm writes it: a script, which on Windows only cmd.exe can run.
+      if (process.platform === 'win32') {
+        fs.writeFileSync(path.join(bin, 'nb-test-dev.cmd'), `@"${process.execPath}" "%~dp0\\dev.js" %*\r\n`);
+      } else {
+        fs.writeFileSync(path.join(bin, 'nb-test-dev'), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/dev.js" "$@"\n`, { mode: 0o755 });
+      }
+      const real = (dir) => fs.realpathSync.native(dir);
+      fs.writeFileSync(
+        path.join(bin, 'dev.js'),
+        "console.log('DEV=' + JSON.stringify([require('fs').realpathSync.native('.'), ...process.argv.slice(2)]))"
+      );
+      const nb = await runCli({ command: ['nb-test-dev', 'a b', 'x&y'], cwd: below, waitForUrl: false });
+      assert.equal((await nb.exited).code, 0, nb.output);
+      assert.ok(nb.output.includes(`DEV=${JSON.stringify([real(below), 'a b', 'x&y'])}`), nb.output);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  });
+});
+
+describe('netbridge init', () => {
+  let root;
+  before(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-init-'));
+  });
+  after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  /** Run it on a package.json; resolves with the file it leaves and what it says. */
+  function init(name, text, files = {}) {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), text);
+    for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), content);
+    const r = spawnSync(process.execPath, [CLI, 'init'], { cwd: dir, encoding: 'utf8' });
+    return { ...r, dir, text: fs.readFileSync(path.join(dir, 'package.json'), 'utf8') };
+  }
+
+  it('adds one line, and leaves the rest of package.json as it is written', () => {
+    const before = '{\n    "name": "shop",\n    "files": ["a", "b"],\n    "scripts": {\n        "dev": "next dev",\n        "test": "x"\n    }\n}';
+    const { status, text, stdout } = init('npm', before);
+    assert.equal(status, 0);
+    assert.equal(text, before.replace('"next dev",', '"next dev",\n        "dev:netbridge": "netbridge -- npm run dev",'));
+    assert.match(stdout, /npm install -D netbridge/);
+    assert.match(init('npm', text).stdout, /already exists/);
+  });
+
+  it("uses the workspace's package manager", () => {
+    init('mono', '{"private":true}', { 'pnpm-lock.yaml': '' });
+    const { text, stdout } = init(path.join('mono', 'web'), '{"scripts":{"dev":"vite"},"dependencies":{"netbridge":"*"}}\n');
+    assert.equal(JSON.parse(text).scripts['dev:netbridge'], 'netbridge -- pnpm run dev');
+    assert.ok(text.endsWith('\n'));
+    assert.doesNotMatch(stdout, /install it/);
+    const declared = init('declared', '{"packageManager":"yarn@4.1.0","scripts":{"dev":"vite"}}', { 'package-lock.json': '{}' });
+    assert.equal(JSON.parse(declared.text).scripts['dev:netbridge'], 'netbridge -- yarn dev');
+  });
+
+  it('says what is missing', () => {
+    const none = init('no-dev', '{"scripts":{"start":"node ."}}');
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no "dev" script/);
+    assert.equal(none.text, '{"scripts":{"start":"node ."}}');
+    assert.match(init('broken', '{oops').stderr, /not valid JSON/);
   });
 });

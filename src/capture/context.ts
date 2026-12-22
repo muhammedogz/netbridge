@@ -4,6 +4,8 @@
  * handling it can name it as its parent, with no help from the app.
  */
 import { AsyncLocalStorage } from 'async_hooks';
+import type { Hop } from '../protocol';
+import { now } from './clock';
 
 export interface InboundContext {
   id: string;
@@ -33,23 +35,34 @@ export function currentParent(): string | undefined {
   const ctx = inbound.getStore();
   if (!ctx) return undefined;
   if (ctx.idleSince !== undefined) {
-    const now = Date.now();
-    if (now - ctx.idleSince > AFTER_RESPONSE_GRACE_MS) return undefined;
-    ctx.idleSince = now;
+    const at = now();
+    if (at - ctx.idleSince > AFTER_RESPONSE_GRACE_MS) return undefined;
+    ctx.idleSince = at;
   }
   ctx.open();
   return ctx.id;
 }
 
-// Node's fetch is built on undici, so its calls also show up on undici's
-// diagnostics channels. The fetch wrapper marks its own calls; the undici
-// listener skips them instead of recording them twice.
-const inFetch = new AsyncLocalStorage<boolean>();
-
-export function runInFetch<T>(fn: () => T): T {
-  return inFetch.run(true, fn);
+/**
+ * One call of the fetch wrapper. Node's fetch is built on undici, so its
+ * requests also show up on undici's diagnostics channels: the listener there
+ * notes them here, one per redirect, instead of recording them twice.
+ */
+export interface FetchCall {
+  hops: Hop[];
 }
 
-export function isInFetch(): boolean {
-  return inFetch.getStore() === true;
+const inFetch = new AsyncLocalStorage<FetchCall>();
+
+export function runInFetch<T>(call: FetchCall, fn: () => T): T {
+  return inFetch.run(call, fn);
+}
+
+/** For code of the app's that runs while fetch works, such as a generator that makes the body. */
+export function outsideFetch<T>(fn: () => T): T {
+  return inFetch.exit(fn);
+}
+
+export function currentFetch(): FetchCall | undefined {
+  return inFetch.getStore();
 }

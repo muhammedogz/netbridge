@@ -1,6 +1,6 @@
 ---
 name: netbridge
-description: netbridge captures the outbound HTTP a Node.js / Next.js server makes (fetch, axios, got, ky, undici, http) with full decoded bodies, headers, status and timing, grouped under the page render or API route that made each call. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find request waterfalls or repeated calls per page, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
+description: netbridge captures the outbound HTTP a Node.js / Next.js server makes (fetch, axios, got, ky, undici, http) with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
 ---
 
 # netbridge
@@ -32,14 +32,16 @@ Isolate the action you care about: clear, trigger it, read.
 B=http://127.0.0.1:4499
 curl -s -X POST $B/api/clear
 # …load the page / call the route / run the flow…
-curl -s "$B/api/requests?summary=1" | jq '.[] | {id, source, method, url, status, state, durationMs, parentId}'
+curl -s "$B/api/requests?summary=1" | jq '.[] | {id, source, method, url, status, state, durationMs, parentId, stack}'
 curl -s $B/api/requests/<id> | jq        # one entry with headers and bodies
 ```
 
 Reading entries:
 
 - `state` is `pending`, `done` or `error`. An `error` entry carries `error` (the network failure, with its cause such as `ECONNREFUSED`); a `done` entry carries `status`.
-- `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…), `undici`, `replay` (a resend), or `inbound` (a request **your server received**).
+- `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…), `undici`, `cache` (Next.js answered it, no request went out), `replay` (a resend), or `inbound` (a request **your server received**).
+- `stack` lists the lines of the app's code that led to the call, the innermost first: `{ file, line, column, name }`, with `file` relative to where netbridge was started. The first is often a shared API helper; the page or component is further down. **Open that file instead of searching for the url.** It names a file in `node_modules` when only a package was on the stack, and is missing for clients that send later (got, superagent).
+- `cache` on a `source: "cache"` entry: `hit` means the Next.js cache had the answer (`cacheReason` says why: `revalidate: 60`, `force-cache`), `shared` means it was given the response to an equal call of the same render. The body is what the app got.
 - `parentId` links a call to the `inbound` entry it was made for. Summaries of inbound entries carry `kind` (`page`, `navigation`, `prefetch`, `action`, `api`), and a Next.js server action carries `serverAction: { id, name, file }`. `GET /api/requests?parent=<inbound id>` lists one page render's calls. An inbound request appears only once it made an outbound call.
 - Response bodies are decompressed (gzip/br/deflate); a compressed request body is kept as it is. Binary bodies are base64 (`reqBodyEncoding` / `resBodyEncoding: "base64"`); text that wasn't UTF-8 on the wire names its charset (`reqBodyCharset` / `resBodyCharset`); bodies over the cap set `reqBodyTruncated` / `resBodyTruncated`. Redacted header values read `«redacted»`.
 - `mocked` names the mock rule that applied to the call, `mockAction` what it did: `response` and `fail` replaced the backend's answer, `delay` only held it back.
@@ -67,7 +69,7 @@ Each of these is in [reference.md](reference.md):
 Check these before suspecting netbridge:
 
 - The app was started outside netbridge, or this is a different netbridge run (check `/api/health`'s `ports` against the app's port).
-- A cache answered it: Next.js `fetch` cache / ISR hits never reach the network, so fewer calls than the code makes usually means the cache works.
+- The code didn't run: a function under `'use cache'` or `unstable_cache`, or a whole page on an ISR hit, makes no `fetch` while its result is cached. In development, request the page with `cache-control: no-cache` to run everything again. A plain `fetch` that the cache answered is listed, with `source: "cache"`.
 - It ran in the Edge runtime (Next.js Edge middleware / route handlers): that isn't Node.
 - It went over HTTP/2 (`http2`, gRPC) or a WebSocket: neither is captured.
 - It came from a non-Node child process, or from code running in Bun itself.

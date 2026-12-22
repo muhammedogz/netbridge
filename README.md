@@ -15,9 +15,9 @@ npx netbridge -- next dev
   netbridge v0.7.0  UI  →  http://localhost:4499
 ```
 
-![A product page and the backend calls it made: two sequential fetches, then four in parallel, one of them a repeat](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
+![A product page and the seven backend calls it made: three steps that waited for each other, one call made twice from two files, one answered from the cache](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
 
-Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status, timing and the pid of the process that sent it. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it, so you can see which page fired what.
+Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
 netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later).
 
@@ -56,7 +56,7 @@ netbridge --keep-open -- node import.js   # a script: keep the UI up after it en
 
 ## The UI
 
-The table lists each call with its method, url, status, time, size and the process that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
+The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
 
 Click a row to read headers and bodies. JSON is coloured and folds, and every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following, `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
 
@@ -64,9 +64,9 @@ Click a row to read headers and bodies. JSON is coloured and folds, and every bo
 
 **Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
 
-**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. With a filter on, the menu also offers only the rows shown.
+**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only the rows shown.
 
-**Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to filter the list to it. Replays and calls a mock rule answered don't count.
+**Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to filter the list to it. Replays don't count, nor do calls that a mock rule or a cache answered.
 
 **Mocks** and **AI agent** have sections of their own: [Mocking backends](#mocking-backends) and [For AI agents](#for-ai-agents). The settings menu switches between the grouped and the flat list.
 
@@ -77,16 +77,16 @@ netbridge stops when your command does. An open tab keeps what it has, so you ca
 netbridge knows which request your server was handling when it made a call. The list shows that request as a header row with its calls below:
 
 ```
-▾ 3 calls  dashboard   localhost:3000/        200   840 ms   inbound
-     ×2    user        api.example.com/v1/    200   120 ms   fetch
-     ×2    user        api.example.com/v1/    200   118 ms   fetch
-           orders      api.example.com/v1/    200   300 ms   http
+▾ 3 calls  dashboard   localhost:3000/        200   840 ms
+     ×2    user        api.example.com/v1/    200   120 ms   app/layout.tsx:9
+     ×2    user        api.example.com/v1/    200   118 ms   dashboard/page.tsx:14
+           orders      api.example.com/v1/    200   300 ms   dashboard/page.tsx:15
 ```
 
 Click the header row and its **Calls** tab draws a waterfall of everything the request called, with the step each call ran in. It counts two things:
 
 - **Sequential steps.** Calls that overlap in time form one step. Five calls in five steps waited for each other, the classic Server Component waterfall. Five calls in one step ran in parallel.
-- **Repeated calls**, marked `×2`. The same method, url and body went out more than once for one request, usually because a `cache()` is missing. The body counts, so different GraphQL queries to one endpoint are not repeats.
+- **Repeated calls**, marked `×2`. The same method, url and body went out more than once for one request, usually because a `cache()` is missing. The tab names the lines that made them. The body counts, so different GraphQL queries to one endpoint are not repeats.
 
 With Next.js the header row also says what the request was: `page` for a full page load, `nav` for a client-side navigation, `prefetch`, `action` for a server action, `api` for a route under `/api/`. A server action shows the function it ran, `saveOrder` rather than `POST /`, with its file in the tooltip. netbridge looks that up in the manifest the dev server writes under `.next`.
 
@@ -95,6 +95,39 @@ The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's d
 You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler). A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own.
 
 Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
+
+## Which line made the call
+
+![The list of calls. The last column has the file and line each came from, such as app/layout.js:7](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
+
+The **from** column has the file and line in your code that made the call. If every call goes through one helper, that line would be the same on each row, so the list shows the one that called the helper. The detail pane has the way there, up to five lines, with the innermost first:
+
+```
+called from   lib/api.ts:6      getJson
+              lib/user.ts:7     getUser
+              app/page.tsx:12   Page
+```
+
+Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function.
+
+netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. Code that was compiled without a map shows its line in the compiled file. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig.
+
+Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. The Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent and got do that too, and their calls have no line.
+
+## What the Next.js cache answered
+
+Next.js looks into its cache before it sends a `fetch`. A call it answers from there never leaves your server, and no proxy can show it to you. netbridge lists it in grey, with the response your code was given:
+
+- **cached** means Next.js had the answer. The tooltip and the detail pane say why, such as `revalidate: 60` or `force-cache`.
+- **shared** means an equal call of the same render went out, and this one was given its response.
+
+Neither counts as a repeat or a step. `source:cache` shows only these calls and `-source:cache` hides them.
+
+If you expect a call and it says **cached**, your page is showing an old answer. Reload with Ctrl+Shift+R (Cmd+Shift+R on a Mac), and the dev server sends every `fetch` again. If you expect **cached** and the call goes out on each reload, its options don't cache it, or the browser's DevTools are open with "Disable cache" ticked. Next.js takes that for a hard reload.
+
+When the time in `revalidate` is over, Next.js answers from the cache once more and fetches a new copy in the background. You see both, the first as **cached** and the second as a normal call.
+
+A function under `'use cache'` or `unstable_cache` doesn't run while its result is cached. Then no `fetch` is made, and there is nothing to list. Under `next start` a cached call has no reason next to it, since Next.js notes that only in development.
 
 ## Timing and streams
 
@@ -146,7 +179,7 @@ The first enabled rule that matches wins. A rule looks at the method and the url
 
 Edit the file and the running app follows in about a second. netbridge tells you when a rule has a mistake in it, such as a `status` next to the `url` instead of inside `response`. At the start it stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only. **copy as a mocks file** in the rule list copies them in this format.
 
-Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch. Calls through undici's own API are captured but not mocked. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
+Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch. Calls through undici's own API are captured but not mocked. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
 
 ## The bubble (`--overlay`)
 
@@ -171,11 +204,12 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 | `-order_id` | don't contain it. A leading `-` turns any term into an exclusion |
 | `url:/api/` | contain it in the url |
 | `host:localhost:4318` | go to that host (port included). `domain:` works too |
-| `host:=localhost:80` | go to exactly that host, so not to `localhost:8080`. A `=` after `host:`, `url:`, `path:` or `op:` compares the whole value |
+| `host:=localhost:80` | go to exactly that host, so not to `localhost:8080`. A `=` after `host:`, `url:`, `path:`, `from:` or `op:` compares the whole value |
 | `path:/v1/` | contain it in the path or query string |
 | `method:post` | use that method |
 | `status:404` `status:4xx` | got that status (`x` is any digit). `status:error` and `status:pending` match failed and in-flight requests |
-| `source:http` | came from that source: `fetch`, `http`, `undici`, `inbound` (requests your server received) or `replay` |
+| `source:http` | came from that source: `fetch`, `http`, `undici`, `cache` (answered by Next.js), `inbound` (requests your server received) or `replay` |
+| `from:lib/user.ts` `from:page.tsx:12` `from:getUser` | were made from that file, line or function. Every line in the detail pane counts, not only the one in the list |
 | `op:GetUser` `op:mutation` | sent a GraphQL operation with that name or type. `operation:` works too |
 | `kind:action` | inbound requests of that kind: `page`, `navigation`, `prefetch`, `action` or `api` |
 
@@ -206,7 +240,7 @@ The UI then opens with `-url:localhost:4318` in the filter box. `--exclude` is r
 | Alternative | The catch |
 |---|---|
 | Browser DevTools | Shows what the browser sends. Server-side traffic never touches the browser. |
-| [Next.js Request Insights](https://nextjs.org/docs/app/guides/request-insights) | Next.js 16.5 and later, experimental. It lists the `fetch` calls of each render with their timing and, unlike netbridge, the ones a cache answered. It has no headers or bodies, hides query strings, and leaves out axios and other `http` clients. |
+| [Next.js Request Insights](https://nextjs.org/docs/app/guides/request-insights) | Next.js 16.5 and later, experimental. It lists the `fetch` calls of each request with url, cache status and duration. It has no headers or bodies, hides query strings, and leaves out axios and other `http` clients. |
 | Node `--experimental-network-inspection` | Node refuses the flag in `NODE_OPTIONS`, so it can't reach child processes. Next.js runs its server in one, so the flag captures nothing there. Response bodies arrive still compressed, or empty for `fetch` on Node 22, and you need Chrome with `chrome://inspect`. |
 | [node-network-devtools](https://github.com/GrinZero/node-network-devtools) | Shows Node's calls in Chrome's Network panel, with HAR export and replay. The list is flat, without the page render or route behind each call. It starts an entry file (`nnd dev src/app.js`), not any command. |
 | OpenTelemetry | Spans carry metadata, never bodies. You have to set up instrumentation and run a local trace backend. |
@@ -229,6 +263,8 @@ netbridge -- next dev
              ├─ wraps http/https.request     → axios, got, …
              ├─ listens on undici's channels → undici.request, Pool, …
              ├─ tracks the app's own server  → which request made each call
+             ├─ reads the call stack         → which line of your code did
+             ├─ watches the fetch of Next.js → calls its cache answers
              ├─ applies mock rules (kept in sync with the collector)
              └─ streams events to the collector (fire-and-forget)
 ```
@@ -289,9 +325,9 @@ claude mcp add netbridge -- npx -y netbridge mcp
 
 | Tool | Does |
 |---|---|
-| `list_requests` | lists captures, filtered by url, text in headers or bodies, method, status, source, age, or the inbound request that made the calls |
+| `list_requests` | lists captures with the lines of code that made them, filtered by url, text in headers or bodies, method, status, source, code, age, or the inbound request that made the calls |
 | `list_hosts` | calls, failures and p50/p95/max duration per backend host |
-| `get_request` | one request with headers and decoded bodies |
+| `get_request` | one request with its source lines, headers and decoded bodies |
 | `get_call_tree` | one page render's calls with timing, repeats and sequential steps |
 | `resend_request` | re-sends a capture, optionally edited |
 | `clear_requests` | empties the buffer before the agent triggers something |
@@ -301,13 +337,13 @@ It finds the running collector on ports 4499 to 4518. With several running, it t
 
 **The briefing.** The **AI agent** button in the header, also under "connect an agent" in the settings menu, has the MCP command for Claude Code and a config block for Cursor, Claude Desktop and other clients. Its **copy briefing** button is for agents without MCP. It copies a short text that lists the endpoints below, with a curl example, and explains how to read an entry. Paste it into the chat and the agent can read your traffic on its own.
 
-**The AI prompt.** "AI prompt" in a request's copy menu copies the whole call with a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
+**The AI prompt.** "AI prompt" in a request's copy menu copies the whole call, the lines of code that made it, and a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
 
 The endpoints, all on `127.0.0.1`:
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/requests` | every captured request as a JSON array, with headers, full bodies, timing and errors. Optional query: `q=<text>` (in the url, headers, bodies or error), `parent=<id>` (the calls one inbound request made), `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` (no headers or bodies) |
+| `GET /api/requests` | every captured request as a JSON array, with headers, full bodies, timing, source lines (`stack`) and errors. Optional query: `q=<text>` (in the url, headers, bodies or error), `parent=<id>` (the calls one inbound request made), `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` (no headers or bodies) |
 | `GET /api/requests/<id>` | one entry |
 | `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, cwd, command }`, so scripts can find a running collector. `now` is its clock, `ports` are the ones the app listens on, and `cwd` and `command` say what was started where |
 | `GET /events` | SSE stream: the mock rules (`mocks`), the capture so far in one or more `snapshot` events, then live capture events |
@@ -331,15 +367,9 @@ A replay can differ from the original:
 - netbridge doesn't capture the body of an inbound request. To replay a `POST` your server received, use the API and pass its `body`.
 - A signed single-use proof such as DPoP can't be made again, because the key is in your app. Servers usually reject such a replay, and the editor warns you when it sees one.
 
-## Scope: what went over the wire
-
-netbridge shows the requests that left your server. So you won't find:
-
-- Framework internals. How long a page took to render or a route to resolve are spans inside the framework, not network calls. Use tracing for those.
-- Cache hits. When Next.js serves a fetch from its cache, no request goes out. If you see fewer requests than your code makes, your cache is working.
-
 ## Limitations
 
+- netbridge shows HTTP calls. How long a page took to render or a route to resolve are spans inside the framework. Use tracing for those.
 - Inbound requests (browser to your server) appear only as the parent of the calls they made. One that calls nothing doesn't show up. The browser's own DevTools covers that side.
 - Next.js Edge middleware and Edge functions don't run in Node, so netbridge can't see them.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.

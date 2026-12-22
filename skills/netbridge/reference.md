@@ -34,6 +34,7 @@ curl -s -X DELETE $B/api/mocks/m1          # remove one
 
 - The first enabled rule that matches wins.
 - A rule sees the method and the url, not the body: every GraphQL operation sent to one url gets the same answer.
+- A call that Next.js answers from its cache (`source: "cache"`) never gets to the rules. Request the page with `cache-control: no-cache` to have it go out.
 - Calls a rule touched stay in the capture with `mocked: "<rule id>"` and `mockAction`, so you see what the app actually received.
 - Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …). Calls through undici's own API (`undici.request`, `Client`, `Pool`) are captured but not mocked.
 - `PUT /api/mocks` with a JSON array replaces the whole list. `npx netbridge --mocks mocks.json -- …` loads rules from a file and saves every change back to it, so a mock set can live in the repo. Edits to the file go live in about a second.
@@ -66,12 +67,12 @@ Each outbound call made while the server handled an inbound request carries that
 
 ```bash
 curl -s "$B/api/requests?summary=1&source=inbound" | jq '.[] | {id, method, url, status, durationMs}'
-curl -s "$B/api/requests?summary=1&parent=<inbound id>" | jq '.[] | {url, status, ts, durationMs, key}'
+curl -s "$B/api/requests?summary=1&parent=<inbound id>" | jq '.[] | {url, source, status, ts, durationMs, key, stack}'
 ```
 
 - An entry's `ts` is when it last changed: its end time once settled. It started at `ts - durationMs`.
 - Calls whose start/end ranges don't overlap waited on each other. Many sequential steps in one page render is the classic Server Component waterfall; a candidate for `Promise.all` or a parallel fetch.
-- Summaries carry `key` (method + url + a hash of the request body; for one that was cut, of the kept part and its size). Two calls with the same `key` under one parent are a repeated call, the usual sign of a missing `cache()` or dedupe. Different GraphQL queries to one endpoint have different keys.
+- Summaries carry `key` (method + url + a hash of the request body; for one that was cut, of the kept part and its size). Two calls with the same `key` under one parent are a repeated call, the usual sign of a missing `cache()` or dedupe; their `stack` says which places ask for the same thing. Leave out those with `source: "cache"`, which didn't go out again. Different GraphQL queries to one endpoint have different keys.
 - Work right after the response (Next's `after()`, a log flush) still counts toward the request. A call that starts more than 2 s after the response and the request's last call is left unparented.
 
 The MCP tool `get_call_tree` computes all of this for you: the timeline, repeats and the number of sequential steps.
@@ -93,8 +94,8 @@ Other clients take the usual config block:
 | Tool | Does |
 |---|---|
 | `list_hosts` | calls, failures, p50/p95/max duration and bytes per backend host: which service is slow or failing |
-| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, or several: `4xx,5xx,error`), `source`, `parent`, `sinceSeconds`; newest `limit` (default 50) |
-| `get_request` | one entry with headers and decoded bodies (`maxBodyChars` per body) |
+| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, or several: `4xx,5xx,error`), `source`, `from` (the code that made the call: part of a file path, a line such as `app/page.tsx:12`, or a function name), `parent`, `sinceSeconds`; newest `limit` (default 50) |
+| `get_request` | one entry with its source lines, headers and decoded bodies (`maxBodyChars` per body) |
 | `get_call_tree` | one inbound request's calls as a timeline with repeats and sequential steps; the latest one without `id` |
 | `resend_request` | as `POST /api/resend` |
 | `clear_requests` | empty the buffer |

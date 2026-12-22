@@ -5,7 +5,7 @@ Narrow the live request list to what the user is looking for, and hide what they
 ## Requirements
 ### Requirement: Structured filter chips
 
-The UI SHALL provide toggleable filter chips for method (the common verbs GET/POST/PUT/PATCH/DELETE plus any other method actually captured), status class (`2xx`/`3xx`/`4xx`/`5xx`/`error`/`pending`) and source (`fetch`, `http`, `undici`, `inbound`, `replay`, of which only those captured are shown, once there are two). Within one dimension selected chips are ORed; across dimensions and with the text filter, conditions are ANDed. A dimension with no chip selected matches everything. A reset control SHALL clear all active chips at once.
+The UI SHALL provide toggleable filter chips for method (the common verbs GET/POST/PUT/PATCH/DELETE plus any other method actually captured), status class (`2xx`/`3xx`/`4xx`/`5xx`/`error`/`pending`) and source (`fetch`, `http`, `undici`, `cache`, `inbound`, `replay`, of which only those captured are shown, once there are two). Within one dimension selected chips are ORed; across dimensions and with the text filter, conditions are ANDed. A dimension with no chip selected matches everything. A reset control SHALL clear all active chips at once.
 
 #### Scenario: Status class chip
 
@@ -62,7 +62,7 @@ The filter input SHALL treat the entered text as whitespace-separated terms wher
 
 ### Requirement: Exclusions and keyed terms
 
-A leading `-` SHALL invert any term, hiding the rows it matches. A term of the form `key:value`, where the key is `url`, `host` (alias `domain`), `path`, `method`, `status` (alias `status-code`) or `source`, SHALL match only that attribute: `url`, `host` (including the port) and `path` (including the query string) by case-insensitive substring; `method` and `source` by case-insensitive equality; `status` by response code, where `x` matches any digit and a shorter value matches as a prefix, or by the row state `error` or `pending`. A term with any other key SHALL be treated as free text. Incomplete terms (a lone `-`, a key with no value) SHALL be ignored, and no input SHALL throw.
+A leading `-` SHALL invert any term, hiding the rows it matches. A term of the form `key:value`, where the key is `url`, `host` (alias `domain`), `path`, `method`, `status` (alias `status-code`), `source` or `from`, SHALL match only that attribute: `url`, `host` (including the port) and `path` (including the query string) by case-insensitive substring; `method` and `source` by case-insensitive equality; `status` by response code, where `x` matches any digit and a shorter value matches as a prefix, or by the row state `error` or `pending`; `from` by any line of code on the way to the call, as a case-insensitive substring of its path or of its function's name, or with `:<number>` at the end by that very line. A term with any other key SHALL be treated as free text. Incomplete terms (a lone `-`, a key with no value) SHALL be ignored, and no input SHALL throw.
 
 #### Scenario: Hide a telemetry collector
 
@@ -78,6 +78,11 @@ A leading `-` SHALL invert any term, hiding the rows it matches. A term of the f
 
 - **WHEN** the filter is `-host:localhost:4318 method:post status:5xx`
 - **THEN** only POST requests with a 5xx status to hosts other than `localhost:4318` remain
+
+#### Scenario: Calls made from a line of code
+
+- **WHEN** the filter is `from:app/page.tsx:12`
+- **THEN** only calls with line 12 of `app/page.tsx` on their stack remain, also those made through a helper in another file
 
 #### Scenario: Incomplete input
 

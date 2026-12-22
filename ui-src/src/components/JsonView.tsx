@@ -77,9 +77,7 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
             aria-expanded={!shut}
             aria-label={`${shut ? 'unfold' : 'fold'} ${n} ${what}`}
             onClick={() => toggle(i)}
-          >
-            {shut ? '▸' : '▾'}
-          </button>
+          />
         ) : (
           <span className="fold" />
         )}

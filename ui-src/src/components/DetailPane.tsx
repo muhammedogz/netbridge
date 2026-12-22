@@ -1,12 +1,12 @@
 import { ArrowLeft, Download, FlaskConical, Pencil, RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { prettyJson } from '../../../src/json';
 import { hasRedacted, noBody, startedAt } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 import {
   type Message,
   contentType,
   cutNote,
-  displayBody,
   downloadBody,
   downloadEntry,
   fmtClock,
@@ -24,6 +24,7 @@ import { useNow } from '../useNow';
 import { CopyButton } from './CopyButton';
 import { CopyMenu } from './CopyMenu';
 import { GraphqlErrors, GraphqlRequest } from './Graphql';
+import { JsonView } from './JsonView';
 import { MockEditor, draftFromEntry } from './Mocks';
 import { ResendDialog } from './ResendDialog';
 import { KIND_TITLE } from './RequestTable';
@@ -106,17 +107,37 @@ function BodyImage({ m }: { m: Message }) {
   return <img className="body-image" src={`data:${type}${data}`} alt="" />;
 }
 
+/** Longest JSON text drawn as a tree; past it, the plain text is quicker. */
+const TREE_CHARS = 8_000_000;
+
 function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
   const m = messageOf(r, kind);
   const { headers, body, encoding, truncated } = m;
-  const text = useMemo(() => displayBody({ body, encoding, truncated }) ?? '', [body, encoding, truncated]);
+  // displayBody(), with whether it came out as JSON.
+  const pretty = useMemo(
+    () => (body == null || encoding === 'base64' ? null : prettyJson(body, truncated)),
+    [body, encoding, truncated]
+  );
+  const text = pretty ?? body ?? '';
   const drawn = text.slice(0, DRAWN[encoding ?? 'utf8']);
+  const [asText, setAsText] = useState(false);
+  const tree = pretty != null && pretty.length <= TREE_CHARS && !asText;
 
   return (
     <>
       <div className="section">
         <div className="sec-head">
           <h3>{kind} body</h3>
+          {pretty != null && pretty.length <= TREE_CHARS && (
+            <button
+              type="button"
+              className="iconbtn"
+              title={asText ? 'coloured, with blocks that fold' : 'plain text, for selecting and the browser\'s find'}
+              onClick={() => setAsText((v) => !v)}
+            >
+              {asText ? 'as tree' : 'as text'}
+            </button>
+          )}
           {body && (
             <>
               <CopyButton text={text} />
@@ -139,13 +160,15 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
             <BodyImage m={m} />
             {kind === 'response' && encoding !== 'base64' && contentType(headers) === 'text/event-stream' ? (
               <SseBody text={body} />
+            ) : tree ? (
+              <JsonView key={`${r.id} ${kind} ${pretty.length}`} pretty={pretty} truncated={truncated} />
             ) : (
               <pre>
                 {drawn}
                 {drawn.length < text.length && '…'}
               </pre>
             )}
-            {drawn.length < text.length && (
+            {!tree && drawn.length < text.length && (
               <div className="body-note">only the beginning is drawn here: copy and download have all of it</div>
             )}
           </>

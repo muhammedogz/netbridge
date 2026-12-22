@@ -195,8 +195,8 @@ describe('preload path', () => {
 });
 
 describe('arguments', () => {
-  it('reach the command exactly, spaces and quotes included', async () => {
-    const args = ['a b', 'say "hi"', 'x&y', ''];
+  it('reach the command exactly, spaces, quotes and line breaks included', async () => {
+    const args = ['a b', 'say "hi"', 'x&y', 'two\nlines', ''];
     const nb = await runCli({
       command: [process.execPath, '-e', 'console.log("ARGV=" + JSON.stringify(process.argv.slice(1)))', ...args],
       waitForUrl: false,
@@ -206,7 +206,7 @@ describe('arguments', () => {
   });
 });
 
-describe('commands of the project', { skip: process.platform === 'win32' }, () => {
+describe('commands of the project', () => {
   it('are found in node_modules/.bin, from a folder below as well', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-bin-'));
     try {
@@ -214,12 +214,22 @@ describe('commands of the project', { skip: process.platform === 'win32' }, () =
       const below = path.join(root, 'packages', 'web');
       fs.mkdirSync(bin, { recursive: true });
       fs.mkdirSync(below, { recursive: true });
-      fs.writeFileSync(path.join(bin, 'nb-test-dev'), `#!/bin/sh\necho "started in $PWD"\n`, { mode: 0o755 });
-      const nb = await runCli({ command: ['nb-test-dev'], cwd: below, waitForUrl: false });
+      // The way npm writes it: a script, which on Windows only cmd.exe can run.
+      if (process.platform === 'win32') {
+        fs.writeFileSync(path.join(bin, 'nb-test-dev.cmd'), `@"${process.execPath}" "%~dp0\\dev.js" %*\r\n`);
+      } else {
+        fs.writeFileSync(path.join(bin, 'nb-test-dev'), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/dev.js" "$@"\n`, { mode: 0o755 });
+      }
+      const real = (dir) => fs.realpathSync.native(dir);
+      fs.writeFileSync(
+        path.join(bin, 'dev.js'),
+        "console.log('DEV=' + JSON.stringify([require('fs').realpathSync.native('.'), ...process.argv.slice(2)]))"
+      );
+      const nb = await runCli({ command: ['nb-test-dev', 'a b', 'x&y'], cwd: below, waitForUrl: false });
       assert.equal((await nb.exited).code, 0, nb.output);
-      assert.ok(nb.output.includes(`started in ${fs.realpathSync(below)}`), nb.output);
+      assert.ok(nb.output.includes(`DEV=${JSON.stringify([real(below), 'a b', 'x&y'])}`), nb.output);
     } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   });
 });

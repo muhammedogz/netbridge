@@ -447,7 +447,7 @@ describe('entrySize', () => {
 });
 
 describe('quoting', () => {
-  const { quoteNodeOption, quoteWindowsArg, takeRequires } = require(path.join(ROOT, 'dist', 'quote.js'));
+  const { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } = require(path.join(ROOT, 'dist', 'quote.js'));
 
   it('takes the --require modules out of NODE_OPTIONS', () => {
     const given = `--inspect -r ./a.js --require="C:\\\\my app\\\\b.js" --title=x --require ${quoteNodeOption('/c "d"')} --require-module`;
@@ -479,6 +479,18 @@ describe('quoting', () => {
   for (const [label, input, expected] of win) {
     it(`windows arg: ${label}`, () => assert.equal(quoteWindowsArg(input), expected));
   }
+
+  it('starts a program on Windows without a shell, and only a program', () => {
+    const files = ['C:\\node\\node.exe', 'C:\\app\\node_modules\\.bin\\next', 'C:\\app\\node_modules\\.bin\\next.cmd', 'C:\\tools\\next.exe'];
+    const env = { Path: '"C:\\node";C:\\app\\node_modules\\.bin;C:\\tools', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+    const program = (command) => windowsProgram(command, env, (file) => files.some((f) => f.toLowerCase() === file.toLowerCase()));
+    assert.equal(program('node')?.toLowerCase(), 'c:\\node\\node.exe');
+    assert.equal(program('node.exe')?.toLowerCase(), 'c:\\node\\node.exe');
+    assert.equal(program('C:\\node\\node')?.toLowerCase(), 'c:\\node\\node.exe');
+    // The first match counts, as in cmd.exe: here a shim. `next` alone is a script for other shells.
+    assert.equal(program('next'), undefined);
+    assert.equal(program('echo'), undefined);
+  });
 });
 
 describe('mock rule matching', () => {

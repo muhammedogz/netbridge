@@ -1,4 +1,6 @@
-/** Quoting for the command lines netbridge builds to start the app. */
+/** The command lines netbridge builds to start the app. */
+import * as fs from 'fs';
+import { win32 } from 'path';
 
 /**
  * Quote a value for NODE_OPTIONS. Node's parser treats a backslash inside
@@ -46,4 +48,33 @@ export function takeRequires(
 export function quoteWindowsArg(arg: string): string {
   if (arg && !/[\s"&|<>^()%!]/.test(arg)) return arg;
   return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+}
+
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The .exe `command` stands for on Windows, looked for where cmd.exe would.
+ * Undefined for what only a shell can start, such as the .cmd shims of next
+ * and pnpm. The rest is better off without one: cmd.exe cuts an argument at
+ * its first line break, and a kill would end the shell but not the program.
+ */
+export function windowsProgram(command: string, env: NodeJS.ProcessEnv, exists = isFile): string | undefined {
+  const variable = (name: string) => env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name] ?? '';
+  const endings = (variable('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';');
+  if (win32.extname(command)) endings.unshift('');
+  const folders = ['.'];
+  if (!/[\\/:]/.test(command)) folders.push(...variable('PATH').split(win32.delimiter).filter(Boolean));
+  for (const folder of folders) {
+    for (const ending of endings) {
+      const file = win32.resolve(folder.replace(/"/g, ''), command + ending);
+      if (exists(file)) return /\.(exe|com)$/i.test(file) ? file : undefined;
+    }
+  }
+  return undefined;
 }

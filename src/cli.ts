@@ -28,7 +28,7 @@ import { parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
 import { packageVersion } from './version';
-import { quoteNodeOption, quoteWindowsArg, takeRequires } from './quote';
+import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
 
 function printHelp(): void {
@@ -372,13 +372,14 @@ async function main(): Promise<void> {
 
   // On Windows a bare command like `next`/`pnpm` resolves to a `.cmd` shim
   // that only runs through a shell, so the argv becomes one quoted command
-  // line. POSIX keeps shell:false so signals and arg passing stay exact.
+  // line. Anything else starts directly: signals and arguments stay exact.
   const startedAt = Date.now();
+  const program = process.platform === 'win32' && !shellCommand ? windowsProgram(command[0], env) : command[0];
   const child = shellCommand
     ? spawn(shellCommand, { stdio: 'inherit', env, shell: true })
-    : process.platform === 'win32'
-      ? spawn(command.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true })
-      : spawn(command[0], command.slice(1), { stdio: 'inherit', env });
+    : program
+      ? spawn(program, command.slice(1), { stdio: 'inherit', env })
+      : spawn(command.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
 
   child.on('error', (err) => {
     say(`[netbridge] failed to start "${shellCommand ?? command[0]}": ${err.message}`);
@@ -396,7 +397,8 @@ async function main(): Promise<void> {
       // Meant for netbridge as much as for the command: a closed terminal has
       // nobody left to press Ctrl+C.
       keepOpen = false;
-      child.kill(signal);
+      // Windows knows no other way to end a process, and throws at SIGHUP.
+      child.kill(process.platform === 'win32' ? 'SIGTERM' : signal);
     });
   }
   // Ctrl+C in a terminal already reaches the child directly (it is in the

@@ -4,7 +4,7 @@
  * Everything binds to 127.0.0.1 and picks free ports, so test files can run
  * in parallel and no network is needed.
  */
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
@@ -98,6 +98,16 @@ export async function startOrigin() {
 }
 
 /**
+ * End a netbridge that was spawned here, and with it the command it runs.
+ * Windows ends a process without a signal it could pass on.
+ */
+export function end(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']);
+  else child.kill('SIGTERM');
+}
+
+/**
  * Run the netbridge CLI. Resolves once the collector printed its UI url.
  * `command` is the argv after `--`; `args` are netbridge options.
  */
@@ -123,10 +133,10 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
     port: null,
     base: null,
     async stop() {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      end(child);
       await exited;
-      // On Windows the kill doesn't reach the app netbridge started, which
-      // still holds these pipes; don't let that keep the test process alive.
+      // What the command itself started may hold these pipes for longer;
+      // don't let that keep the test process alive.
       child.stdout.destroy();
       child.stderr.destroy();
     },

@@ -10,7 +10,7 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import readline from 'readline';
-import { CLI, FIXTURES, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
+import { CLI, FIXTURES, end, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
 
 function startMcp(env = {}, cwd = undefined) {
   const child = spawn(process.execPath, [CLI, 'mcp'], { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -372,8 +372,8 @@ describe('netbridge mcp: which collector', () => {
       assert.match((await visitor.tool('clear_requests', { port })).text, /cleared/);
     } finally {
       for (const agent of agents) await agent.stop();
-      for (const run of runs) run.kill();
-      fs.rmSync(root, { recursive: true, force: true });
+      for (const run of runs) end(run);
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   });
 });

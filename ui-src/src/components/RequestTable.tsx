@@ -139,6 +139,9 @@ function Waited({ ms }: { ms: number }) {
   return ms < 1000 ? null : <span className="pending">{fmtWaited(ms)}</span>;
 }
 
+/** Calls made before the app answered a request (at startup, say) leave the guide in view up to this many. */
+const FIRST_RUN_ROWS = 50;
+
 /** What the list says before the first request: how to get one, and what to check when none comes. */
 function FirstRun({ connection, onHelp }: { connection: Connection; onHelp: () => void }) {
   if (connection === 'lost')
@@ -184,6 +187,8 @@ interface Props {
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
   connection: Connection;
+  /** Whether any inbound request was captured: before one, the first-run guide stays under the rows. */
+  answered: boolean;
   onClearFilter: () => void;
   onHelp: () => void;
 }
@@ -202,6 +207,7 @@ export function RequestTable({
   collapsed,
   onToggleCollapsed,
   connection,
+  answered,
   onClearFilter,
   onHelp,
 }: Props) {
@@ -401,7 +407,7 @@ export function RequestTable({
           {end < rows.length && <Spacer height={(rows.length - end) * ROW_HEIGHT} />}
         </tbody>
       </table>
-      {total === 0 && <FirstRun connection={connection} onHelp={onHelp} />}
+      {(total === 0 || (!answered && total < FIRST_RUN_ROWS)) && <FirstRun connection={connection} onHelp={onHelp} />}
       {total > 0 && rows.length === 0 && (
         <div id="empty" role="status">
           <p>no requests match the filter: {total} hidden</p>

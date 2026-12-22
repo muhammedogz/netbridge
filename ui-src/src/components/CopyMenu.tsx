@@ -1,3 +1,4 @@
+import { Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CapturedRequest } from '../types';
 import {
@@ -70,15 +71,17 @@ export function CopyMenu({ r }: { r: CapturedRequest }) {
       <button
         type="button"
         className={`iconbtn copymenu-main ${flash ? 'flash' : ''}`}
-        title="copy this request as Markdown (essentials)"
+        title="copy this request as Markdown; the arrow has cURL, fetch, MSW and more"
         onClick={() => doCopy(ITEMS[0])}
       >
-        {flash ? 'copied!' : 'copy request'}
+        <Copy aria-hidden />
+        {flash ? 'copied!' : 'copy'}
       </button>
       <button
         type="button"
         className="iconbtn copymenu-caret"
-        title="copy format options"
+        title="copy as cURL, fetch, MSW, …"
+        aria-label="more ways to copy"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}

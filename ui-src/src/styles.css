@@ -167,9 +167,20 @@ td.seq { color: var(--fg-dim); text-align: right; width: 1%; user-select: none; 
 .iconbtn:hover { color: var(--fg); border-color: var(--accent); }
 .iconbtn.flash { border-color: var(--green); color: var(--green); }
 
-/* detail metadata row: keep badges + action buttons tidy when wrapping */
-#detail .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-#detail .meta .badge { margin-left: 0; }
+/* detail pane: facts about the call, then flags worth a look, then what can be done with it */
+.facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; margin-top: 6px; color: var(--fg-dim); }
+.fact + .fact::before { content: '·'; margin: 0 7px; color: var(--fg-dim); }
+.fact.status { color: var(--fg); }
+button.fact.link { background: none; border: 0; padding: 0; font-size: 12px; color: var(--accent); }
+button.fact.link:hover { text-decoration: underline; }
+button.fact.link:disabled { color: var(--fg-dim); cursor: default; text-decoration: none; }
+.flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.flags .badge { margin-left: 0; }
+.call-error { margin-top: 8px; word-break: break-word; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.toolbar .iconbtn, .toolbar .copymenu-main { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; }
+.toolbar svg { width: 12px; height: 12px; }
+.toolbar .end { margin-left: auto; }
 .hoplist { list-style: none; color: var(--fg-dim); word-break: break-all; }
 .hoplist li::before { content: '↪ '; }
 .body-image { display: block; max-width: 100%; max-height: 240px; margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; }
@@ -191,9 +202,6 @@ td.seq { color: var(--fg-dim); text-align: right; width: 1%; user-select: none; 
 .kv .v { color: var(--fg); word-break: break-all; }
 pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow-y: auto; color: var(--code); }
 .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; background: var(--bg3); border: 1px solid var(--border); color: var(--fg-dim); margin-left: 6px; }
-.badge.replay-link { cursor: pointer; color: var(--purple); }
-.badge.replay-link:hover { border-color: var(--purple); }
-.badge.replay-link:disabled { cursor: default; color: var(--fg-dim); border-color: var(--border); }
 .badge.dup { color: var(--yellow); border-color: var(--yellow); }
 .badge.mock { color: var(--purple); border-color: var(--purple); }
 

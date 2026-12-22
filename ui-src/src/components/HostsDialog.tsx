@@ -1,15 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { hostStats } from '../../../src/protocol';
+import { fmtBytes } from '../lib';
 import type { CapturedRequest } from '../types';
 
 function ms(v: number | undefined): string {
   return v == null ? '' : `${v} ms`;
-}
-
-function size(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /**
@@ -33,7 +28,7 @@ export function HostsDialog({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const stats = useMemo(() => hostStats(requests), [requests]);
+  const stats = useMemo(() => hostStats(requests, (r) => r.size ?? 0), [requests]);
   const slowest = Math.max(0, ...stats.map((s) => s.p95 ?? 0));
 
   return (
@@ -47,8 +42,8 @@ export function HostsDialog({
       <div className="modal hosts-modal" role="dialog" aria-label="hosts">
         <h3>hosts</h3>
         <div className="modal-label">
-          outbound calls per backend, across everything captured. p50 and p95 are over finished calls; click a host to
-          filter the list to it.
+          outbound calls per backend, across everything captured except calls a mock rule answered. p50 and p95 are over
+          finished calls; click a host to filter the list to it.
         </div>
         {stats.length === 0 ? (
           <div className="modal-label">no outbound calls yet</div>
@@ -82,7 +77,7 @@ export function HostsDialog({
                     </span>
                   </td>
                   <td>{ms(s.max)}</td>
-                  <td>{size(s.bytes)}</td>
+                  <td>{fmtBytes(s.bytes)}</td>
                 </tr>
               ))}
             </tbody>

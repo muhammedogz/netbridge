@@ -1,41 +1,60 @@
 /**
  * The --overlay bubble, shown in an iframe on the app's pages. Collapsed it
- * is a pill summing up the latest inbound request (the page itself, then
- * whatever it calls on its server); expanded it lists recent inbound
- * requests with the waterfall of the one picked.
+ * is a pill summing up the server's calls for the page: those of the page
+ * request itself and of everything the page asked its server for since.
+ * Expanded it lists these requests with the waterfall of the one picked.
  *
  * It polls short summaries (no bodies), so it stays cheap however much the
  * collector holds.
  */
 import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { EntrySummary } from '../../src/protocol';
+import { startedAt } from '../../src/protocol';
+import type { EntrySummary, Health } from '../../src/protocol';
 import { Waterfall } from './components/Waterfall';
 import { statusClassOf } from './filter';
+import { pathOf } from './lib';
 import { buildTree } from './tree';
 import type { CapturedRequest } from './types';
 import './styles.css';
 import './overlay.css';
 
 const POLL_MS = 1500;
-const trace = new URLSearchParams(location.search).get('trace') ?? '';
-// Requests from before this page loaded belong to other pages.
-const loadedAt = Date.now();
+/** Newest entries to ask for, calls included. */
+const MAX_ROWS = 500;
+const params = new URLSearchParams(location.search);
+/** The inbound request that answered with this page. */
+const trace = params.get('trace') ?? '';
+/** When the page began to load, by the browser's clock. */
+const pageStart = Number(params.get('since')) || Date.now();
 
 type Summary = EntrySummary & CapturedRequest;
 
-function asRows(list: EntrySummary[]): Summary[] {
-  return list.map((e, i) => ({ ...e, seq: i + 1 }) as Summary);
+/** How far the app's clock is ahead of the browser's: in WSL, a VM or a container it is another one. */
+async function clockSkew(): Promise<number> {
+  const asked = Date.now();
+  const { now } = (await (await fetch('/api/health')).json()) as Health;
+  return now - (asked + Date.now()) / 2;
 }
 
-function pathOf(url: string): string {
-  try {
-    const u = new URL(url);
-    return u.pathname + u.search;
-  } catch {
-    return url;
-  }
+/** What was captured since the page began to load. */
+async function load(): Promise<Summary[]> {
+  const since = Math.floor(pageStart + (await clockSkew()));
+  const res = await fetch(`/api/requests?summary=1&since=${since}&limit=${MAX_ROWS}`);
+  const list = (await res.json()) as EntrySummary[];
+  // `since` goes by when an entry last changed: a request of the page before
+  // this one may have ended just now. Any other page was loaded in another tab.
+  return list
+    .filter((e) => e.source !== 'inbound' || e.id === trace || (e.kind !== 'page' && startedAt(e) >= since))
+    .map((e, i) => ({ ...e, seq: i + 1 }) as Summary);
 }
+
+/** Show an entry in the netbridge UI, always in the same tab. */
+function openInNetbridge(id: string): void {
+  window.open(`/#${encodeURIComponent(id)}`, 'netbridge')?.focus();
+}
+
+const isPage = (e: Summary) => e.kind === 'page' || e.kind === 'navigation';
 
 /** Tell the page how big the iframe should be. */
 function useSize(ref: React.RefObject<HTMLDivElement | null>, radius: number) {
@@ -54,8 +73,7 @@ function useSize(ref: React.RefObject<HTMLDivElement | null>, radius: number) {
 }
 
 function Overlay() {
-  const [inbound, setInbound] = useState<Summary[]>([]);
-  const [calls, setCalls] = useState<Summary[]>([]);
+  const [entries, setEntries] = useState<Summary[]>([]);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -63,8 +81,8 @@ function Overlay() {
   const boxRef = useRef<HTMLDivElement>(null);
   useSize(boxRef, open ? 10 : 16);
 
-  // The page's own request first; once later ones arrive, the newest.
-  const latest = inbound.length ? inbound[inbound.length - 1] : undefined;
+  const inbound = useMemo(() => entries.filter((e) => e.source === 'inbound'), [entries]);
+  const latest = inbound[inbound.length - 1];
   const shownId = picked ?? latest?.id ?? trace;
 
   useEffect(() => {
@@ -78,13 +96,10 @@ function Overlay() {
     let stop = false;
     const poll = async () => {
       try {
-        const res = await fetch('/api/requests?summary=1&source=inbound&limit=30');
-        const list = (await res.json()) as EntrySummary[];
-        // Only this page's request and what came after it.
-        if (!stop) setInbound(asRows(list.filter((e) => e.id === trace || e.ts >= loadedAt)));
-        const kids = await fetch(`/api/requests?summary=1&parent=${encodeURIComponent(shownId)}`);
-        if (!stop) setCalls(asRows((await kids.json()) as EntrySummary[]));
-        if (!stop) setOffline(false);
+        const list = await load();
+        if (stop) return;
+        setEntries(list);
+        setOffline(false);
       } catch {
         if (!stop) setOffline(true);
       }
@@ -97,12 +112,16 @@ function Overlay() {
       stop = true;
       clearInterval(t);
     };
-  }, [shownId]);
+  }, []);
 
   const shown = inbound.find((e) => e.id === shownId);
-  const tree = useMemo(() => buildTree(calls, (c) => (c as Summary).key), [calls]);
-  const failed = calls.some((c) => ['error', '4xx', '5xx'].includes(statusClassOf(c) ?? ''));
-  const repeated = tree.repeats.size > 0;
+  const tree = useMemo(() => buildTree(entries, (e) => (e as Summary).key), [entries]);
+  // The pill counts from the last page the user went to: a single-page app
+  // is one page load that can last all day.
+  const from = Math.max(0, inbound.map(isPage).lastIndexOf(true));
+  const calls = inbound.slice(from).flatMap((e) => tree.children.get(e.id) ?? []);
+  const failed = calls.filter((c) => ['error', '4xx', '5xx'].includes(statusClassOf(c) ?? '')).length;
+  const repeated = calls.filter((c) => tree.repeats.has(c.id)).length;
   const tone = offline ? 'off' : failed ? 'bad' : repeated ? 'warn' : 'ok';
 
   useEffect(() => {
@@ -116,7 +135,16 @@ function Overlay() {
   if (!open) {
     return (
       <div ref={boxRef} className="ov-pill-wrap">
-        <button type="button" className="ov-pill" onClick={() => setOpen(true)} title="netbridge: server calls of this page">
+        <button
+          type="button"
+          className="ov-pill"
+          title="netbridge: server calls of this page"
+          onClick={() => {
+            // What is being read must not change under the reader when another request comes in.
+            setPicked(latest?.id ?? null);
+            setOpen(true);
+          }}
+        >
           <span className={`ov-dot ${tone}`} />
           <span className="ov-brand">nb</span>
           {offline ? (
@@ -124,8 +152,8 @@ function Overlay() {
           ) : (
             <span>
               {calls.length} call{calls.length === 1 ? '' : 's'}
-              {repeated ? ` · ${tree.repeats.size} repeated` : ''}
-              {failed ? ' · failed' : ''}
+              {repeated ? ` · ${repeated} repeated` : ''}
+              {failed ? ` · ${failed} failed` : ''}
             </span>
           )}
         </button>
@@ -140,9 +168,9 @@ function Overlay() {
         <strong>netbridge</strong>
         {version && <span className="ov-dim">v{version}</span>}
         <span className="ov-dim">· server calls per request</span>
-        <a href={`/#${encodeURIComponent(shownId)}`} target="_blank" rel="noreferrer" className="ov-link">
+        <button type="button" className="ov-link" onClick={() => openInNetbridge(shownId)}>
           open in netbridge ↗
-        </a>
+        </button>
         <button type="button" className="ov-close" aria-label="close" onClick={() => setOpen(false)}>
           ✕
         </button>
@@ -157,20 +185,21 @@ function Overlay() {
               onClick={() => setPicked(e.id)}
               title={e.url}
             >
-              <span className={`method ${e.method}`}>{e.method}</span>{' '}
+              <span className={`method ${e.method}`}>{e.method}</span>
               {e.kind && <span className={`tag kind ${e.kind}`}>{e.kind === 'navigation' ? 'nav' : e.kind}</span>}
-              {e.serverAction?.name ? `${e.serverAction.name} · ${pathOf(e.url)}` : pathOf(e.url)}
+              <span className="ov-path">
+                {e.serverAction?.name ? `${e.serverAction.name} · ${pathOf(e.url)}` : pathOf(e.url)}
+              </span>
+              <span className="ov-dim" title="outbound calls">
+                {tree.children.get(e.id)?.length ?? 0}
+              </span>
             </button>
           ))}
           {inbound.length === 0 && <div className="ov-dim">nothing recorded yet</div>}
         </div>
         <div className="ov-detail">
           {shown ? (
-            <Waterfall
-              parent={shown}
-              tree={tree}
-              onSelect={(id) => window.open(`/#${encodeURIComponent(id)}`, '_blank')}
-            />
+            <Waterfall parent={shown} tree={tree} onSelect={openInNetbridge} />
           ) : (
             <div className="ov-dim">no outbound calls recorded for this request</div>
           )}

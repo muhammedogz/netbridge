@@ -1,9 +1,14 @@
+import { useMemo } from 'react';
+import { losslessJson, prettyJson } from '../../../src/json';
+import { graphqlLabel } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 import { CopyButton } from './CopyButton';
 
 interface Operation {
+  label: string;
   query?: string;
-  variables?: unknown;
+  /** As JSON text; null when a parsed copy would not be what was sent (a 64-bit id). */
+  variables?: string | null;
 }
 
 /** The operations a GraphQL call sent, with their query text and variables. */
@@ -12,10 +17,24 @@ function operations(r: CapturedRequest): Operation[] {
     if (r.method === 'GET') {
       const p = new URL(r.url).searchParams;
       const vars = p.get('variables');
-      return [{ query: p.get('query') ?? undefined, variables: vars ? JSON.parse(vars) : undefined }];
+      return [
+        {
+          label: r.gql?.[0] ?? 'operation',
+          query: p.get('query') ?? undefined,
+          variables: vars === null ? undefined : (prettyJson(vars) ?? vars),
+        },
+      ];
     }
-    const parsed = JSON.parse(r.reqBody ?? '') as Operation | Operation[];
-    return Array.isArray(parsed) ? parsed : [parsed];
+    const body = r.reqBody ?? '';
+    const exact = losslessJson(body) !== undefined;
+    const parsed = JSON.parse(body) as unknown;
+    return (Array.isArray(parsed) ? parsed : [parsed])
+      .filter((op) => op && typeof op === 'object')
+      .map((op) => ({
+        label: graphqlLabel(op) ?? 'operation',
+        query: typeof op.query === 'string' ? op.query : undefined,
+        variables: op.variables === undefined ? undefined : exact ? JSON.stringify(op.variables, null, 2) : null,
+      }));
   } catch {
     return [];
   }
@@ -23,8 +42,9 @@ function operations(r: CapturedRequest): Operation[] {
 
 /** Request tab: each operation's name, variables and query, apart from the JSON around them. */
 export function GraphqlRequest({ r }: { r: CapturedRequest }) {
-  if (!r.gql) return null;
-  const ops = operations(r);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an entry is updated in place; these are what is read of it
+  const ops = useMemo(() => (r.gql ? operations(r) : []), [r.id, r.gql, r.reqBody]);
+  if (ops.length === 0) return null;
   return (
     <div className="section">
       <div className="sec-head">
@@ -33,17 +53,17 @@ export function GraphqlRequest({ r }: { r: CapturedRequest }) {
       {ops.map((op, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: operations of one call never reorder
         <div key={i} className="gql-op">
-          <div className="gql-name">{r.gql?.[i] ?? 'operation'}</div>
+          <div className="gql-name">{op.label}</div>
           {op.variables !== undefined && (
             <>
               <div className="sec-head">
                 <span className="modal-label">variables</span>
-                <CopyButton text={JSON.stringify(op.variables, null, 2)} />
+                {op.variables !== null && <CopyButton text={op.variables} />}
               </div>
-              <pre>{JSON.stringify(op.variables, null, 2)}</pre>
+              <pre>{op.variables ?? '(in the body below: it has numbers that would be rounded here)'}</pre>
             </>
           )}
-          {typeof op.query === 'string' && (
+          {op.query !== undefined && (
             <>
               <div className="sec-head">
                 <span className="modal-label">query</span>

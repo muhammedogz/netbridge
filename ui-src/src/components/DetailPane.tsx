@@ -1,8 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
-import { REDACTED, startedAt } from '../../../src/protocol';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { hasRedacted, noBody, startedAt } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
-import { displayBody, downloadBlob, downloadBody, headersText, resendRequest, timingTitle } from '../lib';
+import {
+  type Message,
+  contentType,
+  cutNote,
+  displayBody,
+  downloadBody,
+  downloadEntry,
+  fmtClock,
+  fmtWaited,
+  headersText,
+  messageOf,
+  mockText,
+  pathOf,
+  resendRequest,
+  timingTitle,
+} from '../lib';
 import type { Tree } from '../tree';
+import { useNow } from '../useNow';
 import { CopyButton } from './CopyButton';
 import { CopyMenu } from './CopyMenu';
 import { GraphqlErrors, GraphqlRequest } from './Graphql';
@@ -11,20 +27,11 @@ import { ResendDialog } from './ResendDialog';
 import { KIND_TITLE } from './RequestTable';
 import { StatusBadge } from './StatusBadge';
 import { SseBody, TimingSection } from './Stream';
-import { TokensSection, fromHeaders, hasStaleToken, tokensInBody } from './Tokens';
+import { TokensSection, fromHeaders, staleToken, tokensInBody } from './Tokens';
 import { Waterfall } from './Waterfall';
 
 type Kind = 'response' | 'request';
 type Tab = Kind | 'calls';
-
-function pathOf(url: string): string {
-  try {
-    const u = new URL(url);
-    return u.pathname + u.search;
-  } catch {
-    return url;
-  }
-}
 
 const WIDTH_KEY = 'netbridge-detail-width';
 
@@ -86,38 +93,58 @@ function HeadersGrid({ headers }: { headers?: Record<string, string> }) {
   );
 }
 
+/** Characters of a body to draw: longer text freezes the page, and nobody reads base64. */
+const DRAWN = { utf8: 1_000_000, base64: 4096 };
+
+/** A body that is an image, drawn. */
+function BodyImage({ m }: { m: Message }) {
+  const type = contentType(m.headers);
+  if (!type.startsWith('image/') || !m.body || m.truncated) return null;
+  const data = m.encoding === 'base64' ? `;base64,${m.body}` : `,${encodeURIComponent(m.body)}`;
+  return <img className="body-image" src={`data:${type}${data}`} alt="" />;
+}
+
 function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
-  const isRes = kind === 'response';
-  const body = isRes ? r.resBody : r.reqBody;
-  const encoding = isRes ? r.resBodyEncoding : r.reqBodyEncoding;
-  const truncated = isRes ? r.resBodyTruncated : r.reqBodyTruncated;
-  const headers = isRes ? r.resHeaders : r.reqHeaders;
-  const text = displayBody(body, encoding);
+  const m = messageOf(r, kind);
+  const { headers, body, encoding, truncated } = m;
+  const text = useMemo(() => displayBody({ body, encoding, truncated }) ?? '', [body, encoding, truncated]);
+  const drawn = text.slice(0, DRAWN[encoding ?? 'utf8']);
 
   return (
     <>
       <div className="section">
         <div className="sec-head">
           <h3>{kind} body</h3>
-          {body != null && (
+          {body && (
             <>
-              <CopyButton text={() => text ?? ''} />
+              <CopyButton text={text} />
               <button type="button" className="iconbtn" onClick={() => downloadBody(r, kind)}>
                 download
               </button>
             </>
           )}
         </div>
-        {body == null ? (
-          <pre>(no body captured)</pre>
+        {!body ? (
+          <pre>{noBody(r, kind)}</pre>
         ) : (
           <>
             {encoding === 'base64' && <span className="badge">binary · base64</span>}
-            {truncated && <span className="badge">truncated</span>}
-            {isRes && encoding !== 'base64' && /text\/event-stream/i.test(headers?.['content-type'] ?? '') ? (
+            {truncated && (
+              <span className="badge" title="NETBRIDGE_BODY_LIMIT sets how much of a body is kept">
+                truncated · {cutNote(m)}
+              </span>
+            )}
+            <BodyImage m={m} />
+            {kind === 'response' && encoding !== 'base64' && contentType(headers) === 'text/event-stream' ? (
               <SseBody text={body} />
             ) : (
-              <pre>{text}</pre>
+              <pre>
+                {drawn}
+                {drawn.length < text.length && '…'}
+              </pre>
+            )}
+            {drawn.length < text.length && (
+              <div className="body-note">only the beginning is drawn here: copy and download have all of it</div>
             )}
           </>
         )}
@@ -133,9 +160,16 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
   );
 }
 
+/** JWTs in the response, found once per body: it is parsed for that. */
+function ResponseTokens({ r }: { r: CapturedRequest }) {
+  const tokens = useMemo(() => tokensInBody(r.resBody, r.resBodyEncoding), [r.resBody, r.resBodyEncoding]);
+  return <TokensSection tokens={tokens} at={startedAt(r)} title="tokens in the response" />;
+}
+
 export function DetailPane({
   r,
   parent,
+  original,
   tree,
   onClose,
   onSelectEntry,
@@ -143,6 +177,8 @@ export function DetailPane({
   r: CapturedRequest | null;
   /** The inbound request `r` was made for, when it is still in the buffer. */
   parent: CapturedRequest | null;
+  /** The request `r` replays, when it is still in the buffer. */
+  original: CapturedRequest | null;
   tree: Tree;
   onClose: () => void;
   onSelectEntry: (id: string) => void;
@@ -153,6 +189,8 @@ export function DetailPane({
   // Inbound requests have no captured bodies: their calls are the point.
   const shownTab: Tab = inbound ? (tab === 'request' ? 'request' : 'calls') : tab === 'calls' ? 'response' : tab;
   const repeats = r ? tree.repeats.get(r.id) : undefined;
+  const stale = r ? staleToken(r) : null;
+  const now = useNow(r?.state === 'pending');
   const [width, setWidth] = useState(storedWidth);
   const [editing, setEditing] = useState(false);
   // Id of the entry with a resend in flight — survives selection changes so
@@ -192,7 +230,7 @@ export function DetailPane({
   const asIsWarnings = r
     ? [
         r.reqBodyTruncated ? 'body was truncated at capture' : null,
-        Object.values(r.reqHeaders ?? {}).includes(REDACTED)
+        hasRedacted(r.reqHeaders)
           ? 'redacted header values will be dropped'
           : null,
       ].filter(Boolean)
@@ -223,13 +261,24 @@ export function DetailPane({
             <span className={`method ${r.method}`}>{r.method}</span> {r.url}{' '}
             <CopyButton text={r.url} label="copy url" />
           </h2>
-          <div>
-            <StatusBadge r={r} /> {r.statusText || ''}
-            {r.durationMs != null && (
-              <span className="badge" title={timingTitle(r)}>
-                {r.durationMs} ms
-              </span>
-            )}
+          {r.hops && (
+            <ol className="hoplist" title="the redirects that were followed">
+              {r.hops.map((h, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the hops of one call never reorder
+                <li key={i}>
+                  {h.status ?? '…'} {h.method} {h.url}
+                </li>
+              ))}
+            </ol>
+          )}
+          <div className="meta">
+            <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && r.statusText}
+            <span className="badge" title={timingTitle(r)}>
+              {r.durationMs != null ? `${r.durationMs} ms` : `waiting for ${fmtWaited(now - startedAt(r))}`}
+            </span>
+            <span className="badge" title={`started ${new Date(startedAt(r)).toLocaleString()}`}>
+              {fmtClock(startedAt(r))}
+            </span>
             <span className="badge">{r.source || ''}</span>
             {r.pid != null && <span className="badge">pid {r.pid}</span>}
             {r.replayOf && (
@@ -237,9 +286,10 @@ export function DetailPane({
                 type="button"
                 className="badge replay-link"
                 title="jump to the original request"
+                disabled={!original}
                 onClick={() => onSelectEntry(r.replayOf as string)}
               >
-                replay of {r.replayOf}
+                replay of {original ? `#${original.seq}` : 'a request no longer in the list'}
               </button>
             )}
             {r.parentId && (
@@ -275,14 +325,15 @@ export function DetailPane({
                 {r.gqlErrors.length} GraphQL error{r.gqlErrors.length === 1 ? '' : 's'}
               </span>
             )}
-            {hasStaleToken(r) && (
-              <span className="badge bad" title="a JWT in the request headers was expired or not valid yet: see the Request tab">
-                token expired
+            {stale && (
+              <span className="badge bad" title="a JWT in the request headers: see the Request tab">
+                {stale}
               </span>
             )}
-            {r.mocked && (
-              <span className="badge mock" title="answered by a mock rule, not the real backend">
-                mocked by rule {r.mocked}
+            {r.mocked && <span className="badge mock">{mockText(r)}</span>}
+            {r.cancelled && (
+              <span className="badge" title="its body is what had arrived by then">
+                the app stopped reading before the body ended
               </span>
             )}
             {!inbound && (
@@ -324,12 +375,7 @@ export function DetailPane({
               type="button"
               className="iconbtn"
               title="download this entry as JSON"
-              onClick={() =>
-                downloadBlob(
-                  new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }),
-                  `netbridge-entry-${r.id}.json`
-                )
-              }
+              onClick={() => downloadEntry(r)}
             >
               download entry
             </button>
@@ -388,13 +434,7 @@ export function DetailPane({
                 <TokensSection tokens={fromHeaders(r.reqTokens)} at={startedAt(r)} title="tokens" />
               )}
               <BodySection r={r} kind={shownTab as Kind} />
-              {shownTab === 'response' && (
-                <TokensSection
-                  tokens={tokensInBody(r.resBody, r.resBodyEncoding)}
-                  at={startedAt(r)}
-                  title="tokens in the response"
-                />
-              )}
+              {shownTab === 'response' && <ResponseTokens r={r} />}
             </>
           )}
           {mocking && <MockEditor initial={draftFromEntry(r)} onClose={() => setMocking(false)} />}

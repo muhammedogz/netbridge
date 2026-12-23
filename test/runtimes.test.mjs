@@ -362,7 +362,14 @@ export async function load(name: string): Promise<Stock> {
       it('can have workers, which see what they see without netbridge', async () => {
         const dir = project({
           'own.cjs': 'globalThis.loaded = (globalThis.loaded ?? 0) + 1;',
-          'look.mjs': "console.log('[app] look', process.env.CHANGED, process.env.A, process.env.PATH === undefined, process.env.path === undefined, process.argv.slice(2).join());",
+          'look.mjs': `
+            console.log('[app] look', process.env.CHANGED, process.env.A, process.argv.slice(2).join());
+            // Windows finds a variable by its name in any case, but not in a worker with options.
+            if (!process.env.CHANGED) {
+              const before = [typeof process.env.PATH, typeof process.env.path, 'path' in process.env];
+              process.env.path = 'new';
+              console.log('[app] PATH', ...before, process.env.PATH === 'new', Object.keys(process.env).filter((name) => /^path$/i.test(name)).length);
+            }`,
           'job.mjs': `
             const [name, inner] = process.argv.slice(2);
             await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + name)).text();
@@ -406,7 +413,7 @@ export async function load(name: string): Promise<Stock> {
         // The one in a worker may be done before or after the next one.
         const said = (output) => output.match(/^\[app\] .*$/gm).sort();
         assert.deepEqual(said(under.output), said(alone.output));
-        assert.equal(said(under.output).length, 26, under.output);
+        assert.equal(said(under.output).length, 30, under.output);
         const names = ['inner', 'mine', 'own', 'thread', 'web'];
         assert.deepEqual(Object.keys(under.calls).sort(), names);
         assert.deepEqual(names.map((call) => places(under.calls[call])[0]), names.map(() => 'job.mjs:3'));

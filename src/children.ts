@@ -103,14 +103,36 @@ export function keepInChildren(preload: string): void {
 type WorkerClass = new (...args: any[]) => object;
 
 /**
+ * Have the variables found by a name in any case. On Windows Bun does that for
+ * those of a process and of a worker without options. All workers have some
+ * here, as our preload is one, and then the variables are an ordinary object.
+ */
+function findInAnyCase(env: NodeJS.ProcessEnv): void {
+  const find = (name: string | symbol) => Object.keys(env).find((key) => key.toUpperCase() === String(name).toUpperCase());
+  const others = new Proxy<any>(Object.prototype, {
+    has: (all, name) => find(name) !== undefined || name in all,
+    get(all, name) {
+      const found = find(name);
+      if (found !== undefined) return env[found];
+      // Bun would print what every object has along with the variables.
+      return name === Symbol.for('nodejs.util.inspect.custom') ? () => ({ ...env }) : all[name];
+    },
+    set: (_, name, value) => Reflect.defineProperty(env, find(name) ?? name, { value, writable: true, enumerable: true, configurable: true }),
+  });
+  Object.setPrototypeOf(env, others);
+}
+
+/**
  * Have the workers of this process load `preload` too, on Bun. Those of Node
  * do so by themselves. Bun has an option for it.
  */
 export function keepInWorkers(preload: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const threads = require('worker_threads');
+  if (process.platform === 'win32' && !threads.isMainThread) findInAnyCase(process.env);
   // Up to Bun 1.3 the class of worker_threads makes a global one, and since then
   // it is one of its own.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const homes: { Worker: WorkerClass }[] = [globalThis as any, require('worker_threads')];
+  const homes: { Worker: WorkerClass }[] = [globalThis as any, threads];
   // Without options, a global one gets the variables this process was started
   // with. With options it gets those of now, which the app may have changed.
   const defaults = [{ env: { ...process.env } }, {}];

@@ -81,8 +81,8 @@ export interface NetbridgeEvent {
   stack?: CodeLine[];
   /**
    * For a call that Next.js answered without sending it (source `cache`): it
-   * had the answer in its cache (`hit`), or gave this one the response to an
-   * equal call of the same render (`shared`).
+   * had the answer in its cache (`hit`), or gave this one what came of an equal
+   * call of the same render (`shared`), which can be an error.
    */
   cache?: 'hit' | 'shared';
   /** Why the cache had it, in the words of Next.js: `revalidate: 60`. */
@@ -130,7 +130,7 @@ export function madeFrom({ file, line, name = '' }: CodeLine, text: string, exac
 /** Why no request went out for a call that a cache answered; empty for one that did go out. */
 export function cacheText({ cache, cacheReason }: Pick<NetbridgeEvent, 'cache' | 'cacheReason'>): string {
   if (!cache) return '';
-  if (cache === 'shared') return 'given the response to an equal call of the same render: no request of its own went out';
+  if (cache === 'shared') return 'answered along with an equal call of the same render: no request of its own went out';
   return `answered by Next.js from its cache${cacheReason ? ` (${cacheReason})` : ''}: no request went out`;
 }
 

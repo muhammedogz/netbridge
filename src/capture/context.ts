@@ -77,10 +77,10 @@ export interface CallAbove {
   stack: () => CodeLine[] | undefined;
   /** Next.js has asked for the answer below, and that call is over. */
   passed?: boolean;
-  /** It is in the list: as a call of ours, or as one that the cache answered. */
+  /** What it failed with. */
+  error?: unknown;
+  /** It is in the list: as a call of ours, or as one that Next.js answered. */
   recorded?: boolean;
-  /** Next.js has its answer in the cache now. */
-  kept?: boolean;
   /** The call this one was made during, such as by a cache that is kept behind an API. */
   during?: CallAbove;
 }
@@ -102,10 +102,11 @@ export function callsAbove(url: string): CallAbove[] {
   return calls;
 }
 
-/** What these asked for is over. `recorded`: with an answer, and an entry in the list. */
-export function cameBack(calls: CallAbove[], recorded: boolean): void {
+/** What these asked for is over. `recorded`: there is an entry for it in the list. */
+export function cameBack(calls: CallAbove[], recorded: boolean, error?: unknown): void {
   for (const call of calls) {
     call.passed = true;
+    call.error = error;
     call.recorded ||= recorded;
   }
 }

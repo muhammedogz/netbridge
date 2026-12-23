@@ -121,11 +121,11 @@ Sometimes your code isn't on the stack when a call is made. A telemetry exporter
 Next.js looks into its cache before it sends a `fetch`. A call it answers from there never leaves your server, and no proxy can show it to you. netbridge lists it in grey, with the response your code was given:
 
 - **cached** means Next.js had the answer. The tooltip and the detail pane say why, such as `revalidate: 60` or `force-cache`.
-- **shared** means an equal call of the same render went out, and this one was given its response.
+- **shared** means an equal call of the same render went out, and this one got the same response or the same error.
 
 Neither counts as a repeat or a step. `source:cache` shows only these calls and `-source:cache` hides them.
 
-If you expect a call and it says **cached**, your page is showing an old answer. Reload with Ctrl+Shift+R (Cmd+Shift+R on a Mac), and the dev server sends every `fetch` again. If you expect **cached** and the call goes out on each reload, its options don't cache it, or the browser's DevTools are open with "Disable cache" ticked. Next.js takes that for a hard reload.
+If you expect a call and it says **cached**, your page may be showing an old answer. Reload with Ctrl+Shift+R (Cmd+Shift+R on a Mac), and the dev server sends every `fetch` again. If you expect **cached** and the call goes out on each reload, its options don't cache it, or the browser's DevTools are open with "Disable cache" ticked. Next.js takes that for a hard reload.
 
 When the time in `revalidate` is over, Next.js answers from the cache once more and fetches a new copy in the background. You see both, the first as **cached** and the second as a normal call.
 

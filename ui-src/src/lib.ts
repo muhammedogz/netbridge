@@ -538,7 +538,7 @@ export function formatRequestPrompt(r: CapturedRequest): string {
       ? `My server really made this call, but a netbridge mock rule (${r.mocked}) ${r.mockAction === 'fail' ? 'made it fail' : 'answered it'}: ` +
         'the outcome says how my code is tested, not how the real backend behaves.'
       : r.cache
-        ? `My code made this call, but it was ${cacheText(r)}. The response is what my code was given.`
+        ? `My code made this call, but it was ${cacheText(r)}. The outcome is what my code was given.`
         : 'It is the actual wire traffic my server sent and received — headers and bodies are real, not reconstructed.') +
     (r.stack ? ' "Called from" names the lines of my code that made it, the innermost first.' : '');
   const task = answered

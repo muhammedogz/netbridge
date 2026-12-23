@@ -49,6 +49,7 @@ export async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 100, label 
  *   /slow   headers now, body trickles over ~1s
  *   /slow-ish  answers after 50 ms
  *   /big?kb=N  N KiB of text
+ *   /terse  JSON without a status text
  */
 export async function startOrigin() {
   const server = http.createServer((req, res) => {
@@ -56,6 +57,9 @@ export async function startOrigin() {
     if (route === '/json') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'json', ok: true }));
+    } else if (route === '/terse') {
+      res.writeHead(200, '', { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ route: 'terse' }));
     } else if (route === '/gzip') {
       const payload = zlib.gzipSync(JSON.stringify({ route: 'gzip', compressed: true }));
       res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });

@@ -13,5 +13,7 @@ const files = fs
   .sort()
   .map((f) => path.join(dir, f));
 
-const r = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' });
+// One that waits for what never comes is named after three minutes. Node 18 has no such option.
+const limit = parseInt(process.versions.node, 10) >= 22 ? ['--test-timeout=180000'] : [];
+const r = spawnSync(process.execPath, ['--test', ...limit, ...files], { stdio: 'inherit' });
 process.exit(r.status ?? 1);

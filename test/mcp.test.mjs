@@ -96,8 +96,10 @@ describe('netbridge mcp', () => {
 
   it('keeps quiet about a call the client took back', async () => {
     const id = 'gone';
-    mcp.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'list_requests' } })}\n`);
-    mcp.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } })}\n`);
+    const call = { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'list_requests' } };
+    const takenBack = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } };
+    // In one piece. With two of them the answer can be there before the second one is.
+    mcp.child.stdin.write(`${JSON.stringify(call)}\n${JSON.stringify(takenBack)}\n`);
     await mcp.tool('list_requests');
     assert.equal(mcp.received.some((m) => m.id === id), false);
   });

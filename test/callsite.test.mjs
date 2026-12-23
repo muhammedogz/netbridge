@@ -1,7 +1,4 @@
-/**
- * The lines of the app's code that calls are made from, through compiled code
- * and packages, and the calls that Next.js answers without sending them.
- */
+/** The lines of the app's code that calls are made from, through compiled code and packages. */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
@@ -89,6 +86,22 @@ describe('the lines a call was made from', () => {
   it('are taken without touching what the app has set on Error', () => {
     assert.match(output, /^\[settings\] as they were$/m);
   });
+
+  it('are taken when the app has a setter there, and wants to know who else sets it', async () => {
+    const dir = project({
+      'main.js': `
+        const accessor = { get: () => undefined, set: () => console.log('[setter] called'), configurable: true };
+        Object.defineProperty(Error, 'prepareStackTrace', accessor);
+        fetch(process.env.TARGET_ORIGIN + '/json?call=accessor').then(() => {
+          const { set } = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
+          console.log('[setter] ' + (set === accessor.set ? 'still there' : 'gone'));
+        });
+      `,
+    });
+    const run = await callsOf(dir, 'main.js', 1);
+    assert.deepEqual(places(run.calls.accessor), ['main.js:4']);
+    assert.deepEqual(run.output.match(/^\[setter\].*$/gm), ['[setter] still there']);
+  });
 });
 
 // Four lines that compiling takes out, so that the numbers differ.
@@ -102,46 +115,72 @@ export async function load(name: string): Promise<Stock> {
 }
 `;
 
-/** What a build makes of STOCK: its code, and a map that has it in `source`. */
-function compile(source) {
-  const { outputText, sourceMapText } = ts.transpileModule(STOCK, {
-    fileName: 'stock.ts',
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, sourceMap: true },
+/** What a build makes of a module: its code, and a map that has it in `source`. */
+function compile(source, text = STOCK, module = ts.ModuleKind.CommonJS) {
+  const { outputText, sourceMapText } = ts.transpileModule(text, {
+    fileName: 'module.ts',
+    compilerOptions: { module, target: ts.ScriptTarget.ES2022, sourceMap: true },
   });
   const code = outputText.replace(/\/\/# sourceMappingURL=.*/, '');
   return { code, map: JSON.stringify({ ...JSON.parse(sourceMapText), sources: [source] }) };
 }
 const inBase64 = (text) => `data:application/json;charset=utf-8;base64,${Buffer.from(text).toString('base64')}`;
+/** The code with its map in the last line. */
+const withMap = ({ code, map }) => `${code}//# sourceMappingURL=${inBase64(map)}\n`;
+
+/**
+ * A page of the dev server of Next.js 13 and 14: it evaluates each module from
+ * a string. The last one is the page itself.
+ */
+function bundle(modules) {
+  const names = Object.keys(modules);
+  const list = names.map((name) => {
+    const { code, map } = modules[name];
+    const comment = map ? `//# sourceMappingURL=${inBase64(map)}\n` : '';
+    const text = `${code}//# sourceURL=[module]\n${comment}//# sourceURL=webpack-internal:///(rsc)/./${name}.ts\n`;
+    return `${JSON.stringify(name)}: ((exports, require) => {\n\neval(${JSON.stringify(text)});\n\n/***/ })`;
+  });
+  return `const modules = {\n${list.join(',\n')}\n};
+const load = (name, exports = {}) => (modules[name](exports, load), exports);
+module.exports = load(${JSON.stringify(names.at(-1))});
+`;
+}
 
 describe('compiled code', () => {
   const SOURCE = 'src/(shop)/stock list.ts';
   const wanted = `${SOURCE}:${lineOf(STOCK, 'fetch(')}`;
   const { code, map } = compile(`../${SOURCE}`);
   const compiledLine = lineOf(code, 'fetch(');
-  // The dev server of Next.js 13 and 14 evaluates each module from a string.
-  const evaluated = (name, comment) =>
-    `((exports) => { eval(${JSON.stringify(`${code}//# sourceURL=[module]\n${comment}//# sourceURL=webpack-internal:///(rsc)/./${name}\n`)}); })(exports);`;
+  // What a loader or a bundler made, and what the map of a package has for sources it came without.
+  const FOREIGN = [
+    'webpack://shop/?80d6',
+    'webpack://shop/webpack/startup',
+    '/turbopack/[turbopack-node]/ipc.ts',
+    'webpack://shop/../../../src/client/page.tsx',
+  ];
   let calls;
 
   before(async () => {
     const dir = project({
+      ...Object.fromEntries(FOREIGN.map((source, i) => [`out/foreign${i}.js`, withMap(compile(source))])),
       'out/file.js': `${code}//# sourceMappingURL=file.js.map\n`,
       'out/file.js.map': map,
-      'out/inline.js': `${code}//# sourceMappingURL=${inBase64(map)}\n`,
+      'out/inline.js': withMap({ code, map }),
       'out/none.js': code,
-      'out/broken.js': `${code}//# sourceMappingURL=${inBase64('{"version":3}')}\n`,
-      '.next/server/app/page.js': evaluated('lib/stock.ts', `//# sourceMappingURL=${inBase64(compile('webpack://shop/./lib/stock.ts?a1b2').map)}\n`),
-      '.next/server/app/plain.js': evaluated('lib/plain.ts', ''),
+      'out/broken.js': withMap({ code, map: '{"version":3}' }),
+      '.next/server/app/page.js': bundle({ 'lib/stock': compile('webpack://shop/./lib/stock.ts?a1b2') }),
+      '.next/server/app/plain.js': bundle({ 'lib/plain': { code } }),
       '.next/server/app/none.js': code,
       'main.js': `
         const files = { file: './out/file', inline: './out/inline', none: './out/none', broken: './out/broken',
           next: './.next/server/app/page', plain: './.next/server/app/plain', compiled: './.next/server/app/none' };
+        for (const i of ${JSON.stringify(Object.keys(FOREIGN))}) files['foreign' + i] = './out/foreign' + i;
         (async () => {
           for (const [name, file] of Object.entries(files)) await require(file).load(name);
         })();
       `,
     });
-    ({ calls } = await callsOf(dir, 'main.js', 7));
+    ({ calls } = await callsOf(dir, 'main.js', 7 + FOREIGN.length));
   });
 
   it('is shown as its source, by a map in a file or in the code itself', () => {
@@ -163,15 +202,16 @@ describe('compiled code', () => {
   it('is left out when it is what Next.js compiled, and there is no map', () => {
     assert.match(places(calls.compiled)[0], /^main\.js:\d+$/);
   });
+
+  it("is left out when it isn't the app's", () => {
+    for (const [i, source] of FOREIGN.entries()) assert.match(places(calls[`foreign${i}`])[0], /^main\.js:\d+$/, source);
+  });
 });
 
 describe('a package next to the app in a workspace', () => {
   const SOURCE = 'packages/api/src/stock.ts';
   const wanted = `../../${SOURCE}:${lineOf(STOCK, 'fetch(')}`;
-  const built = (source) => {
-    const { code, map } = compile(source);
-    return `${code}//# sourceMappingURL=${inBase64(map)}\n`;
-  };
+  const built = (source) => withMap(compile(source));
   const { code, map } = compile(`../../../${SOURCE}`);
   const sections = [{ offset: { line: 0, column: 0 }, map: JSON.parse(map) }];
   const inSections = (more) => `${code}//# sourceMappingURL=${inBase64(JSON.stringify({ version: 3, ...more, sections }))}\n`;
@@ -181,12 +221,14 @@ describe('a package next to the app in a workspace', () => {
       [SOURCE]: STOCK,
       'apps/web/out/webpack.js': built(`webpack://web/../../${SOURCE}`),
       'apps/web/out/turbopack.js': built(`turbopack:///[project]/${SOURCE}`),
+      // Up to Next.js 14.
+      'apps/web/out/turbo.js': built(`/turbopack/[project]/${SOURCE}`),
       'apps/web/out/sections.js': inSections({}),
       // The way Turbopack writes it. Node reads this one, and leaves the names alone.
       'apps/web/out/sources.js': inSections({ sources: [] }),
       'apps/web/main.js': `
         (async () => {
-          for (const name of ['webpack', 'turbopack', 'sections', 'sources']) await require('./out/' + name).load(name);
+          for (const name of ['webpack', 'turbopack', 'turbo', 'sections', 'sources']) await require('./out/' + name).load(name);
         })();
       `,
     });
@@ -195,11 +237,92 @@ describe('a package next to the app in a workspace', () => {
   // Node reads the maps itself with the flag, and has its own way with the names in them.
   for (const flags of [[], ['--enable-source-maps']]) {
     it(`is found from the names that bundlers give its files ${flags}`.trim(), async () => {
-      const { calls } = await callsOf(path.join(dir, 'apps', 'web'), 'main.js', 4, flags);
+      const { calls } = await callsOf(path.join(dir, 'apps', 'web'), 'main.js', 5, flags);
       const found = Object.entries(calls).map(([name, e]) => [name, places(e)[0]]);
-      assert.deepEqual(Object.fromEntries(found), { webpack: wanted, turbopack: wanted, sections: wanted, sources: wanted });
+      assert.deepEqual(Object.fromEntries(found), {
+        webpack: wanted,
+        turbopack: wanted,
+        turbo: wanted,
+        sections: wanted,
+        sources: wanted,
+      });
     });
   }
+});
+
+describe('code that is loaded again after an edit', () => {
+  /** STOCK with this many lines more at the top. */
+  const edited = (lines) => '\n'.repeat(lines) + STOCK;
+  const line = (lines) => `lib/stock.ts:${lines + lineOf(STOCK, 'fetch(')}`;
+
+  it('has the lines of the version that runs, required or imported', async () => {
+    const added = [0, 3, 5, 9, 2];
+    const versions = (module) => added.map((lines) => withMap(compile('../lib/stock.ts', edited(lines), module)));
+    const dir = project({
+      'versions.json': JSON.stringify([versions(ts.ModuleKind.CommonJS), versions(ts.ModuleKind.ES2022)]),
+      'main.mjs': `
+        import fs from 'fs';
+        import { createRequire } from 'module';
+        const require = createRequire(import.meta.url);
+        const [required, imported] = JSON.parse(fs.readFileSync('versions.json', 'utf8'));
+        const loaded = [];
+        fs.mkdirSync('out');
+        for (const i of required.keys()) {
+          fs.writeFileSync('out/stock.cjs', required[i]);
+          fs.writeFileSync('out/stock.mjs', imported[i]);
+          delete require.cache[require.resolve('./out/stock.cjs')];
+          loaded.push(await import('./out/stock.mjs?t=' + i));
+          await require('./out/stock.cjs').load('required-' + i);
+          await loaded[i].load('imported-' + i);
+        }
+        // Code of an old version can still run, in a timer for example.
+        await loaded[0].load('imported-old');
+        await loaded[3].load('imported-last');
+      `,
+    });
+    const { calls } = await callsOf(dir, 'main.mjs', 2 * added.length + 2);
+    for (const [i, lines] of added.entries()) {
+      assert.deepEqual([places(calls[`required-${i}`])[0], places(calls[`imported-${i}`])[0]], [line(lines), line(lines)]);
+    }
+    assert.equal(places(calls['imported-last'])[0], line(9));
+    // The maps of a few are kept. What is on disk by now would give a wrong line.
+    assert.match(places(calls['imported-old'])[0], /^out\/stock\.mjs:\d+$/);
+  });
+
+  it('is found in the page that was compiled last, wherever Next.js 13 and 14 write their pages', async () => {
+    const PAGE = `import { load } from 'lib/stock';
+import { load as loadOther } from 'lib/other';
+
+export type Props = { name: string };
+
+export const page = ({ name }: Props) => load(name);
+export const late = ({ name }: Props) => loadOther(name);
+`;
+    const stock = (lines) => compile('webpack://shop/./lib/stock.ts?a1b2', edited(lines));
+    const page = (lines) =>
+      bundle({ 'lib/other': stock(0), 'lib/stock': stock(lines), 'app/page': compile('webpack://shop/./app/page.ts?c3d4', PAGE) });
+    const dir = project({
+      'build/server/app/first.js': page(0),
+      'build/server/app/second.js': page(4),
+      'main.js': `
+        const fs = require('fs');
+        (async () => {
+          await require('./build/server/app/first').page({ name: 'first' });
+          await new Promise((resolve) => setTimeout(resolve, 300)); // they are looked for every now and then
+          const second = require('./build/server/app/second');
+          await second.page({ name: 'second' });
+          fs.appendFileSync('build/server/app/second.js', '// compiled again');
+          await second.late({ name: 'late' });
+        })();
+      `,
+    });
+    const { calls } = await callsOf(dir, 'main.js', 3);
+    const lineInPage = (text) => `app/page.ts:${lineOf(PAGE, text)}`;
+    assert.deepEqual(places(calls.first).slice(0, 2), [line(0), lineInPage(' load(name)')]);
+    assert.deepEqual(places(calls.second).slice(0, 2), [line(4), lineInPage(' load(name)')]);
+    // This module wasn't looked at before the file changed. All that is sure then is its name.
+    assert.deepEqual(places(calls.late).slice(0, 2), ['lib/other.ts', lineInPage(' loadOther(name)')]);
+  });
 });
 
 /** A source map with these entries: column in the code, file, line and column in it, all from 0. */
@@ -224,25 +347,48 @@ function mapWith(sources, entries) {
 }
 
 describe('minified code', () => {
-  it('has no line for a call of a function that was written in its place', async () => {
-    const MENU = "export const menu = (url) => {\n  return fetch(url + 'inlined');\n};\n";
-    const code = "exports.page=u=>(()=>{return fetch(u+'inlined')})();";
-    const map = mapWith(
-      ['../src/page.ts', '../src/menu.ts'],
-      [
-        [code.indexOf('(()'), 0, 2, 32],
-        [code.indexOf('fetch('), 1, 1, 9],
-        [code.indexOf('})()'), 1, 2, 0],
-      ]
-    );
+  const MENU = 'export const menu = (url) => {\n  return fetch(url);\n};\n';
+  const inMenu = `src/menu.ts:${lineOf(MENU, 'fetch(')}`;
+  const sources = ['../src/page.ts', '../src/menu.ts'];
+  let calls;
+  before(async () => {
+    const inlined = 'exports.page=u=>(()=>{return fetch(u)})();\n';
+    const renamed = 'const t=u=>fetch(u);exports.page=u=>t(u);\n';
     const dir = project({
       'src/menu.ts': MENU,
       'src/page.ts': "import { menu } from './menu';\n\nexport const page = (url) => menu(url);\n",
-      'out/page.js': `${code}\n//# sourceMappingURL=${inBase64(map)}\n`,
-      'main.js': "require('./out/page').page(process.env.TARGET_ORIGIN + '/json?call=');\n",
+      'out/inlined.js': withMap({
+        code: inlined,
+        map: mapWith(sources, [
+          [inlined.indexOf('(()'), 0, 2, 32],
+          [inlined.indexOf('fetch('), 1, 1, 9],
+          [inlined.indexOf('})()'), 1, 2, 0],
+        ]),
+      }),
+      'out/renamed.js': withMap({
+        code: renamed,
+        map: mapWith(sources, [
+          [renamed.indexOf('fetch('), 1, 1, 9],
+          [renamed.indexOf('t(u)'), 0, 2, 29],
+        ]),
+      }),
+      'main.js': `
+        for (const name of ['inlined', 'renamed']) require('./out/' + name).page(process.env.TARGET_ORIGIN + '/json?call=' + name);
+      `,
     });
-    const { calls } = await callsOf(dir, 'main.js', 1);
-    assert.deepEqual(places(calls.inlined), [`src/menu.ts:${lineOf(MENU, 'fetch(')}`, 'main.js:1']);
+    ({ calls } = await callsOf(dir, 'main.js', 2));
+  });
+
+  it('has no line for a call of a function that was written in its place', () => {
+    assert.deepEqual(places(calls.inlined), [inMenu, 'main.js:2']);
+  });
+
+  it('has the names that are left, and not the letters the others became', () => {
+    assert.deepEqual(places(calls.renamed), [inMenu, 'src/page.ts:3', 'main.js:2']);
+    assert.deepEqual(
+      calls.renamed.stack.map((l) => l.name),
+      [undefined, 'page', undefined]
+    );
   });
 });
 
@@ -284,6 +430,24 @@ describe('the name of a function', () => {
     const names = Object.entries(calls).map(([name, e]) => [name, e.stack[1].name]);
     assert.deepEqual(Object.fromEntries(names), { number: undefined, module: undefined, letters: 'kullanıcıGetir' });
   });
+
+  it('is what it goes by in the code, without all that V8 finds around it', async () => {
+    const dir = project({
+      'main.js': `
+        const send = (name) => fetch(process.env.TARGET_ORIGIN + '/json?call=' + name);
+        const routes = { users: {} };
+        exports.load = () => send('exported');
+        exports.jobs = { every: [() => send('listed')] };
+        routes.users.get = () => send('kept');
+        (0, exports.load)();
+        (0, exports.jobs.every[0])();
+        routes.users.get();
+      `,
+    });
+    const { calls } = await callsOf(dir, 'main.js', 3);
+    const names = Object.entries(calls).map(([name, e]) => [name, e.stack[1].name]);
+    assert.deepEqual(Object.fromEntries(names), { exported: 'load', listed: undefined, kept: 'get' });
+  });
 });
 
 describe('packages', () => {
@@ -297,6 +461,7 @@ exports.heartbeat = function heartbeat(url) {
     const dir = project({
       'node_modules/retry/index.js': RETRY,
       'node_modules/axios/index.js': 'exports.get = (url) => fetch(url);\nexports.later = (url) => { setTimeout(() => fetch(url), 5); };\n',
+      'node_modules/next/dist/compiled/edge-runtime/index.js': 'exports.run = (url) => { setTimeout(() => fetch(url), 5); };\n',
       'main.js': `
         const { retry, heartbeat } = require('retry');
         const axios = require('axios');
@@ -304,9 +469,10 @@ exports.heartbeat = function heartbeat(url) {
         retry(() => axios.get(url + 'app')); // the app's
         setTimeout(heartbeat, 5, url + 'package');
         axios.later(url + 'client');
+        require('next/dist/compiled/edge-runtime').run(url + 'edge');
       `,
     });
-    ({ calls } = await callsOf(dir, 'main.js', 3));
+    ({ calls } = await callsOf(dir, 'main.js', 4));
   });
 
   it('are left out where the app is on the stack', () => {
@@ -320,5 +486,6 @@ exports.heartbeat = function heartbeat(url) {
 
   it('are not named for sending what others ask them to', () => {
     assert.equal(calls.client.stack, undefined);
+    assert.equal(calls.edge.stack, undefined);
   });
 });

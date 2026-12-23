@@ -356,7 +356,9 @@ tell('at once' if time.monotonic() - start < 5 else 'late')
 `);
     const mocks = write('gone.json', JSON.stringify([{ id: 'm', enabled: true, method: '', url: '*mocked', response: { status: 418, headers: {}, body: '' } }]));
     const told = () => (fs.existsSync(path.join(dir, 'told')) ? fs.readFileSync(path.join(dir, 'told'), 'utf8') : '');
-    const nb = await runCli({ args: ['--mocks', mocks], command: [python.command, file], env: envOf(), cwd: dir });
+    // Windows ends what a program started along with it, unless that is detached.
+    const start = `require('child_process').spawn(process.argv[1], [process.argv[2]], { detached: true, stdio: 'ignore' })`;
+    const nb = await runCli({ args: ['--mocks', mocks], command: [process.execPath, '-e', start, python.command, file], env: envOf(), cwd: dir });
     await waitFor(() => told() === '418\n', { label: 'the first call' });
     nb.child.kill('SIGKILL');
     await nb.exited;

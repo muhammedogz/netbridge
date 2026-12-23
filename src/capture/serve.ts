@@ -35,6 +35,7 @@ function inContext(handler: Handler): Handler {
     const arrival = () => (seen ??= { method: request.method, url: withoutCredentials(request.url), headers: headersOf(request) });
     let ending: () => Ending = () => ({ phase: 'end' });
     const inbound = newInbound(arrival, () => ending());
+    inbound.request = request;
     const failed = (err: unknown) => {
       ending = () => ({ phase: 'error', error: errorText(err) });
       inbound.close();

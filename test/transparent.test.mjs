@@ -29,6 +29,7 @@ const EXPECTED = {
     [null, '5', 'bytes'],
     ['text/x-own', '12', 'of a Request'],
   ],
+  'uploads from a stream': VARIES,
   'an answer before the upload is over': VARIES,
   'a stream sent again after a refused connection': VARIES,
   'the referrer of a Request': VARIES,
@@ -117,6 +118,8 @@ describe('what is captured of it', () => {
     assert.equal(one('one-buffer').reqBody, 'first second');
     assert.match(one('form').reqBody, /name="name"\r\n\r\nŞükrü\r\n[\s\S]*filename="me\.png"[\s\S]*the bytes/);
     assert.deepEqual(['blob', 'params', 'bytes', 'request'].map((name) => one(name).reqBody), ['a blob', 'q=%C3%BC', 'bytes', 'of a Request']);
+    const fromStreams = ['of-pieces', 'of-text', 'of-response', 'in-request', 'and-options'].map((name) => one(name).reqBody);
+    assert.deepEqual(fromStreams, ['two pieces', 'a text', 'ten bytes', 'in a Request', 'with options']);
   });
 
   it('uploads that nobody took', () => {

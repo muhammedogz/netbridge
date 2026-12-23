@@ -16,7 +16,7 @@ import { processEnded, tokensInHeaders } from '../protocol';
 import type { Hop, NetbridgeEvent } from '../protocol';
 import { callSite } from './callsite';
 import { now } from './clock';
-import { currentFetch, currentParent } from './context';
+import { type FetchCall, currentFetch, currentParent } from './context';
 import {
   BodyCollector,
   ChunkTimeline,
@@ -51,6 +51,8 @@ interface State {
 const states = new WeakMap<object, State>();
 /** Requests of the fetch wrapper's calls. */
 const hops = new WeakMap<object, Hop>();
+/** Those of them whose body is recorded from here. */
+const bodies = new WeakMap<object, FetchCall['sent']>();
 
 /**
  * undici's header shapes: a flat [name, value, ...] array of strings or
@@ -85,6 +87,8 @@ function created(request: any): void {
   const call = currentFetch();
   if (call) {
     const hop: Hop = { method, url };
+    // A redirect can have the same body sent once more.
+    if (!call.hops.length) bodies.set(request, call.sent);
     call.hops.push(hop);
     hops.set(request, hop);
     return;
@@ -160,9 +164,11 @@ function subscribe(name: string, handler: (message: any) => void): void {
 export function patchUndici(): void {
   subscribe('undici:request:create', onCreate);
   subscribe('undici:request:bodyChunkSent', ({ request, chunk }) => {
+    bodies.get(request)?.add(chunk);
     const state = states.get(request);
     if (state && !state.bodyKnown) state.sent.push(chunk);
   });
+  subscribe('undici:request:bodySent', ({ request }) => bodies.get(request)?.end());
   subscribe('undici:request:headers', ({ request, response }) => {
     const hop = hops.get(request);
     if (hop) hop.status = response.statusCode;

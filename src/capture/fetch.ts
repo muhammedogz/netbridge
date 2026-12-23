@@ -14,10 +14,10 @@ import { mockedBody } from '../charset';
 import { mockAction, processEnded, tokensInHeaders } from '../protocol';
 import type { CodeLine, Hop, MockResponse, MockRule, NetbridgeEvent } from '../protocol';
 import { bun, deno } from '../runtime';
-import { asItCame, typeBlob } from './bunfetch';
+import { asItCame, bunRequest, copyOf, isStreaming, restOf, sendsLengthOfWhole, tellsWhatItSends, typeBlob } from './bunfetch';
 import { callSite } from './callsite';
 import { cancelLater, later, now } from './clock';
-import { type FetchCall, callsAbove, cameBack, currentParent, outsideFetch, runInFetch } from './context';
+import { type FetchCall, callsAbove, cameBack, currentParent, currentRequest, outsideFetch, runInFetch } from './context';
 import { mockFor, mocksReady } from './mocks';
 import {
   BodyCollector,
@@ -208,9 +208,11 @@ interface Outgoing {
   request: Described;
   body: SentBody;
   /** The body, when only reading it tells what it is. */
-  stream?: Bytes | null;
+  readonly stream?: Bytes | null;
   /** That stream is the app's own. */
   lent: boolean;
+  /** The body is recorded from what the runtime tells of it. */
+  told?: boolean;
   /** The body of the response is to stay the way it is sent. */
   packed?: boolean;
   send(): Promise<Response>;
@@ -222,10 +224,7 @@ interface HeldBody {
   length: number | null;
 }
 
-/**
- * The body in a Request of Deno's. To ask for `body` or a clone() would make a
- * stream of a text, which then goes out without a length.
- */
+/** The body in a Request of Deno's. */
 function heldBody(request: Request): HeldBody | null | undefined {
   const key = Object.getOwnPropertySymbols(request).find((symbol) => symbol.description === 'request');
   return key && (request as unknown as Record<symbol, { body?: HeldBody | null }>)[key]?.body;
@@ -295,45 +294,93 @@ function prepare(original: Fetch, Own: typeof Request, input: RequestInfo | URL,
   };
 }
 
+/** The length of a response's body, by the stream that the app has in its place. */
+const lengths = new WeakMap<object, () => number | undefined>();
+
+/**
+ * The length that Bun or Deno would send with a stream, if they know one. They
+ * may for the body of a response, and Deno does for the one of the request that
+ * is being handled. All there is to see of that is that there is something
+ * behind the stream.
+ */
+function lengthOf(stream: object): number | undefined {
+  if (bun || lengths.has(stream)) return lengths.get(stream)?.();
+  const behind = Object.getOwnPropertySymbols(stream).find((symbol) => symbol.description === '[[resourceBacking]]');
+  if (!behind || !(stream as Record<symbol, unknown>)[behind]) return undefined;
+  try {
+    const inbound = currentRequest();
+    const length = inbound?.headers.get('content-length');
+    return length && inbound?.body === stream ? Number(length) : undefined;
+  } catch {
+    return undefined; // a request that is over
+  }
+}
+
 /** Options that are in the Request by now, and could be something else when fetch reads them. */
 const IN_REQUEST = new Set(['method', 'headers', 'body', 'signal', 'duplex']);
 
 /**
+ * Record the body in a Request of Bun's or Deno's, unless only its stream tells
+ * what that is. To ask for `body` would make a stream of a text, too, which
+ * then goes out in chunks instead of with its length.
+ */
+function seeBody(request: Request, body: SentBody, given?: unknown): boolean {
+  const held = deno && heldBody(request);
+  if (deno ? !held : /^(?:GET|HEAD)$/.test(request.method)) body.end();
+  else if (held && 'body' in held.streamOrStatic) body.known(held.streamOrStatic.body);
+  else if (held ? held.length === null : isStreaming(request)) return false;
+  else {
+    const copy = copyOf(request, given);
+    if (copy) void readUpToLimit(copy, body).catch(() => {});
+    else body.end();
+  }
+  return true;
+}
+
+/**
  * A call for the fetch of Bun or Deno. As for Node's the Request is made now,
- * and is both recorded and sent. Its body has to stay the way it is as well:
- * with `body` in hand these two send one of a known length in chunks.
+ * and is both recorded and sent.
  */
 function prepareElsewhere(original: Fetch, Own: typeof Request, input: RequestInfo | URL, init: Options = {}): Outgoing {
-  const request = new Own(input, init);
   const given: unknown = init.body;
+  const rest = restOf(given);
+  const request = bun ? bunRequest(Own, input, rest ? withBody(init, rest) : init) : new Own(input, init);
   const body = new SentBody();
   // Both have options that a Request knows nothing of: `proxy`, `tls`, `client`, …
   const options: Options = Object.fromEntries(Object.entries(init).filter(([name]) => !IN_REQUEST.has(name)));
   // Bun 1.2 leaves this one out of the Request.
   options.redirect = init.redirect ?? request.redirect;
 
+  const length = isStream(given) ? lengthOf(given) : undefined;
+  if (bun && length !== undefined && !request.headers.has('content-length')) {
+    request.headers.set('content-length', String(length));
+  }
+  let sent = request;
   let stream: Bytes | null | undefined;
-  const held = deno && !given ? heldBody(request) : undefined;
+  let told = false;
   if (isPlain(given)) body.known(plainBody(given));
-  else if (held && 'body' in held.streamOrStatic) body.known(held.streamOrStatic.body);
-  // The app's own, handed over as it is or in a Request.
-  else if (isStream(given) || (held && held.length === null)) stream = request.body;
-  else if (given || (bun && !/^(?:GET|HEAD)$/.test(request.method))) {
-    const copy = request.clone().body;
-    if (copy) void readUpToLimit(copy, body).catch(() => {});
-    else body.end();
-  } else body.end();
+  else if (!seeBody(request, body, given)) {
+    if (tellsWhatItSends) told = true;
+    else stream = request.body;
+  }
   if (stream) {
-    options.body = watched(stream, body);
-    options.duplex = 'half';
+    const copied: Options = { body: watched(stream, body), duplex: 'half' };
+    if (bun || length === undefined) Object.assign(options, copied);
+    else {
+      sent = new Own(request, copied);
+      heldBody(sent)!.length = length;
+    }
   }
   return {
     request,
     body,
-    stream,
+    get stream() {
+      return told ? request.body : stream;
+    },
     lent: isStream(given),
+    told,
     packed: (init as { decompress?: boolean }).decompress === false, // an option of Bun's
-    send: () => original.call(globalThis, request, options),
+    send: () => original.call(globalThis, sent, options),
   };
 }
 
@@ -347,8 +394,9 @@ function withBody(init: Options, body: Bytes): Options {
 /**
  * A call for a fetch that isn't the one the app was started with, such as one
  * that a preload of the app wraps around it. That one gets the arguments as
- * they are, and what is made of them here serves the record only. Undefined
- * when they make no sense.
+ * they are, and what is made of them here serves the record only. On Bun and
+ * Deno that goes without the body when only a stream tells what it is.
+ * Undefined when the arguments make no sense.
  */
 export function describe(original: Fetch, input: RequestInfo | URL, init: Options | undefined): Outgoing | undefined {
   try {
@@ -373,12 +421,15 @@ export function describe(original: Fetch, input: RequestInfo | URL, init: Option
     if (isPlain(given)) body.known(plainBody(given));
     else if (isStream(given)) {
       // One in use already is for fetch to turn down.
-      if ('getReader' in given && !(given as Bytes).locked) {
+      if (!bun && !deno && 'getReader' in given && !(given as Bytes).locked) {
         stream = given as Bytes;
         args = [input, withBody(init as Options, watched(stream, body))];
       }
     } else if (given != null) {
       if (request.body) void readUpToLimit(request.body, body).catch(() => {});
+    } else if (bun || deno) {
+      if (Own && input instanceof Own) seeBody(input, body);
+      else body.end();
     } else if (from.body) {
       if ('pipeThrough' in from.body) tap((stream = from.body), body);
     } else body.end();
@@ -510,6 +561,7 @@ export function passThrough(response: Response, source: Bytes | null, watcher: W
   let open: Watcher | undefined = watcher;
   /** All of it has arrived. */
   let whole = false;
+  let size = 0;
   let reading = false;
   // What is made here must not hold on to the body: the connection holds on to
   // `reader`, and would keep a body alive that the app has long forgotten.
@@ -553,6 +605,7 @@ export function passThrough(response: Response, source: Bytes | null, watcher: W
       return;
     }
     const { value } = piece;
+    size += value.byteLength;
     open.onData(value);
     // Handing the bytes over empties `value`. In development React goes through
     // what a page has waited for, and over emptied bytes it never ends the page.
@@ -591,11 +644,12 @@ export function passThrough(response: Response, source: Bytes | null, watcher: W
   const { type, url, redirected, status, ok, statusText, headers } = response;
   let copy: Response;
   try {
+    const goingOut = headersOfCopy(response, watcher.packed === true);
+    if (sendsLengthOfWhole) lengths.set(passed, () => (whole ? size : undefined));
+    const length = deno && goingOut.get('content-length');
+    if (length) lengths.set(passed, () => Number(length));
     // The constructor refuses statuses past 599, which servers do send.
-    copy = new (response.constructor as typeof Response)(passed, {
-      status: status > 599 ? 200 : status,
-      headers: headersOfCopy(response, watcher.packed === true),
-    });
+    copy = new (response.constructor as typeof Response)(passed, { status: status > 599 ? 200 : status, headers: goingOut });
   } catch (err) {
     end();
     reader.releaseLock();
@@ -671,7 +725,7 @@ async function capture(call: Outgoing): Promise<Response> {
 
     const rule = mockFor(method, url);
     const parentId = currentParent();
-    const marked: FetchCall = { hops: [] };
+    const marked: FetchCall = { hops: [], sent: call.told ? call.body : undefined };
     const send = () => runInFetch(marked, call.send);
     const start = now();
     const answer = rule ? applyRule(rule, call, send) : send();

@@ -55,6 +55,7 @@ export async function startOddOrigin() {
       res.write('only this', () => setTimeout(() => req.socket.destroy(), 20));
     },
     '/moved': (_req, res) => res.writeHead(302, { location: '/plain?case=target' }).end('moved'),
+    '/sized': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '9' }).end('ten bytes'),
     '/plain': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain' }).end('plain text'),
     '/999': (_req, res) => res.writeHead(999, 'Request denied').end('denied'),
     '/bomb': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'br' }).end(bomb),

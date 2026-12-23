@@ -80,7 +80,16 @@ const answers = {
     return new HTMLRewriter().on('h1', { element: (h1) => void h1.setInnerContent('rewritten') }).transform(res);
   },
   '/forward': (request) => fetch(new Request(`${origin}/got`, request)),
-  '/forward-stream': (request) => fetch(`${origin}/echo`, { method: 'POST', body: request.body, duplex: 'half' }),
+  '/forward-parts': ({ method, headers, body }) => fetch(`${origin}/got`, { method, headers, body, duplex: 'half' }),
+  '/forward-stream': async ({ body }) => {
+    const res = await fetch(`${origin}/got`, { method: 'POST', body, duplex: 'half' });
+    // Passed on as it is, a big answer has its length on Bun if all of it was there by then.
+    return new Response(await res.text());
+  },
+  '/forward-later': async (request) => {
+    await sleep(50);
+    return fetch(`${origin}/got`, { method: 'POST', body: request.body, duplex: 'half' });
+  },
   '/read': async (request) => {
     const text = await request.text();
     await (await fetch(`${origin}/json`)).json();

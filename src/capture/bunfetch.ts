@@ -1,8 +1,10 @@
 /**
- * The responses of Bun's fetch. Bun.write(), HTMLRewriter, a static route and
- * others take one as it is, past all that JavaScript sees of it, and don't get
- * along with one that is made of a stream. So the app gets the very one that
- * came whenever its body is there already, which goes for most.
+ * Bun's fetch, where it has ways of its own.
+ *
+ * Bun.write(), HTMLRewriter, a static route and others take a response as it
+ * is, past all that JavaScript sees of it, and don't get along with one that
+ * is made of a stream. So the app gets the very one that came whenever its
+ * body is there already, which goes for most.
  *
  * Before Bun 1.4.5 even Bun.write() waits forever for a stream. There the app
  * gets the one that came with a body still on its way too. It is copied from
@@ -14,10 +16,57 @@ import { later } from './clock';
 import type { Watcher, passThrough } from './fetch';
 import { errorText } from './shared';
 
-const takesStreams = !bun || bun.semver.order(bun.version, '1.4.5') >= 0;
+/** Whether this is Bun, of that version or later. */
+const since = (version: string) => bun !== undefined && bun.semver.order(bun.version, version) >= 0;
+const takesStreams = !bun || since('1.4.5');
 
-/** Whether all of the body is there. No other way to find out leaves the body as it is. */
-const isWhole = (response: Response) => /^\s+Blob \(/m.test(bun!.inspect(response));
+/** Whether that is the body, by what Bun prints. No other way to find out leaves the body as it is. */
+const hasBody = (kind: 'Blob' | 'ReadableStream', of: Request | Response) =>
+  new RegExp(`^\\s+${kind} [({]`, 'm').test(bun!.inspect(of));
+
+/** Whether all of the body is there. */
+const isWhole = (response: Response) => hasBody('Blob', response);
+
+/** Bun sends the length of a body that it goes on to load after the headers, once all of it is there. */
+export const sendsLengthOfWhole = since('1.4.5');
+
+/** Bun tells what it sends, on the channels that undici has for that on Node. */
+export const tellsWhatItSends = since('1.5.0');
+
+/**
+ * Bun 1.4.5 sends the length of a stream whose content is there, and only a
+ * clone() finds that out. Before that, Bun has made a Blob of such a stream by
+ * the time it is in a Request.
+ */
+const onlyCloneTells = since('1.4.5') && !tellsWhatItSends;
+
+/** Whether the body of a request is a stream that has to stay the way it is. */
+export const isStreaming = (request: Request) => !onlyCloneTells && hasBody('ReadableStream', request);
+
+const rests = new WeakMap<object, ReadableStream>();
+
+/**
+ * What a clone() has left of a stream of the app's. It may send that once more
+ * when the connection never came about.
+ */
+export const restOf = (given: unknown) => rests.get(given as object);
+
+/** A copy of the body of a request, which `given` was made into. */
+export function copyOf(request: Request, given: unknown): ReadableStream<Uint8Array> | null {
+  const { body } = request.clone();
+  if (onlyCloneTells && given && hasBody('ReadableStream', request)) rests.set(given as object, request.body!);
+  return body;
+}
+
+/**
+ * The Request that fetch would make. Bun 1.3 never sends the stream of one that
+ * is made of another Request and options, so that one is made of its parts.
+ */
+export function bunRequest(Own: typeof Request, input: RequestInfo | URL, init: RequestInit): Request {
+  if (takesStreams || init.body || !(input instanceof Own) || !isStreaming(input)) return new Own(input, init);
+  const { url, method, headers, signal, redirect, body } = input;
+  return new Own(url, { method, headers, signal, redirect, ...init, body, duplex: 'half' } as RequestInit);
+}
 
 /** Record a body that is there. A clone() takes nothing from it. */
 function readWhole(response: Response, { onData, finish }: Watcher): void {

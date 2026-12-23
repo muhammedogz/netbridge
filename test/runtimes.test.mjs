@@ -26,7 +26,7 @@ const RUNTIMES = {
   },
   deno: {
     command: ['deno', 'run', '-A'],
-    flawedBefore: ['2.7.0', ['an answer before the upload is over', 'a connection lost in the middle of a body']],
+    flawedBefore: ['2.7.14', ['an answer before the upload is over', 'a connection lost in the middle of a body']],
     mapsSince: '2.8.0',
   },
 };
@@ -106,7 +106,10 @@ REQUESTS.push(
   { url: '/routes/methods', method: 'POST', body: 'a body' },
   { url: '/read?q=1', method: 'POST', headers: { 'x-id': '6' }, body: 'read me' },
   { url: '/forward', method: 'POST', headers: { 'content-type': 'text/x-own' }, body: 'a body' },
-  { url: '/forward-stream', method: 'POST', body: 'a stream' }
+  { url: '/forward-parts', method: 'POST', headers: { 'content-type': 'text/x-own' }, body: 'its parts' },
+  { url: '/forward-stream', method: 'POST', body: 'a stream' },
+  { url: '/forward-stream', method: 'POST', body: 'a big one '.repeat(30_000) },
+  { url: '/forward-later', method: 'POST', body: 'a stream, later' }
 );
 
 for (const [name, { command, flawedBefore, mapsSince }] of Object.entries(RUNTIMES)) {
@@ -132,7 +135,8 @@ for (const [name, { command, flawedBefore, mapsSince }] of Object.entries(RUNTIM
         assert.ok(seenIn(alone.output), alone.output);
         assert.deepEqual(seenIn(under.output), seenIn(alone.output), under.output);
         assert.equal(under.calls.reused.reqBody, 'as it was');
-        assert.equal(under.calls.upload.reqBody, 'one,two');
+        const bodies = ['upload', 'of-pieces', 'of-text', 'of-response', 'in-request', 'and-options'].map((call) => under.calls[call].reqBody);
+        assert.deepEqual(bodies, ['one,two', 'two pieces', 'a text', 'ten bytes', 'in a Request', 'with options']);
         assert.equal(under.calls.latin1.resBody, 'café');
       } finally {
         other.close();
@@ -187,8 +191,11 @@ for (const [name, { command, flawedBefore, mapsSince }] of Object.entries(RUNTIM
 
       it('has a request that was passed on, one that failed, and one of a route', async () => {
         const list = await nb.waitForRequests((l) => l.every(settled), 'everything settled');
-        const [forwarded] = visitsOf(list, '/forward');
-        assert.deepEqual([forwarded.calls[0].method, forwarded.calls[0].reqBody], ['POST', 'a body']);
+        const sentOn = (url) => visitsOf(list, url).map(({ calls }) => [calls[0].method, calls[0].reqBody.slice(0, 20)]);
+        assert.deepEqual(sentOn('/forward'), [['POST', 'a body']]);
+        assert.deepEqual(sentOn('/forward-parts'), [['POST', 'its parts']]);
+        assert.deepEqual(sentOn('/forward-stream').sort(), [['POST', 'a big one a big one '], ['POST', 'a stream']]);
+        assert.deepEqual(sentOn('/forward-later'), [['POST', 'a stream, later']]);
         const [{ visit: failed }] = visitsOf(list, '/rejects');
         assert.deepEqual([failed.state, failed.error], ['error', 'rejected']);
         if (name === 'bun') assert.equal(new URL(visitsOf(list, '/routes/users/7')[0].calls[0].url).search, '?user=7');

@@ -76,6 +76,27 @@ const cases = {
     ];
   },
 
+  async 'uploads from a stream'() {
+    const stream = (...pieces) =>
+      new ReadableStream({
+        start(controller) {
+          for (const piece of pieces) controller.enqueue(bytes(piece));
+          controller.close();
+        },
+      });
+    const inRequest = (name, ...pieces) => new Request(u('/got', name), { method: 'POST', body: stream(...pieces), duplex: 'half' });
+    const source = await fetch(u('/sized', 'source'));
+    await sleep(100); // Bun sends the length of a body that has arrived
+    return [
+      await upload('of-pieces', { body: stream('two ', 'pieces'), duplex: 'half' }),
+      await upload('of-nothing', { body: stream(), duplex: 'half' }),
+      await upload('of-text', { body: new Response('a text').body, duplex: 'half' }),
+      await upload('of-response', { body: source.body, duplex: 'half' }),
+      await (await fetch(inRequest('in-request', 'in a ', 'Request'))).json(),
+      await (await fetch(inRequest('and-options', 'with ', 'options'), { headers: { 'content-type': 'text/x-own' } })).json(),
+    ];
+  },
+
   async 'an answer before the upload is over'() {
     let timer;
     let told = false;
@@ -104,7 +125,7 @@ const cases = {
       },
     });
     const init = { method: 'POST', body, duplex: 'half' };
-    const first = await fetch(`http://127.0.0.1:${await closedPort()}/?case=refused`, init).catch((err) => err.cause.code);
+    const first = await fetch(`http://127.0.0.1:${await closedPort()}/?case=refused`, init).catch((err) => err.cause?.code ?? err.code ?? err.name);
     return [first, (await (await fetch(u('/echo', 'again'), init)).json()).body];
   },
 

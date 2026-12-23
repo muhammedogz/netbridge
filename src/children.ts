@@ -107,21 +107,29 @@ type WorkerClass = new (...args: any[]) => object;
  * do so by themselves. Bun has an option for it.
  */
 export function keepInWorkers(preload: string): void {
-  const start: ProxyHandler<WorkerClass> = {
-    construct(Original, args, Own) {
-      const [file, options, ...rest] = args;
-      // Without a file, or with options that are none, it is for Bun to say so.
-      if (args.length === 0 || options === null || !/^(?:object|undefined)$/.test(typeof options)) return Reflect.construct(Original, args, Own);
-      const others = [options?.preload ?? []].flat().filter((name) => name !== preload);
-      return Reflect.construct(Original, [file, { ...options, preload: [preload, ...others] }, ...rest], Own);
-    },
-  };
-  // Up to Bun 1.3 the one of worker_threads makes a global one, and since then
+  // Up to Bun 1.3 the class of worker_threads makes a global one, and since then
   // it is one of its own.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  for (const home of [globalThis, require('worker_threads')] as { Worker: WorkerClass }[]) {
+  const homes: { Worker: WorkerClass }[] = [globalThis as any, require('worker_threads')];
+  // Without options, a global one gets the variables this process was started
+  // with. With options it gets those of now, which the app may have changed.
+  const defaults = [{ env: { ...process.env } }, {}];
+  homes.forEach((home, i) => {
     const Original = home.Worker;
-    home.Worker = new Proxy(Original, start);
+    home.Worker = new Proxy(Original, {
+      construct(_, args, Own) {
+        const [file, options = defaults[i], ...rest] = args;
+        // Without a file, or with options that are none, it is for Bun to say so.
+        if (args.length === 0 || options === null || typeof options !== 'object') return Reflect.construct(Original, args, Own);
+        const others = [options.preload ?? []].flat().filter((name) => name !== preload);
+        const own = { ...Object.getOwnPropertyDescriptors(options), preload: { value: [preload, ...others], enumerable: true } };
+        // The rest is read from the object of the app, which may be of a class with getters.
+        const all = new Proxy(Object.create(Object.getPrototypeOf(options), own), {
+          get: (copy, name) => (name === 'preload' ? copy : options)[name],
+        });
+        return Reflect.construct(Original, [file, all, ...rest], Own);
+      },
+    });
     Object.defineProperty(Original.prototype, 'constructor', { value: home.Worker, configurable: true, writable: true });
-  }
+  });
 }

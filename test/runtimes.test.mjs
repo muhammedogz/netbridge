@@ -362,6 +362,7 @@ export async function load(name: string): Promise<Stock> {
       it('can have workers, which see what they see without netbridge', async () => {
         const dir = project({
           'own.cjs': 'globalThis.loaded = (globalThis.loaded ?? 0) + 1;',
+          'look.mjs': "console.log('[app] look', process.env.CHANGED, process.env.A, process.env.PATH === undefined, process.env.path === undefined, process.argv.slice(2).join());",
           'job.mjs': `
             const [name, inner] = process.argv.slice(2);
             await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + name)).text();
@@ -373,6 +374,7 @@ export async function load(name: string): Promise<Stock> {
             const ended = (worker) => new Promise((resolve) => (worker.on ? worker.on('exit', resolve) : worker.addEventListener('close', resolve)));
             class Mine extends Thread {}
             const options = Object.freeze({ argv: ['thread'] });
+            process.env.CHANGED = 'after the start';
             await ended(new Worker(job, { argv: ['web', 'inner'] }));
             await ended(new Thread(job, options));
             await ended(new Worker(job, { argv: ['own'], preload: './own.cjs' }));
@@ -381,6 +383,14 @@ export async function load(name: string): Promise<Stock> {
             await ended(mine);
             for (const Any of [Worker, Thread]) {
               console.log('[app]', Any.name, Any.length, Any.prototype.constructor === Any, Object.keys(Any.prototype).includes('constructor'));
+              // One without options gets other variables than one with some, and options may come from anywhere.
+              class Options {
+                #argv = ['getter'];
+                get argv() { return this.#argv; }
+              }
+              for (const args of [[], [undefined], [{}], [{ env: { A: '1' } }], [new Options()], [Object.create({ argv: ['inherited'] })]]) {
+                await ended(new Any(new URL('./look.mjs', import.meta.url), ...args));
+              }
               for (const args of [[], [undefined], [5]]) {
                 try {
                   new Any(...args);
@@ -396,7 +406,7 @@ export async function load(name: string): Promise<Stock> {
         // The one in a worker may be done before or after the next one.
         const said = (output) => output.match(/^\[app\] .*$/gm).sort();
         assert.deepEqual(said(under.output), said(alone.output));
-        assert.equal(said(under.output).length, 14, under.output);
+        assert.equal(said(under.output).length, 26, under.output);
         const names = ['inner', 'mine', 'own', 'thread', 'web'];
         assert.deepEqual(Object.keys(under.calls).sort(), names);
         assert.deepEqual(names.map((call) => places(under.calls[call])[0]), names.map(() => 'job.mjs:3'));

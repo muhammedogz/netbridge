@@ -519,7 +519,7 @@ async function capture(call: Outgoing): Promise<Response> {
   const { url, method } = call.request;
   const outer = callsAbove(url);
   const stack = outer[0]?.stack ?? callSite();
-  let recorded = false;
+  let error: unknown;
   try {
     // Only the first calls of a process wait here, for the mock rules.
     const sync = mocksReady();
@@ -532,11 +532,12 @@ async function capture(call: Outgoing): Promise<Response> {
     const start = now();
     const answer = rule ? applyRule(rule, call, send) : send();
     const facts = { parentId, mocked: rule?.id, mockAction: rule && mockAction(rule), stack: stack() };
-    const response = await record(call, answer, start, facts, marked.hops);
-    recorded = true;
-    return response;
+    return await record(call, answer, start, facts, marked.hops);
+  } catch (err) {
+    error = err;
+    throw err;
   } finally {
-    cameBack(outer, recorded);
+    cameBack(outer, true, error);
   }
 }
 

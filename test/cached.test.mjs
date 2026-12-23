@@ -68,8 +68,7 @@ const origins = (calls) => calls.map((e) => [nameOf(e), e.source, e.cache, e.cac
 const places = (e) => (e.stack ?? []).map((l) => `${l.file}:${l.line}`);
 
 for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
-  // The React that comes with 13 is loaded once, and shares no more when its fetch is taken off.
-  const sharesAfterReload = !version.startsWith('13');
+  const major = parseInt(version, 10);
 
   describe(`calls that Next.js ${version} answers itself`, () => {
     let app;
@@ -117,6 +116,60 @@ for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
       }
     });
 
+    it('are not taken for cached when nothing is kept, whatever the options say', async () => {
+      for (const mode of ['dev', 'start']) {
+        const draft = await app.visit(`/${mode}/page?draft`, 4);
+        assert.deepEqual(origins(draft.calls), ['menu cache shared', 'menu fetch', 'user cache shared', 'user fetch']);
+        const never = await app.visit(`/${mode}/never`, 2);
+        assert.deepEqual(origins(never.calls), ['never cache shared', 'never fetch']);
+        const terse = await app.visit(`/${mode}/terse`, 2);
+        assert.deepEqual(origins(terse.calls), ['terse cache shared', 'terse fetch']);
+        // Earlier versions read it all before they give it to the app, which leaves no difference.
+        if (major < 15) continue;
+        const large = await app.visit(`/${mode}/large`, 2);
+        assert.deepEqual(origins(large.calls), ['large cache shared', 'large fetch']);
+      }
+    });
+
+    it('are all there when there are more than two', async () => {
+      const kept = Array(3).fill('four-kept cache hit revalidate: 60');
+      const sent = [...Array(3).fill('four-sent cache shared'), 'four-sent fetch'];
+      assert.deepEqual(origins((await app.visit('/start/four', 8)).calls), [...kept, 'four-kept fetch', ...sent]);
+      assert.deepEqual(origins((await app.visit('/start/four', 8)).calls), [kept[0], ...kept, ...sent]);
+      // The one that is made again and again isn't forgotten over a thousand others.
+      const { calls } = await app.visit('/start/many', 3);
+      assert.deepEqual(origins(calls), ['user cache shared', 'user cache shared', 'user fetch']);
+    });
+
+    it('can be shared by calls that would not have been kept, and by functions of unstable_cache()', async () => {
+      const mixed = [await app.visit('/dev/mixed', 2), await app.visit('/start/mixed', 2)];
+      assert.deepEqual(origins(mixed[0].calls), ['mixed cache shared', 'mixed fetch']);
+      assert.deepEqual(origins(mixed[1].calls), ['mixed cache hit revalidate: 60', 'mixed fetch']);
+      for (const mode of ['dev', 'start']) {
+        const { calls } = await app.visit(`/${mode}/functions`, 2);
+        assert.deepEqual(origins(calls), ['functions cache shared', 'functions fetch']);
+      }
+    });
+
+    it('fail together, with one error for all of them', async () => {
+      for (const mode of ['dev', 'start']) {
+        const { body, calls } = await app.visit(`/${mode}/broken`, 3);
+        assert.deepEqual(body, Array(3).fill(['fetch failed', true]));
+        assert.deepEqual(origins(calls), ['broken cache shared', 'broken cache shared', 'broken fetch']);
+        assert.deepEqual(new Set(calls.map((e) => e.state)), new Set(['error']));
+        assert.equal(new Set(calls.map((e) => e.error)).size, 1);
+        for (const e of calls) assert.equal(places(e)[0], at("url('broken', 'boom')"));
+      }
+    });
+
+    if (major < 15) {
+      it('are kept in a route handler without being asked to', async () => {
+        assert.deepEqual(origins((await app.visit('/dev/plain?route', 2)).calls), ['plain cache hit', 'plain fetch']);
+        assert.deepEqual(origins((await app.visit('/dev/plain?route', 2)).calls), ['plain cache hit', 'plain cache hit auto cache']);
+        assert.deepEqual(origins((await app.visit('/start/plain?route', 2)).calls), ['plain cache hit', 'plain cache hit']);
+      });
+    }
+
     it('are told apart by what they send', async () => {
       await app.visit('/dev/graphql', 2);
       for (const mode of ['dev', 'start']) {
@@ -139,8 +192,9 @@ for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
     });
 
     it('stay readable after an abort, and their copies have headers of their own', async () => {
-      await app.visit('/start/abort');
-      assert.deepEqual((await app.visit('/start/abort', 1)).body, JSON_BODY);
+      const aborted = await app.visit('/start/abort', 2);
+      assert.deepEqual(aborted.body, JSON_BODY);
+      assert.deepEqual(origins(aborted.calls), ['abort cache hit revalidate: 60', 'abort fetch']);
       await app.visit('/start/headers');
       const { body, calls } = await app.visit('/start/headers', 1);
       assert.deepEqual(body, [false, '1']);
@@ -157,7 +211,7 @@ for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
       assert.deepEqual(origins(calls), [
         'menu cache hit revalidate: 60',
         'menu cache hit revalidate: 60',
-        sharesAfterReload ? 'user cache shared' : 'user fetch',
+        'user cache shared',
         'user fetch',
       ]);
     });
@@ -175,6 +229,20 @@ for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
   });
 
   describe(`a fetch of the app's below the one of Next.js ${version}`, () => {
+    for (const over of ['copied', 'looked', 'defined']) {
+      it(`leaves the calls that Next.js answers in the list (${over})`, async () => {
+        const app = await serve(version, { env: { OVER: over } });
+        try {
+          // Nor does it see what is watched there.
+          assert.deepEqual((await app.visit('/start/keys')).body, []);
+          const { calls } = await app.visit('/dev/page', 4);
+          assert.deepEqual(origins(calls), ['menu cache hit revalidate: 60', 'menu fetch', 'user cache shared', 'user fetch']);
+        } finally {
+          await app.stop();
+        }
+      });
+    }
+
     it('answers calls that are in no list, and changes others', async () => {
       const app = await serve(version, { env: { MOCKS: 'first' } });
       try {
@@ -192,6 +260,20 @@ for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
     });
   });
 }
+
+describe('calls that Next.js 13.4.0 answers itself', () => {
+  it('are recorded, though it leaves nothing on the answers to tell them by', async () => {
+    const app = await serve('13.4.0');
+    try {
+      await app.visit('/start/page', 4);
+      const { calls } = await app.visit('/start/page', 4);
+      const hit = 'menu cache hit revalidate: 60';
+      assert.deepEqual(origins(calls), [hit, hit, 'user cache shared', 'user fetch']);
+    } finally {
+      await app.stop();
+    }
+  });
+});
 
 describe("calls that Next.js answers in a server of the app's own", () => {
   const starts = {

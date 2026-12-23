@@ -16,6 +16,58 @@ exports.page = async function page() {
 /** Without options that would have the answer kept: a tag alone doesn't. */
 exports.tags = () => Promise.all([1, 2].map(() => json(fetch(url('tags'), { next: { tags: ['a'] } }))));
 
+/** One answer for all of them, or the cache's from the second one on. */
+exports.four = async () => {
+  const kept = () => json(fetch(url('four-kept'), { next: { revalidate: 60 } }));
+  const sent = () => json(fetch(url('four-sent'), { cache: 'no-store' }));
+  for (let i = 0; i < 2; i++) await Promise.all([kept(), kept(), sent(), sent()]);
+};
+
+/** Nothing of this is kept, whatever else it says. */
+exports.never = async () => {
+  for (let i = 0; i < 2; i++) await json(fetch(url('never'), { cache: 'no-store', next: { revalidate: 60 } }));
+};
+
+/** Both send the same. The first one's answer is on its way into the cache, which the second one is not to look into. */
+exports.mixed = async () => {
+  await json(fetch(url('mixed'), { next: { revalidate: 60 } }));
+  return json(fetch(url('mixed'), { cache: 'no-store' }));
+};
+
+/** A server that sends no status text, as Next.js does for what it has kept. */
+exports.terse = () => Promise.all([1, 2].map(() => json(fetch(url('terse', 'terse'), { cache: 'no-store' }))));
+
+/** No option says that it is to be kept. Up to version 14 it is all the same, in a route handler. */
+exports.plain = async () => {
+  await json(fetch(url('plain')));
+  return json(fetch(url('plain')));
+};
+
+/** An answer too large to be kept. */
+exports.large = async () => {
+  for (let i = 0; i < 2; i++) await (await fetch(`${url('large', 'big')}&kb=2100`, { next: { revalidate: 60 } })).text();
+};
+
+/** Two functions that ask for the same at the same time. */
+exports.functions = ({ unstable_cache }) =>
+  Promise.all([1, 2].map(unstable_cache(() => json(fetch(url('functions'), { cache: 'no-store' })))));
+
+/** A connection that is lost. The render doesn't ask again. */
+exports.broken = async () => {
+  const ask = () => fetch(url('broken', 'boom'), { cache: 'no-store' }).catch((err) => err);
+  const errors = await Promise.all([ask(), ask()]);
+  errors.push(await ask());
+  return errors.map((err) => [err.message, err === errors[0]]);
+};
+
+/** More calls than are remembered, and one that is made again in between. */
+exports.many = async () => {
+  for (let i = 0; i < 1100; i++) {
+    if (i % 500 === 0) await user();
+    await json(fetch(`filled:${i}`, { cache: 'force-cache' }));
+  }
+};
+
 /** Different queries, all to one url. */
 exports.graphql = () => {
   const ask = (query, next) => json(fetch(url('graphql', 'echo'), { method: 'POST', body: JSON.stringify({ query }), next }));
@@ -26,6 +78,7 @@ exports.stale = () => json(fetch(url('stale'), { next: { revalidate: 1 } }));
 
 /** The signal is for a call that takes too long. This one is over by then. */
 exports.abort = async () => {
+  await json(fetch(url('abort'), { next: { revalidate: 60 } }));
   const controller = new AbortController();
   const res = await fetch(url('abort'), { next: { revalidate: 60 }, signal: controller.signal });
   controller.abort();
@@ -76,5 +129,18 @@ function mockFetch() {
 
 if (process.env.MOCKS === 'first') exports.register = mockFetch;
 exports.startMocks = () => void mockFetch();
+
+/** Other ways to put one over it, before Next.js does: with all that is on the first one, or after a look for Next.js. */
+if (process.env.OVER) {
+  exports.register = () => {
+    const real = globalThis.fetch;
+    const mine = (input, init) => real(input, init);
+    exports.keys = () => Object.keys(real);
+    if (process.env.OVER === 'copied') Object.assign(mine, real);
+    if (process.env.OVER === 'looked' && real.__nextPatched) throw new Error('Next.js was first');
+    if (process.env.OVER === 'looked') globalThis.fetch = mine;
+    else Object.defineProperty(globalThis, 'fetch', { value: mine, writable: true, enumerable: true, configurable: true });
+  };
+}
 
 exports.mocks = () => Promise.all(['mocked', 'mocked', 'moved', 'down', 'sent'].map((name) => json(fetch(url(name)))));

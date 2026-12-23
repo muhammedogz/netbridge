@@ -203,7 +203,7 @@ describe('copy as AI prompt', () => {
     assert.match(hit, /"Called from" names the lines of my code/);
     assert.match(task(cached), /safe to answer from a cache/);
     const shared = { source: 'cache', cache: 'shared' };
-    assert.match(formatRequestPrompt(entry(shared)), /it was given the response to an equal call/);
+    assert.match(formatRequestPrompt(entry(shared)), /it was answered along with an equal call of the same render: no request/);
     assert.match(task(shared), /This request succeeded/);
     assert.doesNotMatch(formatRequestPrompt(entry()), /Called from/);
   });

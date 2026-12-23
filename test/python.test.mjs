@@ -345,9 +345,11 @@ def call():
     try: return urllib.request.urlopen(os.environ['ORIGIN'] + '/json?mocked').status
     except urllib.error.HTTPError as error: return error.code
 def tell(text):
-    with open('told', 'a') as told: told.write('%s\\n' % text)
+    with open('told', 'a', newline='\\n') as told: told.write('%s\\n' % text)
 tell(call())
-while not os.path.exists('gone'): time.sleep(0.01)
+for _ in range(3000):
+    if os.path.exists('gone'): break
+    time.sleep(0.01)
 start = time.monotonic()
 tell([call() for _ in range(5)])
 tell('at once' if time.monotonic() - start < 5 else 'late')
@@ -367,7 +369,7 @@ tell('at once' if time.monotonic() - start < 5 else 'late')
 });
 
 it('the module that every Python loads can be read by old ones too', () => {
-  const text = fs.readFileSync(path.join(ROOT, 'agents', 'python', 'sitecustomize.py'), 'latin1');
+  const text = same(fs.readFileSync(path.join(ROOT, 'agents', 'python', 'sitecustomize.py'), 'latin1'));
   // Python 2 refuses a file with others, unless it names its encoding.
   assert.match(text, /^[\n -~]+$/);
 });

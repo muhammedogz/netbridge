@@ -40,7 +40,7 @@ Reading entries:
 
 - `state` is `pending`, `done` or `error`. An `error` entry carries `error` (the network failure, with its cause such as `ECONNREFUSED`); a `done` entry carries `status`.
 - `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…), `undici`, `cache` (Next.js answered it, no request went out), `replay` (a resend), or `inbound` (a request **your server received**).
-- `stack` lists the lines of the app's code that led to the call, the innermost first: `{ file, line, column, name }`, with `file` relative to where netbridge was started. The first is often a shared API helper; the page or component is further down. **Open that file instead of searching for the url.** It names a file in `node_modules` when only a package was on the stack, and is missing for clients that send later (got, superagent).
+- `stack` lists the lines of the app's code that led to the call, the innermost first: `{ file, line, column, name }`, with `file` relative to where netbridge was started. The first is often a shared API helper; the page or component is further down. **Open that file instead of searching for the url.** It names a file in `node_modules` when only a package was on the stack. It is missing for clients that send later (got, superagent), for Edge code, and under `next start` when the build made no source maps for the server (webpack builds without `experimental.serverSourceMaps`).
 - `cache` on a `source: "cache"` entry: `hit` means the Next.js cache had the answer (`cacheReason` says why: `revalidate: 60`, `force-cache`), `shared` means it was given the response to an equal call of the same render. The body is what the app got.
 - `parentId` links a call to the `inbound` entry it was made for. Summaries of inbound entries carry `kind` (`page`, `navigation`, `prefetch`, `action`, `api`), and a Next.js server action carries `serverAction: { id, name, file }`. `GET /api/requests?parent=<inbound id>` lists one page render's calls. An inbound request appears only once it made an outbound call.
 - Response bodies are decompressed (gzip/br/deflate); a compressed request body is kept as it is. Binary bodies are base64 (`reqBodyEncoding` / `resBodyEncoding: "base64"`); text that wasn't UTF-8 on the wire names its charset (`reqBodyCharset` / `resBodyCharset`); bodies over the cap set `reqBodyTruncated` / `resBodyTruncated`. Redacted header values read `«redacted»`.
@@ -70,7 +70,8 @@ Check these before suspecting netbridge:
 
 - The app was started outside netbridge, or this is a different netbridge run (check `/api/health`'s `ports` against the app's port).
 - The code didn't run: a function under `'use cache'` or `unstable_cache`, or a whole page on an ISR hit, makes no `fetch` while its result is cached. In development, request the page with `cache-control: no-cache` to run everything again. A plain `fetch` that the cache answered is listed, with `source: "cache"`.
-- It ran in the Edge runtime (Next.js Edge middleware / route handlers): that isn't Node.
+- It ran in Edge code of Next.js (Edge middleware / route handlers) and the cache answered it. What such code sends is listed, as `source: "undici"` and without a `stack`.
+- It was a `fetch` that a mock library inside the app (MSW, nock) answered.
 - It went over HTTP/2 (`http2`, gRPC) or a WebSocket: neither is captured.
 - It came from a non-Node child process, or from code running in Bun itself.
 - It's browser traffic: that's the browser's own Network tab.

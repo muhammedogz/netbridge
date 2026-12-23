@@ -108,11 +108,13 @@ called from   lib/api.ts:6      getJson
               app/page.tsx:12   Page
 ```
 
-Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function.
+Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function. The full path that your editor copies works too.
 
-netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. Code that was compiled without a map shows its line in the compiled file. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig.
+netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers `next dev` from Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig. Code that was compiled without a map shows its line in the compiled file.
 
-Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. The Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent and got do that too, and their calls have no line.
+Under `next start` a call has its line if the build made source maps for your server code. Next.js 16 makes them with Turbopack, its default bundler. For a webpack build, the default in older versions, set `experimental: { serverSourceMaps: true }` in `next.config.js`.
+
+Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. The Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent and got do that too, and their calls have no line. Neither has a request that an undici `Pool` held back until one of its connections was free.
 
 ## What the Next.js cache answered
 
@@ -127,7 +129,9 @@ If you expect a call and it says **cached**, your page is showing an old answer.
 
 When the time in `revalidate` is over, Next.js answers from the cache once more and fetches a new copy in the background. You see both, the first as **cached** and the second as a normal call.
 
-A function under `'use cache'` or `unstable_cache` doesn't run while its result is cached. Then no `fetch` is made, and there is nothing to list. Under `next start` a cached call has no reason next to it, since Next.js notes that only in development.
+A function under `'use cache'` or `unstable_cache` doesn't run while its result is cached. Then no `fetch` is made, and there is nothing to list.
+
+Under `next start`, Next.js 14 and later don't note why they cached a call. netbridge then takes the reason from the options of the call, so a call that is cached by a setting of its page has none.
 
 ## Timing and streams
 
@@ -371,7 +375,8 @@ A replay can differ from the original:
 
 - netbridge shows HTTP calls. How long a page took to render or a route to resolve are spans inside the framework. Use tracing for those.
 - Inbound requests (browser to your server) appear only as the parent of the calls they made. One that calls nothing doesn't show up. The browser's own DevTools covers that side.
-- Next.js Edge middleware and Edge functions don't run in Node, so netbridge can't see them.
+- Next.js runs Edge middleware and Edge functions in a sandbox. netbridge lists the calls they send, but not the lines they came from, nor the calls that the cache answered. Mock rules don't apply to them, and up to Next.js 14 their bodies are missing.
+- A `fetch` that MSW or nock answers inside your app never gets to netbridge.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - Calls over Node's `http2` module, which gRPC clients use, don't show up. Of a WebSocket you see the handshake at most, not the messages.
 - netbridge can't see child processes that aren't Node (curl, python), nor code that runs in Bun itself (`bun app.ts`), since Bun ignores `NODE_OPTIONS`. `bun run dev` is fine when the script starts a Node tool.

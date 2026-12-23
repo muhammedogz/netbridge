@@ -414,9 +414,12 @@ function passThrough(response: Response, source: Bytes, watcher: Watcher): Respo
       if (controller) pull(controller);
       return;
     }
-    open.onData(piece.value);
-    // Hands the bytes over: `value` is empty after this.
-    controller?.enqueue(piece.value as Uint8Array<ArrayBuffer>);
+    const { value } = piece;
+    open.onData(value);
+    // Handing the bytes over empties `value`. In development React goes through
+    // what a page has waited for, and over emptied bytes it never ends the page.
+    (piece as { value?: Uint8Array }).value = undefined;
+    controller?.enqueue(value as Uint8Array<ArrayBuffer>);
   };
   const pull = (controller: Controller) => {
     if (!whole) {

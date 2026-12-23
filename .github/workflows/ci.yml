@@ -78,3 +78,54 @@ jobs:
           grep -q "dist/mcp.js" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
+
+  # Apps on Bun and Deno: the tests made for them, then the ones made for Node
+  # that hold there too.
+  runtimes:
+    name: bun ${{ matrix.bun }}, deno ${{ matrix.deno }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        bun: [latest]
+        deno: [v2.x]
+        include:
+          # The oldest versions that work.
+          - os: ubuntu-latest
+            bun: 1.2.15
+            deno: 2.6.7
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ matrix.deno }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on Bun and Deno
+        run: node test/run.mjs runtimes
+
+      - name: Test the suite's apps on Bun
+        env:
+          NETBRIDGE_TEST_RUNTIME: bun
+        run: node test/run.mjs capture correlation edge limits
+
+      - name: Test the suite's apps on Deno
+        env:
+          NETBRIDGE_TEST_RUNTIME: deno run -A
+        # The apps of the last three don't run on Deno 2.6, with netbridge or without.
+        run: node test/run.mjs capture clients limits ${{ matrix.deno == 'v2.x' && 'correlation edge inbound' || '' }}

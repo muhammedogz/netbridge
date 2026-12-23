@@ -429,24 +429,25 @@ export async function load(name: string): Promise<Stock> {
 
       // Which knows the PATH and NODE_OPTIONS, but not the variable for Bun.
       it('is captured where Turborepo starts it', async () => {
-        const dir = project({
+        const app = {
           'main.mjs': "await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + process.argv[2])).text();",
-          'npm.cjs': "require('child_process').spawn('bun', ['main.mjs', 'npm'], { stdio: 'inherit' });",
-          'package.json': JSON.stringify({ private: true, scripts: { dev: 'bun main.mjs bun' } }),
           'node_modules/turbo/bin/turbo': `
             const known = ['NODE_OPTIONS', 'PATH', 'Path', 'SystemRoot', 'TARGET_ORIGIN'];
             const env = Object.fromEntries(known.filter((name) => name in process.env).map((name) => [name, process.env[name]]));
             const [command, ...args] = process.argv.slice(2);
             require('child_process').spawn(command, args, { env, stdio: 'inherit' });`,
-        });
-        const turbo = [process.execPath, path.join(dir, 'node_modules', 'turbo', 'bin', 'turbo')];
-        const options = { cwd: dir, env: { TARGET_ORIGIN: origin.url } };
-        const byNpm = await callsOf([...turbo, process.execPath, 'npm.cjs'], options, 1);
-        assert.equal(byNpm.calls.npm.resBody, 'plain text');
+        };
+        const calls = async (files, count, ...task) => {
+          const dir = project({ ...app, ...files });
+          const turbo = path.join(dir, 'node_modules', 'turbo', 'bin', 'turbo');
+          return Object.keys((await callsOf([process.execPath, turbo, ...task], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, count)).calls).sort();
+        };
+        const npm = "require('child_process').spawn('bun', ['main.mjs', 'npm'], { stdio: 'inherit' });";
+        assert.deepEqual(await calls({ 'npm.cjs': npm }, 1, process.execPath, 'npm.cjs'), ['npm']);
         // Bun as the package manager. On Windows that takes a setting of Turborepo's.
         if (process.platform === 'win32') return;
-        const byBun = await callsOf([...turbo, 'bun', 'run', 'dev'], options, 1);
-        assert.equal(byBun.calls.bun.resBody, 'plain text');
+        const scripts = { dev: 'bun main.mjs bun && NODE_OPTIONS=--no-warnings bun main.mjs own' };
+        assert.deepEqual(await calls({ 'package.json': JSON.stringify({ private: true, scripts }), 'bun.lock': '' }, 2, 'bun', 'run', 'dev'), ['bun', 'own']);
       });
 
       it('can be a server that is the default export, with a list of routes of its own', async () => {
@@ -508,6 +509,25 @@ export async function load(name: string): Promise<Stock> {
       });
 
       // Next.js reads NODE_OPTIONS, writes them anew for the server it starts, and puts a `=` where Deno wants a space.
+      it('may be kept from the PATH, and from most programs', async () => {
+        const dir = project({
+          'main.mjs': `
+            await (await fetch('${origin.url}/plain?case=' + Deno.args[0])).text();
+            if (Deno.args[0] === 'node') {
+              const { stdout } = await new Deno.Command('node', { args: ['-p', '6 * 7'] }).output();
+              console.log('[app]', new TextDecoder().decode(stdout));
+            }`,
+        });
+        const allow = ['deno', 'run', '--no-prompt', '--allow-net', '--allow-read', '--allow-env'];
+        const { calls } = await callsOf([...allow, '--deny-env=PATH,NODE', 'main.mjs', 'env'], { cwd: dir }, 1);
+        assert.equal(calls.env.resBody, 'plain text');
+        // Deno looks for this one at the start, and it has to be the same one later on.
+        const words = [...allow, '--allow-run=node', 'main.mjs', 'node'];
+        fs.writeFileSync(path.join(dir, 'dev.sh'), `#!/bin/sh\n# leaves NODE_OPTIONS alone\n${words.join(' ')}\n`, { mode: 0o755 });
+        const { output } = await callsOf(process.platform === 'win32' ? words : ['./dev.sh'], { cwd: dir }, 1);
+        assert.match(output, /^\[app\] 42$/m);
+      });
+
       it('can be the dev server of Next.js', async () => {
         const dir = project({
           'node_modules/next/package.json': '{"name":"next","version":"16.5.3"}',

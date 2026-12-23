@@ -14,7 +14,7 @@ import { CLI, ROOT, runCli, settled, startOrigin, waitFor } from './helpers.mjs'
 const DIST = path.join(ROOT, 'dist');
 const require = createRequire(import.meta.url);
 const { keepInScript } = require(path.join(DIST, 'children.js'));
-const { isOnNode } = require(path.join(DIST, 'front.js'));
+const { pathForCommand, pathForTasks } = require(path.join(DIST, 'front.js'));
 const windows = process.platform === 'win32';
 
 describe('NODE_OPTIONS in the script of a shell', () => {
@@ -93,27 +93,42 @@ describe('the script in front of node and bun', { skip: windows && 'not there on
   /** What a program sees that was started by it. */
   function seen(env, { args = [], file = path.join(ours, 'node') } = {}) {
     const code = 'console.log(JSON.stringify({ env: process.env, args: process.argv.slice(1), loaded: globalThis.loaded === true }))';
-    const run = spawnSync(file, ['-e', code, '--', ...args], { env: { BUN_INSPECT_PRELOAD: preload, ...env }, encoding: 'utf8' });
-    return JSON.parse(run.stdout || JSON.stringify(run.stderr));
+    const options = { env: { BUN_INSPECT_PRELOAD: preload, ...env }, encoding: 'utf8', timeout: 20_000 };
+    const run = spawnSync(file, ['-e', code, '--', ...args], options);
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout);
   }
 
-  it('takes itself out of the variables, and nothing else', () => {
+  it('takes itself out of the PATH, and nothing else', () => {
+    const link = path.join(dir, 'link');
+    fs.symlinkSync(ours, link);
     const paths = [
       [`${ours}:${real}:/bin`, `${real}:/bin`],
       [`/a b:${ours}:${real}`, `/a b:${real}`],
       [`${real}:${ours}`, real],
       [`${ours}::${real}`, `:${real}`],
       [`${ours}2:${ours}:${real}`, `${ours}2:${real}`],
+      // Left in there, it would start itself again and again.
+      [`${ours}/:${link}:${ours}:${real}`, real],
       [real, real],
     ];
     for (const [PATH, left] of paths) assert.equal(seen({ PATH }).env.PATH, left);
+  });
+
+  it('hands on all other variables', () => {
     const PATH = `${ours}:${real}`;
     const node = path.join(real, 'node');
     const own = path.join(ours, 'node');
     const found = seen({ PATH, NODE: own, npm_node_execpath: own, _: own }).env;
     assert.deepEqual([found.NODE, found.npm_node_execpath, found._], [node, node, node]);
-    const others = seen({ PATH, NODE: '/a', npm_node_execpath: '/b', _: '/c' }).env;
-    assert.deepEqual([others.NODE, others.npm_node_execpath, others._], ['/a', '/b', '/c']);
+    const given = { NODE: '/a', npm_node_execpath: '/b', _: '/c', name: 'd', empty: '' };
+    // Most shells drop names like these.
+    Object.assign(given, { 'my-port': '3000', 'feature.flag': 'on', 'BASH_FUNC_f%%': '() {  echo\n}' });
+    // With these, bash would read a file and stop at the first variable that isn't there.
+    fs.writeFileSync(path.join(dir, 'bashenv'), 'exit 3');
+    given.BASH_ENV = path.join(dir, 'bashenv');
+    const { env } = seen({ PATH, ...given, SHELLOPTS: 'nounset' });
+    for (const [name, value] of Object.entries(given)) assert.equal(env[name], value, name);
   });
 
   it('adds our option to a value without it, unless that is empty', () => {
@@ -145,15 +160,59 @@ describe('the script in front of node and bun', { skip: windows && 'not there on
     assert.equal(end("process.kill(process.pid, 'SIGTERM'); setTimeout(() => {}, 5000)").signal, 'SIGTERM');
   });
 
-  it('is only there for commands that do not run on Node', () => {
-    const bin = path.join(dir, 'node_modules', '.bin');
-    fs.mkdirSync(bin, { recursive: true });
-    const files = { cli: '#!/usr/bin/env node\n', 'cli-with-flags': '#!/usr/bin/env -S node --no-warnings\n', 'dev.sh': '#!/bin/sh\nnode x\n', npm: '#!/bin/bash\n' };
-    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text, { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'next'), '#!/bin/sh\nexec node next\n', { mode: 0o755 });
-    const PATH = [bin, dir, '/bin'].join(':');
-    for (const command of ['cli', 'cli-with-flags', 'npm', 'next', process.execPath, path.join(dir, 'cli')]) assert.equal(isOnNode(command, PATH), true, command);
-    for (const command of ['dev.sh', 'sh', path.join(dir, 'dev.sh'), 'not-installed', 'A=1']) assert.equal(isOnNode(command, PATH), false, command);
+  describe('is only there when it is of use:', () => {
+    const OWN = 'NODE_OPTIONS=--inspect node app.js';
+    const manifest = (dev, more) => JSON.stringify({ scripts: { dev }, ...more });
+    /** A folder with these files, and what `command` gets to see there. */
+    function ask(files, inPath) {
+      const cwd = fs.mkdtempSync(path.join(dir, 'project-'));
+      for (const [name, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+        fs.writeFileSync(path.join(cwd, name), text, { mode: 0o755 });
+      }
+      const PATH = [path.join(cwd, 'node_modules', '.bin'), cwd, dir, real, '/bin'].join(':');
+      const now = inPath(PATH, cwd);
+      assert.ok(now.endsWith(PATH));
+      return now.slice(0, -PATH.length).split(':').filter(Boolean).map((folder) => path.relative(path.join(DIST, 'bin'), folder));
+    }
+    const command = (files, words, sub = '') => ask(files, (PATH, cwd) => pathForCommand(words.split(' '), PATH, path.join(cwd, sub)));
+
+    it('for a command that runs scripts with NODE_OPTIONS in them', () => {
+      const project = { 'package.json': manifest(OWN) };
+      assert.deepEqual(command(project, 'bun run dev'), ['node']);
+      assert.deepEqual(command({ ...project, 'src/a.js': '' }, 'bun run dev', 'src'), ['node']);
+      for (const words of ['./dev.sh', 'dev.sh', 'bash dev.sh']) assert.deepEqual(command({ 'dev.sh': OWN }, words), ['node'], words);
+      assert.deepEqual(command({ Makefile: `dev:\n\t${OWN}` }, 'make dev'), ['node']);
+      assert.deepEqual(command({ 'sub/Makefile': `dev:\n\t${OWN}` }, 'make -C sub dev'), ['node']);
+      for (const workspaces of [['apps/*'], ['apps/web'], { packages: ['libs/*', 'apps/**'] }]) {
+        const files = { 'package.json': manifest('bun --filter web dev', { workspaces }), 'apps/web/package.json': manifest(OWN), 'libs/a/package.json': '{' };
+        assert.deepEqual(command(files, 'bun run dev'), ['node'], JSON.stringify(workspaces));
+      }
+    });
+
+    it('not for one that runs others', () => {
+      for (const words of ['bun run dev', './dev.sh', 'make dev', 'not-there']) {
+        const files = { 'package.json': manifest('node app.js'), 'dev.sh': 'node app.js', Makefile: 'dev:\n\tnode app.js' };
+        assert.deepEqual(command(files, words), [], words);
+      }
+      assert.deepEqual(command({ 'package.json': '{' }, 'bun run dev'), []);
+    });
+
+    it('not for one on Node, which has netbridge in it', () => {
+      const cli = { cli: '#!/usr/bin/env node\n', flags: '#!/usr/bin/env -S node --no-warnings\n', npm: '#!/bin/bash\n', 'node_modules/.bin/next': '#!/bin/sh\n' };
+      const files = { ...cli, 'package.json': manifest(OWN) };
+      for (const words of ['cli', './cli', 'flags', 'npm run dev', 'next dev', `${process.execPath} app.js`, 'deno task dev']) {
+        assert.deepEqual(command(files, words), [], words);
+      }
+    });
+
+    it('for Turborepo with Bun as the package manager', () => {
+      const files = { 'package.json': manifest('turbo dev', { workspaces: ['apps/*'] }), 'apps/web/package.json': manifest('next dev') };
+      const own = { 'apps/api/package.json': manifest(OWN) };
+      assert.deepEqual(ask({ ...files, 'bun.lock': '' }, pathForTasks), ['bun']);
+      assert.deepEqual(ask({ ...files, ...own, 'bun.lock': '' }, pathForTasks), ['node', 'bun']);
+      assert.deepEqual(ask({ ...files, ...own, 'package-lock.json': '' }, pathForTasks), []);
+    });
   });
 });
 

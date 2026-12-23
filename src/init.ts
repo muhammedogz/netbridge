@@ -37,7 +37,7 @@ function readPackage(dir: string): any {
 }
 
 /** From the nearest lockfile or `packageManager` field; a workspace has them at its root. */
-function detectPackageManager(cwd: string): PackageManager {
+export function detectPackageManager(cwd: string): PackageManager {
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     const declared = /^(pnpm|yarn|bun|npm)@/.exec(String(readPackage(dir).packageManager ?? ''));
     if (declared) return declared[1] as PackageManager;

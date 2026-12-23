@@ -58,7 +58,7 @@ netbridge --keep-open -- node import.js   # a script: keep the UI up after it en
 
 netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list.
 
-netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works when you start `bun run`, make or a shell file with netbridge. It doesn't when npm starts one of these three, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
+netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge -- bun run dev` or `netbridge -- make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
 ```bash
 NODE_OPTIONS="$NODE_OPTIONS --inspect" next dev
@@ -308,7 +308,7 @@ netbridge -- next dev
 ```
 
 - The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
-- If your command isn't on Node itself, such as `bun run dev` or `make dev`, netbridge puts a small shell script named `node` in front of the `PATH` on Linux and macOS. The script adds netbridge's option to a `NODE_OPTIONS` that lost it, takes itself out of the `PATH` and starts your Node. Turborepo gets one named `bun` too.
+- If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
 - netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
 - The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.
 

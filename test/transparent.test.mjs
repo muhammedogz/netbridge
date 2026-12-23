@@ -312,6 +312,28 @@ describe('a process as a whole', () => {
     assert.equal(wrapped.stdout, plain.stdout);
   });
 
+  // In development React goes through all that a page has waited for, and stops at bytes that were moved away.
+  it('has no emptied bytes in what was waited for', () => {
+    const script = `
+      const promises = [];
+      const init = (id, type, trigger, promise) => type === 'PROMISE' && promises.push(promise);
+      const hook = require('async_hooks').createHook({ init });
+      const server = require('http').createServer((req, res) => res.end('z'.repeat(5000)));
+      server.listen(0, '127.0.0.1', async () => {
+        hook.enable();
+        await (await fetch('http://127.0.0.1:' + server.address().port)).text();
+        hook.disable();
+        const results = await Promise.all(promises.map((promise) => Promise.race([promise, null]).catch(() => null)));
+        console.log(results.filter((result) => result?.value instanceof Uint8Array && result.value.length === 0).length);
+        process.exit();
+      });
+    `;
+    // Node 21 leaves some of its own.
+    const [plain, wrapped] = both(script);
+    assert.match(plain.stdout, /^\d+\n$/, plain.stderr);
+    assert.equal(wrapped.stdout, plain.stdout, wrapped.stderr);
+  });
+
   it('reads all of what is piped into it', { skip: process.platform === 'win32' }, () => {
     const script = "console.log(require('fs').readFileSync(0).length)";
     for (let i = 0; i < 5; i++) {

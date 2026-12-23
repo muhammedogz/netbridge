@@ -56,6 +56,14 @@ netbridge --overlay -- next dev     # a netbridge bubble on your app's pages
 netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
 ```
 
+netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node also worker threads. Their calls all go to one list.
+
+A script that sets `NODE_OPTIONS` itself, such as `NODE_OPTIONS=--max-old-space-size=8192 next dev`, keeps netbridge out, and the list stays empty. Add to the variable instead of replacing it:
+
+```bash
+NODE_OPTIONS="$NODE_OPTIONS --max-old-space-size=8192" next dev
+```
+
 ## The UI
 
 The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
@@ -94,7 +102,7 @@ With Next.js the header row also says what the request was: `page` for a full pa
 
 The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's detail pane leads back to its request. If you'd rather have one row per call in the order they came, pick **flat list** in the settings menu. The flat list hides inbound requests unless the `inbound` chip is on.
 
-You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler), and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own.
+You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler), and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
 Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
 
@@ -267,15 +275,15 @@ The UI then opens with `-url:localhost:4318` in the filter box. `--exclude` is r
 |---|---|
 | Browser DevTools | Shows what the browser sends. Server-side traffic never touches the browser. |
 | [Next.js Request Insights](https://nextjs.org/docs/app/guides/request-insights) | Next.js 16.5 and later, experimental. It lists the `fetch` calls of each request with url, cache status and duration. It has no headers or bodies, hides query strings, and leaves out axios and other `http` clients. |
-| Node `--experimental-network-inspection` | Shows the calls in Chrome, through `chrome://inspect`. Node refuses the flag in `NODE_OPTIONS`, so you can't add it to `next dev`. With Next.js 16.1 and later you start `node --experimental-network-inspection node_modules/next/dist/bin/next dev --inspect`, and older versions need [a longer command](https://github.com/muhammedogz/netbridge/blob/main/docs/other-tools.md#nodes---experimental-network-inspection). There are no request bodies. Response bodies arrive still compressed, or empty for `fetch` on Node 22. The list doesn't say which page or route made a call. |
-| [node-network-devtools](https://github.com/GrinZero/node-network-devtools) | Shows the calls of a Node app in Chrome's Network panel, with HAR export and replay. `nnd dev` takes a file (`src/app.js`), not any command, and with Next.js its panel stays empty, because the server runs in a second process. There you have to call `register()` in `instrumentation.ts`, and on Next.js 15 and 16 the `fetch` calls disappear from the panel once you save a file. The list is flat, without the page render or route behind each call. |
+| Node `--experimental-network-inspection` | Shows the calls of one process in Chrome, through `chrome://inspect`. Node refuses the flag in `NODE_OPTIONS`, so you can't add it to `npm run dev` or `next dev`, only to a `node` command, which for Next.js is [a long one](https://github.com/muhammedogz/netbridge/blob/main/docs/other-tools.md#with-nextjs). For a child process or the workers of a cluster you add ports in Chrome by hand. There are no request bodies. Response bodies arrive still compressed, or empty for `fetch` on Node 22. The list doesn't say which request of your server led to a call. |
+| [node-network-devtools](https://github.com/GrinZero/node-network-devtools) | Shows the calls of a Node app in Chrome's Network panel, with HAR export and replay. `nnd dev` takes a file (`src/app.js`), not any command, and opens a tab for each process. It has no request bodies and misses the calls of worker threads and of `spawn('node')`. The other way is to call `register()` in the code of each process. With that, on Next.js 15 and 16, the `fetch` calls disappear from the panel once you save a file. The list is flat, without the page render or route behind each call. |
 | OpenTelemetry | Spans carry metadata, never bodies. You have to set up instrumentation and run a local trace backend. |
 | HTTP Toolkit / mitmproxy / Charles / Proxyman | You install an app and trust its CA certificate, or set `NODE_TLS_REJECT_UNAUTHORIZED=0`. Node ignores `HTTP_PROXY` unless you also set `NODE_USE_ENV_PROXY=1` (HTTP Toolkit sets Node up for you). A proxy can't tell which page render a call was made for. |
 | `console.log` | You always forget one, and it's gone on the next request. |
 
-[What other tools show of a Next.js server](https://github.com/muhammedogz/netbridge/blob/main/docs/other-tools.md) looks closer at the two that use Chrome's Network panel, with screenshots, the versions that were tried and steps to check it yourself.
+[What other tools show of a Node app](https://github.com/muhammedogz/netbridge/blob/main/docs/other-tools.md) looks closer at the two that use Chrome's Network panel: which processes they see, what you can read about a call, and how they do with Next.js. It has screenshots, the versions that were tried and steps to check it yourself.
 
-netbridge needs no proxy, no certificate and no code change, and its UI opens in any browser.
+netbridge needs no proxy, no certificate and no code change. It takes any command, shows all of its processes in one list, and its UI opens in any browser.
 
 ## How it works
 
@@ -404,6 +412,7 @@ A replay can differ from the original:
 - A `fetch` that MSW or nock answers inside your app never gets to netbridge.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - Calls over Node's `http2` module, which gRPC clients use, don't show up. Of a WebSocket you see the handshake at most, not the messages.
+- A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
 - netbridge can't see processes that run on something other than Node, Bun or Deno, such as curl or Python. [Bun and Deno](#bun-and-deno) have a few limits of their own.
 
 ## Development

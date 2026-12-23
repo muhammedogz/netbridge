@@ -129,8 +129,13 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
-  child.stdout.on('data', (c) => (output += c));
-  child.stderr.on('data', (c) => (output += c));
+  const printed = { stdout: '', stderr: '' };
+  for (const name of ['stdout', 'stderr']) {
+    child[name].on('data', (c) => {
+      output += c;
+      printed[name] += c;
+    });
+  }
   const exited = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
 
   const handle = {
@@ -139,6 +144,8 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
     get output() {
       return output;
     },
+    /** The same by where it was printed: netbridge itself keeps to stderr. */
+    printed,
     port: null,
     base: null,
     async stop() {

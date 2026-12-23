@@ -68,9 +68,12 @@ def fail(*_, **__):
     raise Fault
 
 
+#: Windows tries a port that nobody listens on for two seconds, which is too long for a hundred times.
+CASES = [name for name in cases.CASES if sys.platform != 'win32' or not name.endswith('refused')]
+
 part, parts = (int(arg) for arg in sys.argv[1:3]) if len(sys.argv) > 2 else (0, 1)
 _netbridge.trouble = lambda: None
-expected = {name: cases.seen_in(name) for name in cases.CASES}
+expected = {name: cases.seen_in(name) for name in CASES}
 tried = idle = 0
 for module, name, function, owner in list(functions())[part::parts]:
     if name.startswith(IN_THE_WAY.get(module, ())) or function.__name__ == 'trouble':
@@ -86,11 +89,9 @@ for module, name, function, owner in list(functions())[part::parts]:
     finally:
         restore()
     tried += 1
-    if not hits:
-        idle += 1
-        print('never called: %s.%s' % (module, name))
+    idle += not hits
     for case in expected:
         if seen[case] != expected[case]:
             print('%s.%s fails: %s is %s, not %s' % (module, name, case, seen[case][:200], expected[case][:200]))
-again = {name: cases.seen_in(name) for name in cases.CASES}
-print('tried %d functions, %d of them for nothing%s' % (tried, idle, '' if again == expected else ', and left something broken'))
+again = {name: cases.seen_in(name) for name in CASES}
+print('tried %d functions, %d of them are not called in the cases%s' % (tried, idle, '' if again == expected else ', and left something broken'))

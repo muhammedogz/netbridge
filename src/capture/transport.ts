@@ -193,6 +193,9 @@ if (port) {
   process.on('exit', () => {
     try {
       writeLastEvents();
+      // Windows cuts a connection that is still open when the process ends.
+      // What the collector hasn't read by then would be lost.
+      socket?.destroy();
     } catch {
       /* never break the host app */
     }

@@ -47,9 +47,10 @@ export function pathOf(url: string): string {
   }
 }
 
-// Every folder of a Next.js app has files of these names.
-const SAME_NAME = /^(?:page|layout|route|template|default|loading|error|index)\.\w+(?::|$)/;
-const IN_PACKAGE = /^(?:.*\/)?node_modules\/((?:@[^/]+\/)?[^/]+)\/(.+)$/;
+// Every folder of a Next.js app has files of these names, or of a Django project.
+const SAME_NAME =
+  /^(?:(?:page|layout|route|template|default|loading|error|index)\.\w+|(?:__init__|__main__|views|models|tasks|serializers)\.py)(?::|$)/;
+const IN_PACKAGE = /^(?:.*\/)?(?:node_modules|site-packages|dist-packages)\/((?:@[^/]+\/)?[^/]+)\/(.+)$/;
 
 /**
  * A line of code in two parts, like the name of a request in its column: what
@@ -533,7 +534,7 @@ export function formatRequestPrompt(r: CapturedRequest): string {
   const answered = r.mocked !== undefined && r.mockAction !== 'delay';
   const intro =
     'Below is one outbound HTTP request captured server-side by netbridge (a network ' +
-    'inspector for Node.js, Bun and Deno apps). ' +
+    'inspector for Node.js, Bun, Deno and Python apps). ' +
     (answered
       ? `My server really made this call, but a netbridge mock rule (${r.mocked}) ${r.mockAction === 'fail' ? 'made it fail' : 'answered it'}: ` +
         'the outcome says how my code is tested, not how the real backend behaves.'

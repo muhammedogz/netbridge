@@ -7,6 +7,8 @@ import type * as http from 'http';
 import { MAX_EVENT_BYTES } from '../limits';
 import { processEnded, startedAt } from '../protocol';
 import type { NetbridgeEvent } from '../protocol';
+import { AgentReader } from './agents';
+import type { MockStore } from './mocks';
 import { type RequestStore, isEvent, isLast, isListen } from './store';
 
 const NEWLINE = 10;
@@ -50,6 +52,9 @@ class LineReader {
 
 export interface IngestOptions {
   store: RequestStore;
+  mocks: MockStore;
+  /** Where netbridge was started. */
+  cwd: string;
   record: (event: NetbridgeEvent) => void;
   onListen: (port: number, pid: number) => void;
 }
@@ -62,8 +67,16 @@ export class Ingest {
   constructor(private readonly options: IngestOptions) {}
 
   handle(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const { record, onListen } = this.options;
+    const { record, onListen, mocks, cwd } = this.options;
     const open = new Set<string>();
+    const take = (event: NetbridgeEvent) => {
+      if (isLast(event)) open.delete(event.id);
+      else open.add(event.id);
+      record(event);
+    };
+    // Agents get by with one connection: they read the mock rules from the answer.
+    const agent = req.headers['x-netbridge-agent'] ? new AgentReader(take, cwd) : undefined;
+    if (agent) mocks.subscribe(req, res);
     const lines = new LineReader(MAX_EVENT_BYTES, (line) => {
       let message: unknown;
       try {
@@ -72,15 +85,14 @@ export class Ingest {
         return; // skip malformed lines
       }
       if (isListen(message)) onListen(message.port, message.pid);
-      if (!isEvent(message)) return;
-      if (isLast(message)) open.delete(message.id);
-      else open.add(message.id);
-      record(message);
+      else if (agent) agent.read(message);
+      else if (isEvent(message)) take(message);
     });
     req.on('data', (chunk: Buffer) => lines.push(chunk));
     req.on('end', () => {
       lines.end();
-      res.writeHead(204).end();
+      if (!agent) res.writeHead(204);
+      res.end();
     });
     req.on('error', () => {});
 
@@ -88,6 +100,7 @@ export class Ingest {
     this.live.add(req);
     req.on('close', () => {
       this.live.delete(req);
+      agent?.close();
       this.giveUp(open);
       if (this.live.size > 0) return;
       for (const done of this.onIdle.splice(0)) done();

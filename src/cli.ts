@@ -26,9 +26,10 @@ import { MockStore } from './collector/mocks';
 import { pathForCommand } from './front';
 import { isPreload, preloadPath } from './handover';
 import { detectProject, runInit, runScriptCommand } from './init';
-import { parseBytes } from './limits';
+import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
+import { pythonAgent, pythonPath } from './python';
 import { packageVersion } from './version';
 import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
@@ -260,7 +261,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it into every Node, Deno and Bun process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python, into every process the command starts. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const settings = {
@@ -272,6 +273,8 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     // Undefined takes out what a netbridge has set that this one runs under.
     NETBRIDGE_MOCKS_FILE: options.mocksFile,
     NETBRIDGE_OVERLAY: options.overlay ? '1' : undefined,
+    // In bytes, so that agents need not know of units.
+    NETBRIDGE_BODY_LIMIT: String(BODY_LIMIT),
     // That variable takes one file, so ours loads the one that was in there. One
     // that a netbridge around this one found is in here already.
     NETBRIDGE_BUN_PRELOAD: !bunPreload || isPreload(bunPreload) ? process.env.NETBRIDGE_BUN_PRELOAD : JSON.stringify([bunPreload]),
@@ -286,6 +289,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     // Bun leaves NODE_OPTIONS alone. It has a BUN_OPTIONS that would do too, but
     // programs built with `bun build --compile --aot` refuse to start with it.
     BUN_INSPECT_PRELOAD: preload,
+    PYTHONPATH: pythonPath(pythonAgent(__dirname), process.env.PYTHONPATH),
   };
   return { preload, env };
 }

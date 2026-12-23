@@ -1,0 +1,96 @@
+"""Has the functions of the agent fail, one after the other, and compares what
+the app sees in the cases of cases.py with what it sees otherwise.
+
+    python faults.py [part] [of parts]
+"""
+import importlib
+import sys
+import types
+
+import _netbridge
+import cases
+
+MODULES = ('calls', 'context', 'exchange', 'link', 'mocks', 'wire', 'inbound', 'on_http_client', 'on_urllib3', 'on_httpcore', 'on_aiohttp', 'on_servers', 'on_tasks')
+
+#: The app's own way leads through these. They pass on what they are given, and leave all else to others.
+IN_THE_WAY = {
+    'context': ('during.',),
+    'inbound': ('_Body.', '_body_of', 'call_wsgi', 'wsgi_app', 'call_asgi', 'asgi_app', 'call_handler'),
+    'on_http_client': ('_Watched.', '_watched', '_Recorder.', '_bytes_in', 'exchange_of', 'prepare', '_HttpClientExchange.'),
+    'on_urllib3': ('_stand_in',),
+    'on_httpcore': ('_Sent', '_Received', '_begin'),
+    'on_aiohttp': ('_exchange_of',),
+    'on_tasks': ('_carried',),
+}
+
+
+class Fault(Exception):
+    pass
+
+
+def functions():
+    """Every function there is: its name, and a way to put another one in its place."""
+    for name in MODULES:
+        module = importlib.import_module('_netbridge.' + name)
+        for key, value in sorted(vars(module).items()):
+            if isinstance(value, types.FunctionType) and value.__module__ in (module.__name__, '_netbridge') and value.__name__ != 'quiet':
+                yield name, key, value, None
+            elif isinstance(value, type) and value.__module__ == module.__name__:
+                for method, function in sorted(vars(value).items()):
+                    if isinstance(function, types.FunctionType):
+                        yield name, '%s.%s' % (key, method), function, value
+
+
+def replace(function, by, owner):
+    cells = dict(zip(function.__code__.co_freevars, function.__closure__ or ()))
+    if 'otherwise' in cells:
+        cells['function'].cell_contents = by  # what quiet() guards
+    elif owner:
+        setattr(owner, function.__name__, by)
+    else:
+        for name, module in list(sys.modules.items()):
+            for key, value in list(vars(module).items()) if name.startswith('_netbridge') else ():
+                if value is function:
+                    setattr(module, key, by)
+
+
+def guarded(function):
+    cells = dict(zip(function.__code__.co_freevars, function.__closure__ or ()))
+    return cells['function'].cell_contents if 'otherwise' in cells else function
+
+
+hits = 0
+
+
+def fail(*_, **__):
+    global hits
+    hits += 1
+    raise Fault
+
+
+part, parts = (int(arg) for arg in sys.argv[1:3]) if len(sys.argv) > 2 else (0, 1)
+_netbridge.trouble = lambda: None
+expected = {name: cases.seen_in(name) for name in cases.CASES}
+tried = idle = 0
+for module, name, function, owner in list(functions())[part::parts]:
+    if name.startswith(IN_THE_WAY.get(module, ())) or function.__name__ == 'trouble':
+        continue
+    original, hits = guarded(function), 0
+    replace(function, fail, owner)
+    if original is function and not owner:
+        restore = lambda: replace(fail, function, None)
+    else:
+        restore = lambda: replace(function, original, owner)
+    try:
+        seen = {case: cases.seen_in(case) for case in expected}
+    finally:
+        restore()
+    tried += 1
+    if not hits:
+        idle += 1
+        print('never called: %s.%s' % (module, name))
+    for case in expected:
+        if seen[case] != expected[case]:
+            print('%s.%s fails: %s is %s, not %s' % (module, name, case, seen[case][:200], expected[case][:200]))
+again = {name: cases.seen_in(name) for name in cases.CASES}
+print('tried %d functions, %d of them for nothing%s' % (tried, idle, '' if again == expected else ', and left something broken'))

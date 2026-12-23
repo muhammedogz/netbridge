@@ -242,6 +242,11 @@ export class BodyCollector {
     this.kept += part.length;
   }
 
+  /** Count bytes that were there, but that nobody handed over. */
+  skip(bytes: number): void {
+    this.total += bytes;
+  }
+
   get truncated(): boolean {
     return this.total > this.kept;
   }
@@ -334,10 +339,10 @@ export class ChunkTimeline {
 
   constructor(private readonly start: number) {}
 
-  add(bytes: number): void {
+  add(bytes: number, at = now()): void {
     if (!(bytes > 0)) return;
     this.pieces++;
-    this.points.push([now() - this.start, bytes]);
+    this.points.push([at - this.start, bytes]);
     if (this.points.length <= MAX_CHUNK_POINTS) return;
     // Halve the resolution: merge neighbours into the later one's time. The
     // first piece stays as it is, since when the body began matters most.

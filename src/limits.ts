@@ -1,4 +1,4 @@
-/** Size limits, from the environment. Shared by the app processes and the collector. */
+/** Limits that the app processes and the collector share. The sizes are from the environment. */
 import { setting } from './settings';
 
 const MB = 1024 * 1024;
@@ -18,3 +18,12 @@ export const BODY_LIMIT = Math.min(parseBytes(setting('NETBRIDGE_BODY_LIMIT')) ?
  * limit: one event can carry two bodies, and JSON or base64 makes each longer.
  */
 export const MAX_EVENT_BYTES = Math.max(16 * MB, 8 * BODY_LIMIT);
+
+/**
+ * Work that follows the response (Next's after(), a log flush) still belongs
+ * to the request. A call made this long after the response and the request's
+ * previous call does not: it comes from a timer the request merely happened
+ * to schedule, such as an OpenTelemetry batch export, which would otherwise
+ * be pinned to whichever request first started it.
+ */
+export const AFTER_RESPONSE_GRACE_MS = 2000;

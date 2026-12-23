@@ -4,6 +4,7 @@
  * handling it can name it as its parent, with no help from the app.
  */
 import { AsyncLocalStorage } from 'async_hooks';
+import { AFTER_RESPONSE_GRACE_MS } from '../limits';
 import type { CodeLine, Hop } from '../protocol';
 import { now } from './clock';
 
@@ -16,15 +17,6 @@ export interface InboundContext {
   /** What a handler of Bun.serve() or Deno.serve() was given. */
   request?: Request;
 }
-
-/**
- * Work that follows the response (Next's after(), a log flush) still belongs
- * to the request. A call made this long after the response and the request's
- * previous call does not: it comes from a timer the request merely happened
- * to schedule, such as an OpenTelemetry batch export, which would otherwise
- * be pinned to whichever request first started it.
- */
-export const AFTER_RESPONSE_GRACE_MS = 2000;
 
 const inbound = new AsyncLocalStorage<InboundContext>();
 

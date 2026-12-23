@@ -3,3 +3,4 @@ dist/
 /ui/
 *.log
 .DS_Store
+__pycache__/

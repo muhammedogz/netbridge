@@ -165,20 +165,30 @@ for (const version of ['13.5.11', '14.2.35', '15.5.31']) {
     if (major < 15) {
       it('are kept in a route handler without being asked to', async () => {
         assert.deepEqual(origins((await app.visit('/dev/plain?route', 2)).calls), ['plain cache hit', 'plain fetch']);
-        assert.deepEqual(origins((await app.visit('/dev/plain?route', 2)).calls), ['plain cache hit', 'plain cache hit auto cache']);
+        // The dev server notes why for the first of them. The other one has that too if it was made in the same millisecond.
+        const [second, first] = origins((await app.visit('/dev/plain?route', 2)).calls);
+        assert.equal(first, 'plain cache hit auto cache');
+        assert.match(second, /^plain cache hit( auto cache)?$/);
         assert.deepEqual(origins((await app.visit('/start/plain?route', 2)).calls), ['plain cache hit', 'plain cache hit']);
       });
     }
 
     it('are told apart by what they send', async () => {
-      await app.visit('/dev/graphql', 2);
-      for (const mode of ['dev', 'start']) {
-        const { calls } = await app.visit(`/${mode}/graphql`, 2);
+      await app.visit('/dev/graphql', 3);
+      // More than once: the dev server notes a time and a url, and some of these are made in the same millisecond.
+      for (const mode of ['dev', 'dev', 'dev', 'start']) {
+        const { calls } = await app.visit(`/${mode}/graphql`, 3);
         const facts = calls.map((e) => [JSON.parse(e.reqBody).query, e.source, e.cache, e.cacheReason]).sort();
         assert.deepEqual(facts, [
           ['query Me { me }', 'fetch', undefined, undefined],
           ['query Menu { menu }', 'cache', 'hit', 'revalidate: 60'],
+          ['query Shops { shops }', 'cache', 'hit', 'revalidate: 30'],
         ]);
+      }
+      await app.visit('/dev/beside', 3);
+      for (const mode of ['dev', 'dev', 'dev', 'start']) {
+        const { calls } = await app.visit(`/${mode}/beside`, 3);
+        assert.deepEqual(origins(calls), ['beside cache hit revalidate: 60', 'beside cache shared', 'beside fetch']);
       }
     });
 

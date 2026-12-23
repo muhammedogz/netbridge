@@ -68,10 +68,20 @@ exports.many = async () => {
   }
 };
 
-/** Different queries, all to one url. */
+/** Different queries, all to one url, and all at the same time. */
 exports.graphql = () => {
   const ask = (query, next) => json(fetch(url('graphql', 'echo'), { method: 'POST', body: JSON.stringify({ query }), next }));
-  return Promise.all([ask('query Me { me }', { revalidate: 0 }), ask('query Menu { menu }', { revalidate: 60 })]);
+  return Promise.all([
+    ask('query Me { me }', { revalidate: 0 }),
+    ask('query Menu { menu }', { revalidate: 60 }),
+    ask('query Shops { shops }', { revalidate: 30 }),
+  ]);
+};
+
+/** Two that send the same, next to one that is kept. All of them go to one url. */
+exports.beside = () => {
+  const ask = (lang, init) => json(fetch(url('beside'), { ...init, headers: { 'accept-language': lang } }));
+  return Promise.all([ask('en', { next: { revalidate: 60 } }), ask('tr', { cache: 'no-store' }), ask('tr', { cache: 'no-store' })]);
 };
 
 exports.stale = () => json(fetch(url('stale'), { next: { revalidate: 1 } }));

@@ -49,15 +49,21 @@ type NextFetch = Fetch & {
 // Where an answer came from
 // ---------------------------------------------------------------------------
 
-/** The clock that Next.js 13 and 14 go by in their notes, and the one of later versions. */
+/** The clock that Next.js 13 and 14 go by in their notes, in whole milliseconds, and the exact one of later versions. */
 const clocks = () => [now(), performance.timeOrigin + performance.now()];
 
 type Times = ReturnType<typeof clocks>;
 
-/** The note on the call that was made between two looks at the clocks. The ones of `next start` take none. */
+/**
+ * The note on the call that was made between two looks at the clocks. The
+ * ones of `next start` take none. Up to version 14 it may be on another call
+ * to the same url, made in the same millisecond.
+ */
 function noteOn(url: string, work: Work | undefined, before: Times, after: Times): Note | undefined {
-  const isIt = ({ url: noted, start }: Note) =>
-    noted === withoutCredentials(url) && before.some((from, clock) => from <= start && start <= after[clock]);
+  const isIt = ({ url: noted, start }: Note) => {
+    const clock = Number.isInteger(start) ? 0 : 1;
+    return noted === withoutCredentials(url) && before[clock] <= start && start <= after[clock];
+  };
   return [...(work?.fetchMetrics ?? [])].reverse().find(isIt);
 }
 
@@ -122,10 +128,12 @@ function originOf(call: CallAbove, equal: Set<CallAbove>, args: Args, note?: Not
   if (!response) return others.some((other) => other.recorded && other.error === call.error) ? { cache: 'shared' } : undefined;
   const listed = others.find((other) => other.recorded);
   const reason = reasonToKeep(args);
-  const hit: Origin = { cache: 'hit', cacheReason: reason || undefined };
+  const noted = note?.cacheStatus === 'hit' ? note.cacheReason?.replace(FOREVER, 'force-cache') : undefined;
+  const hit: Origin = { cache: 'hit', cacheReason: reason || noted };
   if (!call.passed) {
     if (note?.cacheStatus === 'hmr') return { cache: 'hit', cacheReason: 'hot reload (serverComponentsHmrCache)' };
-    if (note?.cacheStatus === 'hit') return { cache: 'hit', cacheReason: note.cacheReason?.replace(FOREVER, 'force-cache') };
+    // Since version 15 the note is sure to be on this call, and it knows what the page has set for all of them.
+    if (note?.cacheStatus === 'hit' && !old) return { cache: 'hit', cacheReason: noted };
     // The answer to an equal call looks the same when it came without a status
     // text, from a server that sends none or from a mock.
     const isGiven = others.some((other) => other.passed && (reason === false || !other.recorded));

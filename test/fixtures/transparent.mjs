@@ -136,16 +136,19 @@ const cases = {
 
   async 'an abort with a reason of its own'() {
     const reason = new Error('changed my mind');
-    const caught = async (route, name) => {
+    const caught = async (route, name, answers) => {
       const controller = new AbortController();
-      setTimeout(() => controller.abort(reason), 50);
+      const abortSoon = () => setTimeout(() => controller.abort(reason), 50);
+      if (!answers) abortSoon();
       try {
-        await (await fetch(u(route, name), { signal: controller.signal })).text();
+        const res = await fetch(u(route, name), { signal: controller.signal });
+        abortSoon(); // Bun 1.2 takes one that comes before the first piece for the end of the body
+        await res.text();
       } catch (err) {
         return err === reason;
       }
     };
-    return [await caught('/hang', 'mind-1'), await caught('/drip', 'mind-2')];
+    return [await caught('/hang', 'mind-1', false), await caught('/drip', 'mind-2', true)];
   },
 
   async 'a download the app takes its time with'() {

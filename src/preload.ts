@@ -1,8 +1,12 @@
 /**
- * netbridge preload — injected via NODE_OPTIONS="--require .../preload.js".
+ * netbridge preload — injected via NODE_OPTIONS="--require .../preload.js",
+ * which Deno reads too, and via BUN_INSPECT_PRELOAD for Bun.
  *
  * Runs before the host app (and before frameworks patch fetch), wraps both of
  * Node's HTTP stacks, and streams captured events to the netbridge collector.
+ *
+ * The build puts it into one file with all that it loads: without --allow-read
+ * Deno loads the file it is told to, but no other.
  *
  * Hard rules:
  * - never crash the host app (everything is try/catch'd)
@@ -15,19 +19,22 @@ import * as path from 'path';
 import { isatty } from 'tty';
 import { settingsIn } from './handover';
 import { quoteNodeOption, takeRequires } from './quote';
+import { atStart, bun, deno, mayUse } from './runtime';
 import { say } from './say';
+import { setting, replaceSettings } from './settings';
 
 const fromProject = createRequire(path.join(process.cwd(), 'noop.js'));
 
 const { rest: options, modules } = takeRequires(process.env.NODE_OPTIONS ?? '');
 const self = modules.find((name) => path.resolve(name) === __filename);
-if (self && !process.env.NETBRIDGE_PORT) Object.assign(process.env, settingsIn(self));
+const handedOver = self ? settingsIn(self) : {};
+if (!mayUse({ name: 'env' })) replaceSettings(handedOver);
+else if (!process.env.NETBRIDGE_PORT) Object.assign(process.env, handedOver);
 
-// Preloads of the app's that shareOneRequire() moved here. Outside the try:
-// one that fails has to fail like it always does.
-if (process.env.NETBRIDGE_REQUIRE) {
-  for (const name of JSON.parse(process.env.NETBRIDGE_REQUIRE) as string[]) fromProject(name);
-}
+// Preloads of the app's, which shareOneRequire() or the CLI moved here. Outside
+// the try: one that fails has to fail like it always does.
+const moved = setting(bun ? 'NETBRIDGE_BUN_PRELOAD' : 'NETBRIDGE_REQUIRE');
+if (moved) for (const name of JSON.parse(moved) as string[]) fromProject(name);
 
 /** The program that was started, wherever its name links to. */
 function mainOf(): string {
@@ -38,20 +45,36 @@ function mainOf(): string {
   }
 }
 
-const main = mainOf();
+/** Whether there is a project to look at. */
+const mayRead = mayUse({ name: 'read' });
+const main = mayRead ? mainOf() : '';
+
+/**
+ * The major version of Next.js that code in this folder gets, if any. On Bun
+ * the file is looked for by hand: asked for a package that isn't installed, in
+ * a project without a node_modules folder, Bun downloads it.
+ */
+function nextFor(dir: string): number[] {
+  try {
+    const { version } = bun
+      ? JSON.parse(fs.readFileSync(path.join(dir, 'node_modules/next/package.json'), 'utf8'))
+      : createRequire(path.join(dir, 'noop.js'))('next/package.json');
+    return [parseInt(version, 10)];
+  } catch {
+    const parent = path.dirname(dir);
+    return bun && parent !== dir ? nextFor(parent) : [];
+  }
+}
 
 /** The major versions of Next.js in the project we are in, and in the one of the program. */
-const nextVersions = [fromProject, createRequire(main || __filename)].flatMap((from) => {
-  try {
-    return [parseInt(from('next/package.json').version, 10)];
-  } catch {
-    return [];
-  }
-});
+const nextVersions = mayRead ? [process.cwd(), path.dirname(main || __filename)].flatMap(nextFor) : [];
+
+/** Whether the program is one of Next.js itself. */
+const isNext = /[\\/]next[\\/]dist[\\/]/.test(main);
 
 /** Whether Next.js runs in here: a program of its own, or the app's server in a project that has it. */
 function runsNext(): boolean {
-  if (/[\\/]next[\\/]dist[\\/]/.test(main)) return true;
+  if (isNext) return true;
   // A package manager or task runner may hand on only a part of the environment.
   return main !== '' && !/[\\/](?:node_modules|corepack|\.yarn)[\\/]/.test(main) && nextVersions.length > 0;
 }
@@ -67,9 +90,25 @@ function shareOneRequire(): void {
   process.env.NETBRIDGE_REQUIRE = JSON.stringify(modules.filter((name) => name !== self));
 }
 
+/**
+ * Next.js writes the options anew for the server it starts, as
+ * `--require=<file>`, and Deno reads that only with a space in between. An
+ * option without a value stays the way it is called, so this one is called
+ * `require <file>`.
+ */
+function requireWithSpace(): void {
+  const requires = modules.map((name) => quoteNodeOption(`--require ${quoteNodeOption(name)}`));
+  process.env.NODE_OPTIONS = [options, ...requires].join(' ').trim();
+}
+
 try {
-  if (runsNext()) shareOneRequire();
-  if (process.env.NETBRIDGE_PORT) {
+  if (deno && isNext) requireWithSpace();
+  else if (runsNext()) shareOneRequire();
+  const port = setting('NETBRIDGE_PORT');
+  const address = `127.0.0.1:${port}`;
+  if (port && !mayUse({ name: 'net', host: address })) {
+    say(`[netbridge] Deno doesn't let pid ${process.pid} connect to netbridge, so its calls won't show up. To allow it, add --allow-net=${address}`);
+  } else if (port) {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { connect } = require('./capture/transport');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -81,8 +120,10 @@ try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchInbound } = require('./capture/inbound');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { patchServe } = require('./capture/serve');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { startMockSync } = require('./capture/mocks');
-    connect();
+    atStart(connect);
     startMockSync();
     patchHttp();
     patchFetch();
@@ -91,10 +132,11 @@ try {
     if (nextVersions.length > 0) require('./capture/cached').watchNextFetch(Math.min(...nextVersions));
     patchUndici();
     patchInbound();
+    patchServe();
     // For a person at a terminal only: a program that runs this one may read
     // what it prints.
-    if (process.env.NETBRIDGE_QUIET !== '1' && isatty(2)) {
-      say(`[netbridge] capturing server-side HTTP in pid ${process.pid} → http://localhost:${process.env.NETBRIDGE_PORT}`);
+    if (setting('NETBRIDGE_QUIET') !== '1' && isatty(2)) {
+      say(`[netbridge] capturing server-side HTTP in pid ${process.pid} → http://localhost:${port}`);
     }
   }
 } catch (err) {

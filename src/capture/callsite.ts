@@ -9,8 +9,10 @@
 import * as fs from 'fs';
 import type { SourceMap, SourceMapPayload, SourceMapping } from 'module';
 import * as path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import type { CodeLine } from '../protocol';
+import { bun, HOME, mayUse } from '../runtime';
+import { setting } from '../settings';
 import { sourceMapOf } from './sourcemaps';
 
 type Site = NodeJS.CallSite;
@@ -33,20 +35,23 @@ const MAX_FRAMES = 50;
 /** Lines to keep, the innermost first. */
 const MAX_LINES = 5;
 
-/** The code of netbridge itself. */
-const OURS = path.join(__dirname, '..') + path.sep;
-/** Code of packages and package managers, also where Turbopack has it in a file of its own. */
-const PACKAGE = /(?:^|[\\/])(?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.)/;
+/** The code of netbridge itself. Deno has a url for every file. */
+const OURS = [HOME, pathToFileURL(HOME).href];
+/** Code of packages and package managers, also where Turbopack has it in a file of its own, and in the caches of Deno and Bun. */
+const PACKAGE = /(?:^|[\\/])(?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.|npm[\\/]registry\.npmjs\.org[\\/]|\.bun[\\/]install[\\/]cache[\\/])/;
 /** Packages that send what others ask them to. In development Next.js runs edge code in here, through two of its own. */
 const HTTP_CLIENT =
-  /[\\/]node_modules[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))[\\/]/;
+  /[\\/](?:node_modules|registry\.npmjs\.org|cache)[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))(?:@[^\\/]*)?[\\/]/;
 /** What loads modules. Further down the stack is who imported one, not who made the call. */
 const LOADER = /^node:internal\/modules\/|[\\/](?:webpack-runtime|\[turbopack\]_runtime)\.js$/;
 /** What Next.js compiles the app to. Without a map its lines tell nothing. */
 const COMPILED = /[\\/]\.next[\\/]/;
 
+/** What the runtime is made of: `node:internal/timers`, `ext:deno_fetch/26_fetch.js`, `internal:streams/readable`. */
+const BUILT_IN = /^(?:node|ext|internal|bun):|^\[?native/;
+
 /** Where netbridge was started: files are shown as seen from there. */
-const root = process.env.NETBRIDGE_CWD || process.cwd();
+const root = setting('NETBRIDGE_CWD') || process.cwd();
 
 // ---------------------------------------------------------------------------
 // The stack
@@ -58,8 +63,16 @@ const NodeError = Error;
 /** Change one of them for a moment. What comes back puts the app's in its place again. */
 function override(setting: 'stackTraceLimit' | 'prepareStackTrace', value: unknown): () => void {
   const before = Object.getOwnPropertyDescriptor(NodeError, setting);
+  const settings = NodeError as unknown as Record<string, unknown>;
+  // Up to version 1.4 Bun goes only by what was assigned.
+  if (before?.writable) {
+    settings[setting] = value;
+    return () => {
+      settings[setting] = before.value;
+    };
+  }
   // An app that wants to know of it can have put a getter and a setter there.
-  Object.defineProperty(NodeError, setting, before?.writable ? { value } : { value, writable: true, configurable: true });
+  Object.defineProperty(NodeError, setting, { value, writable: true, configurable: true });
   return () => {
     if (before) Object.defineProperty(NodeError, setting, before);
     else delete (NodeError as { prepareStackTrace?: unknown })[setting as 'prepareStackTrace'];
@@ -96,9 +109,11 @@ function sort(sites: Site[]): { own: Frame[]; guest?: Frame } {
   for (const site of sites) {
     // The second one is what evaluated code calls itself in a comment.
     const file = site.getFileName() || site.getScriptNameOrSourceURL() || moduleOf(site);
-    if (!file || file.startsWith(OURS)) continue;
+    if (!file || OURS.some((folder) => file.startsWith(folder))) continue;
+    // To Bun, evaluated code without one is in the file that evaluates it. That is a path for all else.
+    if (bun && file.startsWith('file:')) continue;
     if (LOADER.test(file) && own.length > 0) break;
-    if (file.startsWith('node:')) continue;
+    if (BUILT_IN.test(file)) continue;
     if (!PACKAGE.test(file)) own.push({ site, file });
     else if (!HTTP_CLIENT.test(file)) guest ??= { site, file };
   }
@@ -106,7 +121,7 @@ function sort(sites: Site[]): { own: Frame[]; guest?: Frame } {
 }
 
 /** What V8 calls `this` in a function that isn't a method of a class. */
-const NO_CLASS = new Set(['Object', 'Function', 'Module', 'Array', 'Promise', 'AsyncFunction', 'global']);
+const NO_CLASS = new Set(['Object', 'Function', 'Module', 'Array', 'Promise', 'AsyncFunction', 'global', 'undefined']);
 
 const IDENTIFIER = /^[\p{ID_Start}$_#][\p{ID_Continue}$]*$/u;
 /** Names that Next.js gives to an action without one, and Turbopack to the top level of a module. */
@@ -259,6 +274,20 @@ function byHook(site: Site): Place | undefined {
   return placeIn(String(prepareStackTrace(blank, [site])));
 }
 
+let hasVite = false;
+
+/**
+ * Whether it is evaluated code. That can go by the name of a file, but its
+ * lines are not the file's. Bun doesn't tell, and Vite runs an app that way.
+ * There it is a file that Bun hasn't loaded itself.
+ */
+function isEvaluated(site: Site, script: string): boolean {
+  if (!bun) return site.isEval();
+  if (script in require.cache || script === bun.main) return false;
+  hasVite ||= Object.keys(require.cache).some((file) => /[\\/]node_modules[\\/](?:vite|vite-node|vitest)[\\/]/.test(file));
+  return hasVite;
+}
+
 /** Where the code of a frame is in the app's sources. */
 function locate({ site, file }: Frame): Place | undefined {
   const line = site.getLineNumber() ?? 0;
@@ -284,18 +313,48 @@ function locate({ site, file }: Frame): Place | undefined {
   }
   if (script) {
     if (COMPILED.test(script)) return undefined;
-    // Evaluated code can name its file, but its lines are not the file's.
-    return site.isEval() ? { file: script } : { file: script, line, column };
+    return isEvaluated(site, script) ? { file: script } : { file: script, line, column };
   }
   const module = /^webpack-internal:\/\/\/(?:\([\w-]+\)\/)?(\.\.?\/[^?]+)/.exec(file)?.[1];
   return module ? { file: path.resolve(module) } : undefined;
+}
+
+/** What files and folders are called on disk, by the name they were asked for. */
+const namesOnDisk = new Map<string, string>();
+
+function nameOnDisk(file: string): string {
+  let name = namesOnDisk.get(file);
+  if (name === undefined) {
+    name = file;
+    try {
+      if (mayUse({ name: 'read', path: file })) name = fs.realpathSync.native(file);
+    } catch {
+      /* it is gone, or on a drive that doesn't tell */
+    }
+    namesOnDisk.set(file, name);
+  }
+  return name;
+}
+
+const isOutside = (name: string) => name.startsWith('..') || path.isAbsolute(name);
+
+/**
+ * A file as seen from where netbridge was started. On Windows that folder can
+ * go by another name than the files in it: a short one, such as
+ * `C:\Users\RUNNER~1`, or the one of a link.
+ */
+function seenFromRoot(file: string): string {
+  const name = path.relative(root, file);
+  if (process.platform !== 'win32' || !isOutside(name)) return name;
+  const other = path.relative(nameOnDisk(root), nameOnDisk(file));
+  return isOutside(other) ? name : other;
 }
 
 function codeLine(frame: Frame): CodeLine | undefined {
   try {
     const place = locate(frame);
     if (!place) return undefined;
-    const file = path.relative(root, place.file).split(path.sep).join('/');
+    const file = seenFromRoot(place.file).split(path.sep).join('/');
     let name = nameOf(frame.site);
     // All that a minifier leaves of one.
     if (name?.length === 1 && place.file !== scriptOf(frame.file)) name = undefined;

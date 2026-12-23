@@ -1,7 +1,7 @@
 {
   "name": "netbridge",
   "version": "0.8.0",
-  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP traffic (fetch, axios, ky, got) in Next.js and any Node.js app — bodies included.",
+  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP traffic (fetch, axios, ky, got) in Next.js and any Node.js, Bun or Deno app, bodies included.",
   "keywords": [
     "debug",
     "devtools",
@@ -10,6 +10,8 @@
     "proxy",
     "inspector",
     "nextjs",
+    "bun",
+    "deno",
     "fetch",
     "axios",
     "server-side",
@@ -39,8 +41,8 @@
   },
   "packageManager": "pnpm@10.34.1",
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\" && tsc -p ui-src/tsconfig.json && vite build --config ui-src/vite.config.ts",
-    "build:cli": "tsc",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:cli && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\" && tsc -p ui-src/tsconfig.json && vite build --config ui-src/vite.config.ts",
+    "build:cli": "tsc && esbuild src/preload.ts --bundle --platform=node --target=node18 --outfile=dist/preload.js",
     "build:ui": "vite build --config ui-src/vite.config.ts",
     "typecheck:ui": "tsc -p ui-src/tsconfig.json",
     "dev:ui": "vite --config ui-src/vite.config.ts",
@@ -56,6 +58,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.0",
     "axios": "^1.20.0",
+    "esbuild": "^0.25.12",
     "got": "^13.0.0",
     "ky": "^1.14.3",
     "lucide-react": "^1.17.0",

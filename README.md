@@ -19,7 +19,7 @@ npx netbridge -- next dev
 
 Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
-netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later).
+netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Your app can run on Node, or on [Bun or Deno](#bun-and-deno).
 
 ## Quick start
 
@@ -40,12 +40,14 @@ npx netbridge init        # adds "dev:netbridge": "netbridge -- <your dev comman
 npm run dev:netbridge
 ```
 
-Any command that ends up running Node works:
+Any command that ends up running Node, Bun or Deno works:
 
 ```bash
 netbridge -- pnpm dev
 netbridge -- node server.js
 netbridge -- npm run start:dev      # NestJS, Express, anything
+netbridge -- bun --hot server.ts
+netbridge -- deno task dev
 netbridge -- turbo run dev          # a monorepo, in Turborepo's strict env mode too
 netbridge --port 5000 -- next dev   # custom UI port
 netbridge --exclude localhost:4318 -- pnpm dev   # hide OpenTelemetry exports in the UI
@@ -54,7 +56,7 @@ netbridge --overlay -- next dev     # a netbridge bubble on your app's pages
 netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
 ```
 
-netbridge covers every Node process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and worker threads. Their calls all go to one list.
+netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node also worker threads. Their calls all go to one list.
 
 A script that sets `NODE_OPTIONS` itself, such as `NODE_OPTIONS=--max-old-space-size=8192 next dev`, keeps netbridge out, and the list stays empty. Add to the variable instead of replacing it:
 
@@ -100,7 +102,7 @@ With Next.js the header row also says what the request was: `page` for a full pa
 
 The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's detail pane leads back to its request. If you'd rather have one row per call in the order they came, pick **flat list** in the settings menu. The flat list hides inbound requests unless the `inbound` chip is on.
 
-You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler). A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
+You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler), and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
 Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
 
@@ -140,6 +142,26 @@ When the time in `revalidate` is over, Next.js answers from the cache once more 
 A function under `'use cache'` or `unstable_cache` doesn't run while its result is cached. Then no `fetch` is made, and there is nothing to list.
 
 Under `next start`, Next.js 14 and later don't note why they cached a call. netbridge then takes the reason from the options of the call, so a call that is cached by a setting of its page has none.
+
+## Bun and Deno
+
+```bash
+netbridge -- bun --hot server.ts
+netbridge -- deno run --allow-net server.ts
+```
+
+An app on Bun (1.2.15 or later) or Deno (2.6.7 or later) shows up like one on Node. You see its calls with their bodies and lines, grouped under the request they were made for, and mock rules apply. The server can be `Bun.serve()`, `Deno.serve()` or one of `node:http`, which covers Hono, Elysia, Koa, Fastify and Next.js.
+
+A few things are different there:
+
+- `deno serve` loads no preload, so netbridge doesn't see it. Start the same file with `DENO_AUTO_SERVE=1 deno run`, or call `Deno.serve()` yourself.
+- Deno needs `--allow-net`. If you allow only some hosts, netbridge prints the one to add, such as `--allow-net=127.0.0.1:4499`.
+- Calls made in a `Worker` don't show up. Those of child processes do.
+- Nor do the calls of a program that `bun build --compile` made.
+- On Bun, calls through ky have no line. A request counts as done once your handler has answered it, also when the body is still on its way out.
+- For compiled code, netbridge reads source maps from Bun 1.3 and Deno 2.8 on. Code that Vite runs on the server shows its file without a line.
+- Turborepo hides variables it doesn't know from your scripts. For an app on Bun, add `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]` to `turbo.json`.
+- `--overlay` adds its bubble to the pages of `node:http` servers only.
 
 ## Timing and streams
 
@@ -261,7 +283,7 @@ The UI then opens with `-url:localhost:4318` in the filter box. `--exclude` is r
 
 [What other tools show of a Node app](https://github.com/muhammedogz/netbridge/blob/main/docs/other-tools.md) looks closer at the two that use Chrome's Network panel: which processes they see, what you can read about a call, and how they do with Next.js. It has screenshots, the versions that were tried and steps to check it yourself.
 
-netbridge needs no proxy, no certificate and no code change. It takes any command, shows all of its Node processes in one list, and its UI opens in any browser.
+netbridge needs no proxy, no certificate and no code change. It takes any command, shows all of its processes in one list, and its UI opens in any browser.
 
 ## How it works
 
@@ -270,8 +292,9 @@ netbridge -- next dev
    │
    ├─ starts a local collector + web UI (127.0.0.1, your machine only)
    └─ spawns your command with NODE_OPTIONS="--require netbridge/preload"
+        │  (Deno reads that too, for Bun it's BUN_INSPECT_PRELOAD)
         │
-        └─ the preload runs in EVERY Node process your tool spawns
+        └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
            (Next.js workers included; env vars propagate where CLI flags can't)
              ├─ wraps globalThis.fetch       → fetch, ky, …
              ├─ wraps http/https.request     → axios, got, …
@@ -390,7 +413,7 @@ A replay can differ from the original:
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - Calls over Node's `http2` module, which gRPC clients use, don't show up. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
-- netbridge can't see child processes that aren't Node (curl, python), nor code that runs in Bun itself (`bun app.ts`), since Bun ignores `NODE_OPTIONS`. `bun run dev` is fine when the script starts a Node tool.
+- netbridge can't see processes that run on something other than Node, Bun or Deno, such as curl or Python. [Bun and Deno](#bun-and-deno) have a few limits of their own.
 
 ## Development
 
@@ -402,6 +425,8 @@ pnpm lint       # Biome
 ```
 
 `node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
+
+`node test/run.mjs runtimes` tests apps on Bun and Deno, and skips the one that isn't installed. `NETBRIDGE_TEST_RUNTIME=bun node test/run.mjs capture` runs the apps of another suite on Bun. For Deno, use `NETBRIDGE_TEST_RUNTIME="deno run -A"`.
 
 ## License
 

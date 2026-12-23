@@ -268,8 +268,9 @@ function isPreload(file: string): boolean {
   }
 }
 
-/** The environment that loads the preload into every Node process the command starts. */
+/** The environment that loads the preload into every Node, Deno and Bun process the command starts. */
 function captureEnv(options: Options, port: number, token: string): NodeJS.ProcessEnv {
+  const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const env = {
     ...withLocalBins(process.env),
     NETBRIDGE_PORT: String(port),
@@ -279,12 +280,21 @@ function captureEnv(options: Options, port: number, token: string): NodeJS.Proce
     // Undefined takes out what a netbridge has set that this one runs under.
     NETBRIDGE_MOCKS_FILE: options.mocksFile,
     NETBRIDGE_OVERLAY: options.overlay ? '1' : undefined,
+    // That variable takes one file, so ours loads the one that was in there. One
+    // that a netbridge around this one found is in here already.
+    NETBRIDGE_BUN_PRELOAD: !bunPreload || isPreload(bunPreload) ? process.env.NETBRIDGE_BUN_PRELOAD : JSON.stringify([bunPreload]),
   };
-  const { rest } = takeRequires(process.env.NODE_OPTIONS ?? '', isPreload);
+  const { rest } = takeRequires(NODE_OPTIONS, isPreload);
   const preload = preloadPath(path.join(__dirname, 'preload.js'), env);
-  // After the app's own: only behind Yarn's .pnp.cjs can Node read packages
-  // that are still zipped.
-  return { ...env, NODE_OPTIONS: `${rest} --require ${quoteNodeOption(preload)}`.trim() };
+  return {
+    ...env,
+    // After the app's own: only behind Yarn's .pnp.cjs can Node read packages
+    // that are still zipped.
+    NODE_OPTIONS: `${rest} --require ${quoteNodeOption(preload)}`.trim(),
+    // Bun leaves NODE_OPTIONS alone. It has a BUN_OPTIONS that would do too, but
+    // programs built with `bun build --compile --aot` refuse to start with it.
+    BUN_INSPECT_PRELOAD: preload,
+  };
 }
 
 /** Whether a terminal controls this process, whatever its stdin is. */

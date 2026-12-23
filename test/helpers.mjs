@@ -24,6 +24,10 @@ if (!fs.existsSync(CLI) || !fs.existsSync(path.join(ROOT, 'ui', 'index.html'))) 
   process.exit(1);
 }
 
+/** What the apps of the tests run on: Node, or what is named here, such as `bun` or `deno run -A`. */
+const RUNTIME = process.env.NETBRIDGE_TEST_RUNTIME?.split(' ') ?? [process.execPath];
+export const ON_BUN = RUNTIME[0] === 'bun';
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Poll `fn` until it returns a truthy value; throws after `timeoutMs`. */
@@ -118,7 +122,7 @@ export function end(child) {
  */
 export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = true, cli = CLI } = {}) {
   const argv = [cli, '--port', '0', ...args];
-  if (command) argv.push('--', ...command);
+  if (command) argv.push('--', ...(command[0] === process.execPath ? [...RUNTIME, ...command.slice(1)] : command));
   const child = spawn(process.execPath, argv, {
     cwd,
     env: { ...process.env, NETBRIDGE_QUIET: '1', ...env },

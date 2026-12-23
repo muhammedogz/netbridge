@@ -10,10 +10,13 @@
  *   IncomingMessage either way.
  */
 import * as fs from 'fs';
+import * as net from 'net';
 import { findMock, normalizeMockRules } from '../protocol';
 import type { MockRule } from '../protocol';
+import { atStart, inBackground, mayUse } from '../runtime';
+import { setting } from '../settings';
 import { cancelLater, later, now } from './clock';
-import { config, ownAgent, pristineHttpRequest } from './shared';
+import { config } from './shared';
 
 let rules: MockRule[] = [];
 let synced = false;
@@ -53,50 +56,49 @@ export function mocksReady(): Promise<void> | undefined {
   });
 }
 
+// In HTTP 1.0 the answer is the plain lines, without the length of each piece in between.
+const HEAD = [
+  'GET /api/mocks/stream HTTP/1.0',
+  `host: 127.0.0.1:${config.port}`,
+  `x-netbridge-token: ${config.token}`,
+  '\r\n',
+].join('\r\n');
+
 let retryMs = 500;
 
+/**
+ * Get the rules, now and whenever they change. A plain socket, like the one
+ * for the events: older versions of Bun and Deno don't end a process that has
+ * a response open, whatever its socket is told.
+ */
 function connect(): void {
+  const socket = new net.Socket();
   let buffer = '';
-  const req = pristineHttpRequest(
-    {
-      host: '127.0.0.1',
-      port: config.port,
-      path: '/api/mocks/stream',
-      headers: { 'x-netbridge-token': config.token },
-      agent: ownAgent,
-    },
-    (res) => {
-      if (res.statusCode !== 200) {
-        res.resume();
-        setRules(undefined);
-        return;
-      }
+  let refused = false;
+  socket.setEncoding('utf8');
+  socket.on('connect', () => socket.write(HEAD));
+  socket.on('data', (chunk: string) => {
+    const lines = (buffer + chunk).split('\n');
+    buffer = lines.pop()!;
+    for (const line of lines) {
+      // The collector is gone, and something else has its port.
+      if (/^HTTP\/\S+ (?!200)/.test(line)) refused = true;
+      if (!line.startsWith('[')) continue; // a header
       retryMs = 500;
-      res.setEncoding('utf8');
-      res.on('data', (chunk: string) => {
-        buffer += chunk;
-        let nl = buffer.indexOf('\n');
-        while (nl >= 0) {
-          const line = buffer.slice(0, nl);
-          buffer = buffer.slice(nl + 1);
-          try {
-            if (line.trim()) setRules(JSON.parse(line));
-          } catch {
-            /* skip a malformed line */
-          }
-          nl = buffer.indexOf('\n');
-        }
-      });
-      res.on('close', reconnect);
+      try {
+        setRules(JSON.parse(line));
+      } catch {
+        /* skip a malformed line */
+      }
     }
-  );
-  // Never keep the host process alive for the rules stream.
-  req.on('socket', (socket) => socket.unref());
-  req.on('error', () => {
-    setRules(undefined);
-    reconnect();
   });
-  req.end();
+  socket.on('error', () => {});
+  socket.on('close', () => {
+    setRules(undefined);
+    if (!refused) reconnect();
+  });
+  socket.connect({ host: '127.0.0.1', port: config.port });
+  inBackground(socket);
 }
 
 let reconnecting = false;
@@ -114,8 +116,8 @@ function reconnect(): void {
 export function startMockSync(): void {
   // `--mocks <file>`: rules known at launch apply from the first call, even
   // the synchronous http ones made before the stream connects.
-  const file = process.env.NETBRIDGE_MOCKS_FILE;
-  if (file) {
+  const file = setting('NETBRIDGE_MOCKS_FILE');
+  if (file && mayUse({ name: 'read', path: file })) {
     try {
       const parsed = normalizeMockRules(JSON.parse(fs.readFileSync(file, 'utf8')));
       if (Array.isArray(parsed)) rules = parsed;
@@ -125,5 +127,5 @@ export function startMockSync(): void {
   }
   const t = later(() => setRules(undefined), SYNC_WAIT_MS);
   t.unref?.();
-  connect();
+  atStart(connect);
 }

@@ -533,7 +533,7 @@ export function formatRequestPrompt(r: CapturedRequest): string {
   const answered = r.mocked !== undefined && r.mockAction !== 'delay';
   const intro =
     'Below is one outbound HTTP request captured server-side by netbridge (a network ' +
-    'inspector for Node.js apps). ' +
+    'inspector for Node.js, Bun and Deno apps). ' +
     (answered
       ? `My server really made this call, but a netbridge mock rule (${r.mocked}) ${r.mockAction === 'fail' ? 'made it fail' : 'answered it'}: ` +
         'the outcome says how my code is tested, not how the real backend behaves.'

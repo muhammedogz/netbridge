@@ -13,10 +13,12 @@
 import * as fs from 'fs';
 import * as net from 'net';
 import { MAX_EVENT_BYTES } from '../limits';
+import { deno, inBackground } from '../runtime';
+import { setting } from '../settings';
 import { cancelLater, later, nextRound, now } from './clock';
 
-const port = Number(process.env.NETBRIDGE_PORT || 0);
-const token = process.env.NETBRIDGE_TOKEN || '';
+const port = Number(setting('NETBRIDGE_PORT') || 0);
+const token = setting('NETBRIDGE_TOKEN') || '';
 
 /**
  * Characters that may wait for a slow collector. Past it events go without
@@ -74,7 +76,7 @@ export function connect(): void {
   });
   s.resume();
   s.connect({ host: '127.0.0.1', port });
-  s.unref();
+  inBackground(s);
 }
 
 function write(s: net.Socket, data: string): void {
@@ -154,7 +156,11 @@ function endRound(): void {
  */
 export function send(message: object): void {
   if (!port || batch.push(message) > 1) return;
-  if (writes === 0) nextRound(endRound).unref();
+  if (writes === 0) {
+    const round = nextRound(endRound);
+    // Up to version 2.7 Deno never gets to one that is unref'd.
+    if (!deno) round.unref();
+  }
   writes += 1;
   if (writes <= WRITES_PER_ROUND) turnEnd.then(flush);
 }
@@ -189,17 +195,24 @@ function writeLastEvents(): void {
   }
 }
 
+function onExit(): void {
+  try {
+    writeLastEvents();
+    // Windows cuts a connection that is still open when the process ends.
+    // What the collector hasn't read by then would be lost.
+    socket?.destroy();
+  } catch {
+    /* never break the host app */
+  }
+}
+
 if (port) {
-  process.on('exit', () => {
-    try {
-      writeLastEvents();
-      // Windows cuts a connection that is still open when the process ends.
-      // What the collector hasn't read by then would be lost.
-      socket?.destroy();
-    } catch {
-      /* never break the host app */
-    }
-  });
+  process.on('exit', onExit);
+  // On Deno that event stays out after Deno.exit(), and after a crash.
+  if (deno) {
+    globalThis.addEventListener('unload', onExit);
+    for (const name of ['error', 'unhandledrejection']) globalThis.addEventListener(name, endRound);
+  }
   // Make room for that listener, or an app that adds ten of its own would
   // see a leak warning it doesn't get without netbridge.
   const max = process.getMaxListeners();

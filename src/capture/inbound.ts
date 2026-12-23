@@ -12,6 +12,8 @@ import type { EventEmitter } from 'events';
 import type * as httpType from 'http';
 import type * as netType from 'net';
 import { tokensInHeaders } from '../protocol';
+import type { NetbridgeEvent } from '../protocol';
+import { setting } from '../settings';
 import { lookAtFetch } from './cached';
 import { now } from './clock';
 import { type InboundContext, runInbound } from './context';
@@ -19,7 +21,7 @@ import { serverAction } from './next';
 import { config, emit, headerBlock, nextId, sanitizeHeaders, withoutCredentials } from './shared';
 import { send } from './transport';
 
-const overlay = process.env.NETBRIDGE_OVERLAY === '1';
+const overlay = setting('NETBRIDGE_OVERLAY') === '1';
 
 /** The url a request came in for. */
 function urlOf(req: httpType.IncomingMessage): string {
@@ -30,59 +32,78 @@ function urlOf(req: httpType.IncomingMessage): string {
   return `${scheme}://${headers.host || headers[':authority'] || 'localhost'}${url}`;
 }
 
-function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): InboundContext {
+/** What there is to know of a request, whatever kind of server got it. */
+export interface Arrival {
+  method: string;
+  url: string;
+  headers: Record<string, unknown>;
+}
+
+/** How it went. */
+export type Ending = Pick<NetbridgeEvent, 'status' | 'statusText' | 'resHeaders' | 'error'> & { phase: 'end' | 'error' };
+
+/**
+ * The context for the handler of a request. Most requests make no call: only
+ * for those that do `arrival` is asked, and `ending` once it is closed.
+ */
+export function newInbound(arrival: () => Arrival, ending: () => Ending): InboundContext & { close(): void } {
   const id = nextId();
   const ts = now();
-  const method = (req.method || 'GET').toUpperCase();
-  const url = urlOf(req);
-  const base = { id, pid: process.pid, source: 'inbound' as const, method, url };
-  let opened = false;
+  let base: Pick<NetbridgeEvent, 'id' | 'pid' | 'source' | 'method' | 'url'> | undefined;
   let closedAt: number | undefined;
-
-  const finish = (at: number) => {
-    const ended = { ...base, ts: at, durationMs: at - ts };
-    // An HTTP/2 stream the client cancelled counts as finished, though the app never ended it.
-    if (res.writableEnded && res.writableFinished) {
-      emit({
-        ...ended,
-        phase: 'end',
-        status: res.statusCode,
-        statusText: res.statusMessage,
-        resHeaders: sanitizeHeaders(typeof res.getHeaders === 'function' ? { ...res.getHeaders(), ...headerBlock(res) } : {}),
-      });
-    } else {
-      emit({ ...ended, phase: 'error', error: 'connection closed before the response finished' });
-    }
-  };
-  const ctx: InboundContext = {
+  const finish = (at: number) => base && emit({ ...base, ts: at, durationMs: at - ts, ...ending() });
+  const ctx: InboundContext & { close(): void } = {
     id,
     open() {
-      if (opened) return;
-      opened = true;
-      const action = req.headers['next-action'];
+      if (base) return;
+      const { method, url, headers } = arrival();
+      base = { id, pid: process.pid, source: 'inbound', method, url };
+      const action = headers['next-action'];
       emit({
         ...base,
         phase: 'start',
         ts,
-        reqHeaders: sanitizeHeaders(req.headers),
-        reqTokens: tokensInHeaders(req.headers),
+        reqHeaders: sanitizeHeaders(headers),
+        reqTokens: tokensInHeaders(headers),
         serverAction: typeof action === 'string' && action ? serverAction(action) : undefined,
       });
       // A call made after the response went out (fire-and-forget work).
       if (closedAt !== undefined) finish(closedAt);
     },
+    close() {
+      if (closedAt !== undefined) return;
+      closedAt = ctx.idleSince = now();
+      finish(closedAt);
+    },
   };
-  const close = () => {
-    if (closedAt !== undefined) return;
-    closedAt = ctx.idleSince = now();
-    if (opened) finish(closedAt);
-  };
+  return ctx;
+}
+
+function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): InboundContext {
+  // Now, as a router may cut off a part of the url for the handler.
+  const method = (req.method || 'GET').toUpperCase();
+  const url = urlOf(req);
+  const ctx = newInbound(
+    () => ({ method, url, headers: req.headers }),
+    () => {
+      // An HTTP/2 stream the client cancelled counts as finished, though the app never ended it.
+      if (!res.writableEnded || !res.writableFinished) {
+        return { phase: 'error', error: 'connection closed before the response finished' };
+      }
+      return {
+        phase: 'end',
+        status: res.statusCode,
+        statusText: res.statusMessage,
+        resHeaders: sanitizeHeaders(typeof res.getHeaders === 'function' ? { ...res.getHeaders(), ...headerBlock(res) } : {}),
+      };
+    }
+  );
   // A response still waiting for its turn on a connection that went away
   // doesn't hear of that.
-  keepContext(req, ctx, (event) => event === 'aborted' && !res.socket && close());
-  keepContext(res, ctx, (event) => event === 'close' && close());
+  keepContext(req, ctx, (event) => event === 'aborted' && !res.socket && ctx.close());
+  keepContext(res, ctx, (event) => event === 'close' && ctx.close());
 
-  if (overlay) injectOverlay(req, res, id);
+  if (overlay) injectOverlay(req, res, ctx.id);
 
   return ctx;
 }
@@ -184,9 +205,9 @@ function withoutLength(given: object): object {
 
 // ---------------------------------------------------------------------------
 
-function reportListen(server: netType.Server): void {
-  const address = server.address();
-  if (address && typeof address === 'object') send({ kind: 'listen', pid: process.pid, port: address.port });
+/** Tell the collector about a port the app listens on. A server on a Unix socket has none. */
+export function reportPort(port: number | undefined): void {
+  if (port) send({ kind: 'listen', pid: process.pid, port });
 }
 
 /** What a server calls a request: the last two, when the client asks before it sends the body. */
@@ -205,10 +226,7 @@ function contextOf(req: httpType.IncomingMessage, res: httpType.ServerResponse):
   return ctx;
 }
 
-export function patchInbound(): void {
-  // Servers of every kind (http, https, http2) are a net.Server.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const proto = (require('net') as typeof netType).Server.prototype;
+function patchEmit(proto: netType.Server): void {
   const original = proto.emit as (this: netType.Server, event: string | symbol, ...args: any[]) => boolean;
   proto.emit = function (this: netType.Server, event: string | symbol, ...args: any[]) {
     if (REQUEST_EVENTS.has(event)) {
@@ -222,11 +240,22 @@ export function patchInbound(): void {
       if (ctx) return runInbound(ctx, () => original.call(this, event, ...args));
     } else if (event === 'listening') {
       try {
-        reportListen(this);
+        const address = this.address();
+        if (address && typeof address === 'object') reportPort(address.port);
       } catch {
         /* never break the host app */
       }
     }
     return original.call(this, event, ...args);
   } as typeof proto.emit;
+}
+
+export function patchInbound(): void {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { Server } = require('net') as typeof netType;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const http = require('http') as typeof httpType;
+  // Servers of every kind (http, https, http2) are a net.Server. On Bun one of http is not.
+  patchEmit(Server.prototype);
+  if (!(http.Server.prototype instanceof Server)) patchEmit(http.Server.prototype);
 }

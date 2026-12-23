@@ -1,19 +1,19 @@
 ---
 name: netbridge
-description: netbridge captures the outbound HTTP a Node.js / Next.js server makes (fetch, axios, got, ky, undici, http) with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
+description: netbridge captures the outbound HTTP a Node.js, Next.js, Bun or Deno server makes (fetch, axios, got, ky, undici, http) with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
 ---
 
 # netbridge
 
-Browser DevTools shows browser → server traffic. netbridge shows the other half: what the server process itself sends **out**, with request and response bodies, and which inbound request (page render, API route, server action) each call belongs to. No code changes: it preloads into the Node process through `NODE_OPTIONS`.
+Browser DevTools shows browser → server traffic. netbridge shows the other half: what the server process itself sends **out**, with request and response bodies, and which inbound request (page render, API route, server action) each call belongs to. No code changes: it preloads into the process through `NODE_OPTIONS` (`BUN_INSPECT_PRELOAD` for Bun).
 
 ## 1. Run the app through it
 
 ```bash
-npx netbridge -- pnpm dev          # or: next dev, node server.js, tsx script.ts, …
+npx netbridge -- pnpm dev          # or: next dev, node server.js, tsx script.ts, bun server.ts, deno run -A server.ts, …
 ```
 
-- Everything after `--` runs as usual. Every Node process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) inherits the preload; non-Node children (curl, python) are invisible.
+- Everything after `--` runs as usual. Every Node, Bun (1.2.15 or later) and Deno (2.6.7 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) gets the preload; others (curl, python) are invisible.
 - The banner prints the UI address: `netbridge vX.Y.Z  UI  →  http://localhost:4499`. 4499 is the default; a busy port moves to the next free one, so **read the port from the banner** (or probe `GET /api/health` on 4499–4518: the collector answers `{"app":"netbridge", …, "ports":[<app ports>], "cwd", "command"}`).
 - The collector lives exactly as long as the wrapped command. Start a dev server in the background (your shell's background mode, or `nohup … &`) and keep it running while you work. For a one-shot script, `--keep-open` holds the collector open after the script exits, until you stop it, so run it in the background too:
   ```bash
@@ -73,7 +73,10 @@ Check these before suspecting netbridge:
 - It ran in Edge code of Next.js (Edge middleware / route handlers) and the cache answered it. What such code sends is listed, as `source: "undici"` and without a `stack`.
 - It was a `fetch` that a mock library inside the app (MSW, nock) answered.
 - It went over HTTP/2 (`http2`, gRPC) or a WebSocket: neither is captured.
-- It came from a non-Node child process, or from code running in Bun itself.
+- It came from a process on something other than Node, Bun or Deno.
+- On Deno: the server runs with `deno serve`, which loads no preload. Use `DENO_AUTO_SERVE=1 deno run -A <file>`.
+- On Bun or Deno: it was made in a `Worker`, or by a program that `bun build --compile` made.
+- On Bun in a Turborepo: `turbo.json` needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]`.
 - It's browser traffic: that's the browser's own Network tab.
 
 netbridge binds to `127.0.0.1` and keeps captures in memory only. It is a development tool: run it around dev servers, scripts and tests, never around a production process.

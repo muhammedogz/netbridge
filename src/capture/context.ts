@@ -13,6 +13,8 @@ export interface InboundContext {
   open(): void;
   /** When the response closed, then pushed forward by each call made after it. */
   idleSince?: number;
+  /** What a handler of Bun.serve() or Deno.serve() was given. */
+  request?: Request;
 }
 
 /**
@@ -30,6 +32,11 @@ export function runInbound<T>(ctx: InboundContext, fn: () => T): T {
   return inbound.run(ctx, fn);
 }
 
+/** The Request being handled here, if there is one. */
+export function currentRequest(): Request | undefined {
+  return inbound.getStore()?.request;
+}
+
 /** Id of the inbound request being handled here, if any. */
 export function currentParent(): string | undefined {
   const ctx = inbound.getStore();
@@ -39,7 +46,11 @@ export function currentParent(): string | undefined {
     if (at - ctx.idleSince > AFTER_RESPONSE_GRACE_MS) return undefined;
     ctx.idleSince = at;
   }
-  ctx.open();
+  try {
+    ctx.open();
+  } catch {
+    return undefined; // a request that is over, and can't be read anymore
+  }
   return ctx.id;
 }
 
@@ -50,6 +61,8 @@ export function currentParent(): string | undefined {
  */
 export interface FetchCall {
   hops: Hop[];
+  /** Takes the body as it is sent, when nothing else is to see it. */
+  sent?: { add(chunk: unknown): void; end(): void };
 }
 
 const inFetch = new AsyncLocalStorage<FetchCall>();

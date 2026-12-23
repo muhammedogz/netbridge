@@ -1,4 +1,5 @@
 /** Size limits, from the environment. Shared by the app processes and the collector. */
+import { setting } from './settings';
 
 const MB = 1024 * 1024;
 const UNITS: Record<string, number> = { k: 1024, m: MB, g: 1024 * MB };
@@ -10,7 +11,7 @@ export function parseBytes(value: string | undefined): number | undefined {
 }
 
 /** Body bytes kept per request and per response. */
-export const BODY_LIMIT = Math.min(parseBytes(process.env.NETBRIDGE_BODY_LIMIT) ?? 256 * 1024, 32 * MB);
+export const BODY_LIMIT = Math.min(parseBytes(setting('NETBRIDGE_BODY_LIMIT')) ?? 256 * 1024, 32 * MB);
 
 /**
  * Longest event on its way to the collector, in bytes. Follows the body

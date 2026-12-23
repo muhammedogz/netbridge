@@ -55,27 +55,44 @@ function projectOf(folder: string): string {
   return parent === folder || fs.existsSync(path.join(folder, 'package.json')) ? folder : projectOf(parent);
 }
 
+/** What is in a folder, if there is one. */
+function namesIn(folder: string): string[] {
+  try {
+    return fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
 /** The folders of the packages in a monorepo, which its package.json lists as `apps/web` or `packages/*`. */
 function workspacesOf(project: string): string[] {
   try {
     const { workspaces } = JSON.parse(textOf(path.join(project, 'package.json')));
     const patterns: string[] = workspaces.packages ?? workspaces;
     return patterns.flatMap((pattern) => {
-      const folder = path.join(project, pattern.replace(/\/\*+$/, ''));
-      return pattern.endsWith('*') ? fs.readdirSync(folder).map((name) => path.join(folder, name)) : [folder];
+      const folder = path.join(project, pattern.replace(/[*/]+$/, ''));
+      return pattern.includes('*') ? namesIn(folder).map((name) => path.join(folder, name)) : [folder];
     });
   } catch {
     return []; // it has none, or something is wrong with them
   }
 }
 
-/** Whether a script says something about NODE_OPTIONS: one of the project in `cwd`, or one in these files and folders. */
+/** Whether a file says something about NODE_OPTIONS, or a shell file does that it names. */
+function mentionsOptions(file: string, isNamed = false): boolean {
+  const text = textOf(file);
+  if (text.includes('NODE_OPTIONS')) return true;
+  const named = isNamed ? [] : (text.match(/(?<![\w./-])[\w./-]{1,200}\.(?:ba|z)?sh\b/g) ?? []);
+  return [...new Set(named)].some((name) => mentionsOptions(path.resolve(path.dirname(file), name), true));
+}
+
+/** Whether a script sets NODE_OPTIONS: one of the project in `cwd`, or one in these files and folders. */
 function setsNodeOptions(cwd: string, paths: string[] = []): boolean {
   const project = projectOf(cwd);
   const given = paths.map((name) => path.resolve(cwd, name));
   const folders = [cwd, project, ...workspacesOf(project), ...given];
   const files = [...given, ...folders.flatMap((folder) => SCRIPTS.map((name) => path.join(folder, name)))];
-  return files.some((file) => textOf(file).includes('NODE_OPTIONS'));
+  return files.some((file) => mentionsOptions(file));
 }
 
 /** Windows starts no file like front.sh, and a PATH takes no folder with a colon in its name. */

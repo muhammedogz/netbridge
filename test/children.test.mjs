@@ -183,8 +183,11 @@ describe('the script in front of node and bun', { skip: windows && 'not there on
       assert.deepEqual(command({ ...project, 'src/a.js': '' }, 'bun run dev', 'src'), ['node']);
       for (const words of ['./dev.sh', 'dev.sh', 'bash dev.sh']) assert.deepEqual(command({ 'dev.sh': OWN }, words), ['node'], words);
       assert.deepEqual(command({ Makefile: `dev:\n\t${OWN}` }, 'make dev'), ['node']);
+      const file = { 'scripts/dev.sh': OWN };
+      assert.deepEqual(command({ ...file, 'package.json': manifest('./scripts/dev.sh --fast') }, 'bun run dev'), ['node']);
+      assert.deepEqual(command({ ...file, Makefile: 'dev:\n\t@bash scripts/dev.sh' }, 'make dev'), ['node']);
       assert.deepEqual(command({ 'sub/Makefile': `dev:\n\t${OWN}` }, 'make -C sub dev'), ['node']);
-      for (const workspaces of [['apps/*'], ['apps/web'], { packages: ['libs/*', 'apps/**'] }]) {
+      for (const workspaces of [['apps/*'], ['apps/web/'], ['not-there/*', '!apps/old/*', 'apps/*/'], { packages: ['libs/*', 'apps/**/*'] }]) {
         const files = { 'package.json': manifest('bun --filter web dev', { workspaces }), 'apps/web/package.json': manifest(OWN), 'libs/a/package.json': '{' };
         assert.deepEqual(command(files, 'bun run dev'), ['node'], JSON.stringify(workspaces));
       }

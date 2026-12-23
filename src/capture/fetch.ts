@@ -12,7 +12,9 @@
  */
 import { mockedBody } from '../charset';
 import { mockAction, processEnded, tokensInHeaders } from '../protocol';
-import type { Hop, MockResponse, MockRule, NetbridgeEvent } from '../protocol';
+import type { CodeLine, Hop, MockResponse, MockRule, NetbridgeEvent } from '../protocol';
+import { bun, deno } from '../runtime';
+import { asItCame, typeBlob } from './bunfetch';
 import { callSite } from './callsite';
 import { cancelLater, later, now } from './clock';
 import { type FetchCall, callsAbove, cameBack, currentParent, outsideFetch, runInFetch } from './context';
@@ -75,6 +77,8 @@ class SentBody {
   complete = false;
   /** Called when `complete` turns true. */
   onComplete: () => void = () => {};
+  /** Stop reading a copy that was made for the record. */
+  stop: () => void = () => {};
 
   add = (chunk: unknown): void => this.collector.push(chunk);
 
@@ -169,8 +173,14 @@ function take(stream: Bytes, body: SentBody, signal: AbortSignal | undefined): v
 /** Read a body made for the record alone, no further than the record goes. */
 async function readUpToLimit(stream: Bytes, body: SentBody): Promise<void> {
   const reader = stream.getReader();
+  let stopped = false;
+  body.stop = () => {
+    stopped = true;
+    reader.cancel().catch(() => {});
+  };
   while (!body.cut) {
     const { done, value } = await reader.read();
+    if (stopped) return;
     if (done) return body.end();
     body.add(value);
   }
@@ -201,29 +211,57 @@ interface Outgoing {
   stream?: Bytes | null;
   /** That stream is the app's own. */
   lent: boolean;
+  /** The body of the response is to stay the way it is sent. */
+  packed?: boolean;
   send(): Promise<Response>;
 }
 
-let nodeRequest: typeof Request | undefined;
+/** A body in a Request of Deno's: a text or bytes as they are, the rest as a stream, with its length when that is known. */
+interface HeldBody {
+  streamOrStatic: Bytes | { body: string | Uint8Array };
+  length: number | null;
+}
 
 /**
- * Node's own Request, the only one its fetch takes; undefined when a preload
- * of the app left another in its place. Looked up with the first call, not at
- * the start of every process: it loads all of undici, which takes tens of ms.
+ * The body in a Request of Deno's. To ask for `body` or a clone() would make a
+ * stream of a text, which then goes out without a length.
  */
-function ownRequest(): typeof Request | undefined {
-  if (nodeRequest) return nodeRequest;
-  const found = globalThis.Request as (new () => Request) & typeof Request;
+function heldBody(request: Request): HeldBody | null | undefined {
+  const key = Object.getOwnPropertySymbols(request).find((symbol) => symbol.description === 'request');
+  return key && (request as unknown as Record<symbol, { body?: HeldBody | null }>)[key]?.body;
+}
+
+/** Whether that is the Request which Node, Bun or Deno came with. */
+function isOwnRequest(found: typeof Request): boolean {
+  if (bun) return Function.prototype.toString.call(found).includes('[native code]');
+  if (deno) return heldBody(new found('http://localhost/')) === null;
   const { stackTraceLimit } = Error;
   try {
     Error.stackTraceLimit = 10;
-    new found(); // without a url it throws, which shows where it comes from
+    new (found as new () => Request)(); // without a url it throws, which shows where it comes from
+    return false;
   } catch (err) {
-    if (String((err as Error)?.stack).includes('node:internal/deps/undici')) nodeRequest = found;
+    return String((err as Error)?.stack).includes('node:internal/deps/undici');
   } finally {
     Error.stackTraceLimit = stackTraceLimit;
   }
-  return nodeRequest;
+}
+
+let own: typeof Request | undefined;
+
+/**
+ * The Request that goes with the fetch the app was started with, which takes
+ * no other; undefined when a preload of the app left another in its place.
+ * Looked up with the first call, not at the start of every process: on Node
+ * it loads all of undici, which takes tens of ms.
+ */
+function ownRequest(): typeof Request | undefined {
+  try {
+    if (!own && isOwnRequest(globalThis.Request)) own = globalThis.Request;
+  } catch {
+    /* not even a class */
+  }
+  return own;
 }
 
 /**
@@ -257,10 +295,60 @@ function prepare(original: Fetch, Own: typeof Request, input: RequestInfo | URL,
   };
 }
 
+/** Options that are in the Request by now, and could be something else when fetch reads them. */
+const IN_REQUEST = new Set(['method', 'headers', 'body', 'signal', 'duplex']);
+
 /**
- * A call for a fetch that isn't Node's own, such as one that a preload of the
- * app wraps around it. That one gets the arguments as they are, and what is
- * made of them here serves the record only. Undefined when they make no sense.
+ * A call for the fetch of Bun or Deno. As for Node's the Request is made now,
+ * and is both recorded and sent. Its body has to stay the way it is as well:
+ * with `body` in hand these two send one of a known length in chunks.
+ */
+function prepareElsewhere(original: Fetch, Own: typeof Request, input: RequestInfo | URL, init: Options = {}): Outgoing {
+  const request = new Own(input, init);
+  const given: unknown = init.body;
+  const body = new SentBody();
+  // Both have options that a Request knows nothing of: `proxy`, `tls`, `client`, …
+  const options: Options = Object.fromEntries(Object.entries(init).filter(([name]) => !IN_REQUEST.has(name)));
+  // Bun 1.2 leaves this one out of the Request.
+  options.redirect = init.redirect ?? request.redirect;
+
+  let stream: Bytes | null | undefined;
+  const held = deno && !given ? heldBody(request) : undefined;
+  if (isPlain(given)) body.known(plainBody(given));
+  else if (held && 'body' in held.streamOrStatic) body.known(held.streamOrStatic.body);
+  // The app's own, handed over as it is or in a Request.
+  else if (isStream(given) || (held && held.length === null)) stream = request.body;
+  else if (given || (bun && !/^(?:GET|HEAD)$/.test(request.method))) {
+    const copy = request.clone().body;
+    if (copy) void readUpToLimit(copy, body).catch(() => {});
+    else body.end();
+  } else body.end();
+  if (stream) {
+    options.body = watched(stream, body);
+    options.duplex = 'half';
+  }
+  return {
+    request,
+    body,
+    stream,
+    lent: isStream(given),
+    packed: (init as { decompress?: boolean }).decompress === false, // an option of Bun's
+    send: () => original.call(globalThis, request, options),
+  };
+}
+
+/** The same options with another body. A Request can stand in for them: a spread copies nothing of that. */
+function withBody(init: Options, body: Bytes): Options {
+  const options: Record<string, unknown> = {};
+  for (const name in init) options[name] = init[name as keyof Options];
+  return { ...options, body };
+}
+
+/**
+ * A call for a fetch that isn't the one the app was started with, such as one
+ * that a preload of the app wraps around it. That one gets the arguments as
+ * they are, and what is made of them here serves the record only. Undefined
+ * when they make no sense.
  */
 export function describe(original: Fetch, input: RequestInfo | URL, init: Options | undefined): Outgoing | undefined {
   try {
@@ -284,9 +372,10 @@ export function describe(original: Fetch, input: RequestInfo | URL, init: Option
 
     if (isPlain(given)) body.known(plainBody(given));
     else if (isStream(given)) {
-      if ('getReader' in given) {
+      // One in use already is for fetch to turn down.
+      if ('getReader' in given && !(given as Bytes).locked) {
         stream = given as Bytes;
-        args = [input, { ...init, body: watched(stream, body) }];
+        args = [input, withBody(init as Options, watched(stream, body))];
       }
     } else if (given != null) {
       if (request.body) void readUpToLimit(request.body, body).catch(() => {});
@@ -300,14 +389,14 @@ export function describe(original: Fetch, input: RequestInfo | URL, init: Option
 }
 
 /** A call fetch turns down before sending anything: a relative url, a bad header, … */
-function recordRefused(input: unknown, init: Options | undefined, err: unknown): void {
+function recordRefused(input: unknown, init: Options | undefined, err: unknown, site: () => CodeLine[] | undefined): void {
   try {
     const from = (input ?? {}) as Partial<Request>;
     const given = String(from.url ?? input);
     const url = withoutCredentials(given);
     const method = String(init?.method ?? from.method ?? 'GET').toUpperCase();
     const [outer] = callsAbove(given);
-    const stack = (outer?.stack ?? callSite())();
+    const stack = (outer?.stack ?? site)();
     const event = { id: nextId(), ts: now(), pid: process.pid, source: 'fetch' as const, method, url, stack };
     emit({ ...event, phase: 'error', parentId: currentParent(), durationMs: 0, error: errorText(err) });
   } catch {
@@ -323,11 +412,16 @@ function recordRefused(input: unknown, init: Options | undefined, err: unknown):
 type Identity = Pick<Response, 'type' | 'url' | 'redirected' | 'status' | 'ok' | 'statusText' | 'headers'>;
 
 function identify(response: Response, as: Partial<Identity>): Response {
+  const { headers: goingOut } = response;
   for (const [key, value] of Object.entries(as)) Object.defineProperty(response, key, { value, configurable: true });
   const { clone } = response;
   const { type, headers } = as;
-  // Those of a response that was sent can't be changed. A clone of any other one has its own.
-  const own = () => (type === 'default' && headers ? { headers: new (headers.constructor as typeof Headers)(headers) } : {});
+  if (bun && headers) {
+    keepInStep(headers, goingOut);
+    typeBlob(response, headers);
+  }
+  // Those of a response that was sent can't be changed, but on Bun. A clone of any other one has its own.
+  const own = () => ((bun || type === 'default') && headers ? { headers: new (headers.constructor as typeof Headers)(headers) } : {});
   Object.defineProperty(response, 'clone', {
     value: () => identify(clone.call(response), { ...as, ...own() }),
     configurable: true,
@@ -336,12 +430,48 @@ function identify(response: Response, as: Partial<Identity>): Response {
   return response;
 }
 
+/**
+ * Have what the app changes in the headers it sees changed in the others too.
+ * Those are the ones a server of Bun's sends when it is given the response.
+ */
+function keepInStep(seen: Headers, goingOut: Headers): void {
+  for (const name of ['append', 'delete', 'set'] as const) {
+    const change = seen[name] as (...args: string[]) => void;
+    const value = (...args: string[]) => {
+      change.apply(seen, args);
+      (goingOut[name] as typeof change)(...args);
+    };
+    Object.defineProperty(seen, name, { value, configurable: true, writable: true });
+  }
+}
+
+/** Whether the body of a response came packed, and was unpacked on the way here. */
+function isUnpacked(response: Response, keptPacked: boolean): boolean {
+  if (bun) return !keptPacked && /^(?:x-)?(?:gzip|br|deflate|zstd)$/i.test(response.headers.get('content-encoding') ?? '');
+  const key = Object.getOwnPropertySymbols(response).find((symbol) => symbol.description === 'response');
+  return key !== undefined && (response as unknown as Record<symbol, { bodyDecoded?: boolean }>)[key]?.bodyDecoded === true;
+}
+
+/**
+ * The headers for a copy of a response. A server of Bun's or Deno's sends
+ * those when the app gives it the response to pass on. For a body that was
+ * unpacked they leave out the encoding and the length, which the app can see.
+ */
+function headersOfCopy(response: Response, keptPacked: boolean): Headers {
+  if ((!bun && !deno) || !isUnpacked(response, keptPacked)) return response.headers;
+  const headers = new Headers(response.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  return headers;
+}
+
 type Finish = (last: { phase: 'end' | 'error' } & Partial<NetbridgeEvent>) => void;
 
 /** What a response body passing through reports to. */
-interface Watcher {
+export interface Watcher {
   /** A request's signal follows the app's only as long as something holds the request. */
   request: Described;
+  packed?: boolean;
   onData(chunk: Uint8Array): void;
   finish: Finish;
 }
@@ -368,7 +498,11 @@ const abandoned = new FinalizationRegistry<() => Promise<void> | undefined>((let
  * passes through. A clone() would be simpler, but it reads on after the app
  * stopped: a model would go on generating, a download would go on loading.
  */
-function passThrough(response: Response, source: Bytes, watcher: Watcher): Response {
+export function passThrough(response: Response, source: Bytes | null, watcher: Watcher): Response {
+  if (!source || typeof source.getReader !== 'function') {
+    watcher.finish({ phase: 'end' });
+    return response;
+  }
   const { signal } = watcher.request;
   const bytes = isByteStream(source);
   const reader = source.getReader();
@@ -394,7 +528,11 @@ function passThrough(response: Response, source: Bytes, watcher: Watcher): Respo
     end();
     (wanted ?? app.deref())?.error(err);
   };
-  const onAbort = () => fail(signal?.reason);
+  const onAbort = () => {
+    fail(signal?.reason);
+    // Deno only fails the body, and keeps the connection for whoever reads that.
+    if (deno) reader.cancel(signal?.reason).catch(() => {});
+  };
   const letGo = (reason?: unknown) => {
     if (!open) return undefined;
     open.finish({ phase: 'end', cancelled: true });
@@ -454,7 +592,10 @@ function passThrough(response: Response, source: Bytes, watcher: Watcher): Respo
   let copy: Response;
   try {
     // The constructor refuses statuses past 599, which servers do send.
-    copy = new (response.constructor as typeof Response)(passed, { status: status > 599 ? 200 : status, headers });
+    copy = new (response.constructor as typeof Response)(passed, {
+      status: status > 599 ? 200 : status,
+      headers: headersOfCopy(response, watcher.packed === true),
+    });
   } catch (err) {
     end();
     reader.releaseLock();
@@ -512,6 +653,9 @@ async function applyRule(rule: MockRule, call: Outgoing, send: () => Promise<Res
 
 // ---------------------------------------------------------------------------
 
+/** Time to read the rest of a request body once its call is over. */
+const STOP_READING_MS = 100;
+
 const withoutHash = (url: string) => url.replace(/#.*/, '');
 
 /** Send a call and record it; resolves to the response for the app. */
@@ -547,7 +691,7 @@ async function capture(call: Outgoing): Promise<Response> {
  * response for the app.
  */
 export async function record(
-  { request, body: sent }: Pick<Outgoing, 'request' | 'body'>,
+  { request, body: sent, packed }: Pick<Outgoing, 'request' | 'body' | 'packed'>,
   answer: Promise<Response>,
   start: number,
   facts: Partial<NetbridgeEvent>,
@@ -590,6 +734,9 @@ export async function record(
     settled = true;
     forget();
     cancelAnnounce?.();
+    // Nobody else may be reading the app's stream anymore. But a call that a
+    // mock rule answers is over before a copy of its body has been read.
+    if (!sent.complete) later(sent.stop, STOP_READING_MS).unref?.();
     const ts = now();
     emit({
       ...base,
@@ -628,17 +775,13 @@ export async function record(
       resHeaders: sanitizeHeaders(headersToObject(response.headers)),
       ttfbMs: now() - start,
     };
-    const { body } = response;
-    if (!body || typeof body.getReader !== 'function') {
-      finish({ phase: 'end' });
-      return response;
-    }
     const onData = (chunk: Uint8Array) => {
       timeline.add(chunkSize(chunk));
       received.push(chunk);
     };
-    const passed = passThrough(response, body, { request, onData, finish });
-    cancelAnnounce = announceSlowBody({ ...base, phase: 'response', ts: start, ...answered });
+    const watcher: Watcher = { request, packed, onData, finish };
+    const passed = (bun && asItCame(response, watcher, passThrough)) ?? passThrough(response, response.body, watcher);
+    if (!settled) cancelAnnounce = announceSlowBody({ ...base, phase: 'response', ts: start, ...answered });
     return passed;
   } catch {
     finish({ phase: 'end' });
@@ -646,33 +789,46 @@ export async function record(
   }
 }
 
-/** Whether this is the fetch Node came with, and not what a preload of the app has made of it. */
-function isNodes(found: Fetch): boolean {
+/** Whether this is the fetch that Node, Bun or Deno came with, and not what a preload of the app has made of it. */
+function isBuiltIn(found: Fetch): boolean {
+  const code = Function.prototype.toString.call(found);
+  if (bun) return code.includes('[native code]');
+  if (deno) return /lazyFetch\(\)|builtinTracer\(\)/.test(code);
   // The first thing it does is to load undici from inside of Node.
-  return /lazyUndici\(\)|internal\/deps\/undici/.test(Function.prototype.toString.call(found));
+  return /lazyUndici\(\)|internal\/deps\/undici/.test(code);
 }
 
 export function patchFetch(): void {
   const original = globalThis.fetch;
   if (typeof original !== 'function') return;
-  const native = isNodes(original);
+  const builtIn = isBuiltIn(original);
 
   const wrapped = async function netbridgeFetch(input: RequestInfo | URL, init?: Options): Promise<Response> {
-    const Own = native ? ownRequest() : undefined;
+    const Own = builtIn ? ownRequest() : undefined;
     let call: Outgoing | undefined;
-    if (Own) {
-      try {
-        call = prepare(original, Own, input, init);
-      } catch (err) {
-        recordRefused(input, init, err);
+    try {
+      if (Own) call = (bun || deno ? prepareElsewhere : prepare)(original, Own, input, init);
+    } catch (err) {
+      // The fetch of Bun and of Deno may see that differently.
+      if (!bun && !deno) {
+        recordRefused(input, init, err, callSite());
         throw err;
       }
-    } else call = describe(original, input, init);
-    if (!call) return original.call(globalThis, input, init);
+    }
+    call ??= describe(original, input, init);
+    if (!call) {
+      const site = callSite();
+      const answer = original.call(globalThis, input, init);
+      answer.catch((err) => recordRefused(input, init, err, site));
+      return answer;
+    }
     const { url } = call.request;
     return /^https?:/.test(url) && !isOwnTraffic(url) ? capture(call) : call.send();
   };
 
   Object.defineProperty(wrapped, 'name', { value: 'fetch' });
+  // Bun has a function of its own on it.
+  const { preconnect } = original as { preconnect?: unknown };
+  if (preconnect) Object.assign(wrapped, { preconnect });
   globalThis.fetch = wrapped as Fetch;
 }

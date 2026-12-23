@@ -14,6 +14,7 @@ import { decodeText } from '../charset';
 import { BODY_LIMIT } from '../limits';
 import { REDACTED, otherCharset } from '../protocol';
 import type { BodyEncoding, NetbridgeEvent } from '../protocol';
+import { setting } from '../settings';
 import { cancelLater, later, now } from './clock';
 import { send } from './transport';
 
@@ -26,10 +27,10 @@ export const pristineHttpRequest = http.request;
 export const ownAgent = new http.Agent();
 
 export const config = {
-  port: Number(process.env.NETBRIDGE_PORT || 0),
-  token: process.env.NETBRIDGE_TOKEN || '',
+  port: Number(setting('NETBRIDGE_PORT') || 0),
+  token: setting('NETBRIDGE_TOKEN') || '',
   bodyLimit: BODY_LIMIT,
-  redact: process.env.NETBRIDGE_REDACT !== '0',
+  redact: setting('NETBRIDGE_REDACT') !== '0',
 };
 
 let counter = 0;

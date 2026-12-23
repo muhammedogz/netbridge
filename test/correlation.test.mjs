@@ -10,7 +10,7 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import { FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+import { FIXTURES, ON_BUN, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
 
 let origin;
 let nb;
@@ -209,11 +209,12 @@ describe('calls after the response', () => {
 });
 
 describe('undici', () => {
-  // undici 8 needs Node 22.19+; its response bodies come from 7.x channels.
+  // undici 8 needs Node 22.19+; its response bodies come from 7.x channels. Bun
+  // puts something of its own in the place of the package, on top of fetch.
   const [major, minor] = process.versions.node.split('.').map(Number);
-  const supported = major > 22 || (major === 22 && minor >= 19);
+  const supported = !ON_BUN && (major > 22 || (major === 22 && minor >= 19));
 
-  it('captures undici.request() calls with their parent', { skip: !supported && 'needs Node 22.19+' }, async () => {
+  it('captures undici.request() calls with their parent', { skip: !supported && 'needs undici on Node 22.19+' }, async () => {
     assert.match(await (await fetch(`${app}/undici`)).text(), /"route":"json"/);
     const list = await nb.waitForRequests(
       (l) => l.some((e) => e.source === 'undici' && settled(e)),
@@ -228,7 +229,7 @@ describe('undici', () => {
     assert.equal(list.filter((e) => e.source === 'undici').length, 1);
   });
 
-  it('takes a body the app let go of for a finished call', { skip: !supported && 'needs Node 22.19+' }, async () => {
+  it('takes a body the app let go of for a finished call', { skip: !supported && 'needs undici on Node 22.19+' }, async () => {
     await fetch(`${app}/undici-left`);
     const left = (l) => l.find((e) => e.url.endsWith('/slow?via=undici') && settled(e));
     const call = left(await nb.waitForRequests(left, 'the call'));
@@ -238,9 +239,9 @@ describe('undici', () => {
 
 describe('undici with one connection', () => {
   const [major, minor] = process.versions.node.split('.').map(Number);
-  const supported = major > 22 || (major === 22 && minor >= 19);
+  const supported = !ON_BUN && (major > 22 || (major === 22 && minor >= 19));
 
-  it('links calls that waited for each other to their own requests', { skip: !supported && 'needs Node 22.19+' }, async () => {
+  it('links calls that waited for each other to their own requests', { skip: !supported && 'needs undici on Node 22.19+' }, async () => {
     const names = ['a', 'b', 'c', 'd'];
     await Promise.all(names.map((name) => fetch(`${app}/pool?for=${name}`)));
     const call = (l, name) => l.find((e) => e.source === 'undici' && e.url.endsWith(`?for=${name}`));

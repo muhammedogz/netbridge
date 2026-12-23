@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import * as nodeModule from 'module';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import { bun, deno, mayUse } from '../runtime';
 import { now } from './clock';
 
 type SourceMap = nodeModule.SourceMap;
@@ -31,7 +32,20 @@ function parse(json: string, from: string): SourceMap {
       return /^[\w-]+:\/\//.test(name) ? name : new URL(name, base).href;
     });
   }
-  return new nodeModule.SourceMap(payload);
+  return bun && payload.sections ? ofSections(payload) : new nodeModule.SourceMap(payload);
+}
+
+/** A map that is made of others, one for each part of the script. The SourceMap of Bun reads no such map. */
+function ofSections(payload: { sections: { offset: { line: number; column: number }; map: nodeModule.SourceMapPayload }[] }): SourceMap {
+  const parts = payload.sections.map(({ offset, map }) => ({ ...offset, map: new nodeModule.SourceMap(map) }));
+  const findEntry = (line: number, column: number) => {
+    const part = parts.filter((p) => p.line < line || (p.line === line && p.column <= column)).pop();
+    const entry = part?.map.findEntry(line - part.line, line === part.line ? column - part.column : column);
+    if (!part || !entry || !('generatedLine' in entry)) return {};
+    const { generatedLine, generatedColumn } = entry;
+    return { ...entry, generatedLine: generatedLine + part.line, generatedColumn: generatedColumn + (generatedLine ? 0 : part.column) };
+  };
+  return { payload, findEntry } as unknown as SourceMap;
 }
 
 const COMMENT = '//# sourceMappingURL=';
@@ -78,6 +92,8 @@ function mapOfFile(name: string, script: string): SourceMap | undefined {
   const read = () => mapOfScript(script);
   const loaded = require.cache[script];
   if (loaded) return remembered(ofScripts, loaded, read);
+  // Bun and Deno leave the end of that name out. There a new version is known by its time.
+  if (bun || deno) name += fs.statSync(script).mtimeMs;
   let imports = ofImports.get(script);
   if (!imports) ofImports.set(script, (imports = new Map()));
   if (!imports.has(name)) {
@@ -172,6 +188,8 @@ function mapOfModule(module: string): SourceMap | undefined {
 
 /** Has Node read the map, the first time it is asked for. Node 21 throws for one it can't make sense of. */
 function mapOfNode(name: string): SourceMap | undefined {
+  // These two tell the lines of what they compile as they are in the source.
+  if (bun || deno) return undefined;
   try {
     return nodeModule.findSourceMap(name);
   } catch {
@@ -179,18 +197,24 @@ function mapOfNode(name: string): SourceMap | undefined {
   }
 }
 
-const tooLarge = new Map<string, boolean>();
+/** Whether to leave out the map of a script: it is too large, or Deno keeps the app from its folder. */
+const leftOut = new Map<string, boolean>();
+
+function isLeftOut(script: string): boolean {
+  let left = leftOut.get(script);
+  if (left === undefined) {
+    left = !mayUse({ name: 'read', path: path.dirname(script) }) || sizeOf(`${script}.map`) > MAX_MAP_BYTES;
+    leftOut.set(script, left);
+  }
+  return left;
+}
 
 /**
  * The map of the code that calls itself `name`, which is a url or a path.
  * `script` is the file it is in; code that was made with eval() is in none.
  */
 export function sourceMapOf(name: string, script?: string): SourceMap | undefined {
-  if (script) {
-    let large = tooLarge.get(script);
-    if (large === undefined) tooLarge.set(script, (large = sizeOf(`${script}.map`) > MAX_MAP_BYTES));
-    if (large) return undefined;
-  }
+  if (script && isLeftOut(script)) return undefined;
   const nodes = mapOfNode(name);
   if (nodes) return nodes;
   if (script) return mapOfFile(name, script);

@@ -6,92 +6,11 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'child_process';
-import http from 'http';
 import path from 'path';
-import zlib from 'zlib';
 import { CLI, FIXTURES, runCli, settled } from './helpers.mjs';
+import { JAPANESE, startOddOrigin } from './odd-origin.mjs';
 
 const BODY_LIMIT = 1000;
-const JAPANESE = '日本語'.repeat(1000);
-
-/** An origin that does what real ones do now and then, and tells what it saw. */
-async function startOddOrigin() {
-  const seen = new Set();
-  const bomb = zlib.brotliCompressSync(Buffer.alloc(32 * 1024 * 1024, 'a'), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 } });
-  const routes = {
-    '/echo'(req, res, name) {
-      const chunks = [];
-      req.once('data', () => seen.add(`first piece of ${name}`));
-      req.on('data', (c) => chunks.push(c));
-      req.on('end', () => {
-        const { method, url, headers } = req;
-        res.end(JSON.stringify({ method, url, id: headers['x-id'], referer: headers.referer, body: Buffer.concat(chunks).toString() }));
-      });
-    },
-    '/got'(req, res) {
-      const chunks = [];
-      req.on('data', (c) => chunks.push(c)).on('end', () => {
-        const { 'content-type': type = null, 'content-length': length = null } = req.headers;
-        res.end(JSON.stringify([type, length, Buffer.concat(chunks).toString()]));
-      });
-    },
-    '/seen'(req, res) {
-      const { searchParams } = new URL(req.url, 'http://x');
-      const what = searchParams.get('what');
-      const answer = (tries) => (seen.has(what) || !tries ? res.end(String(seen.has(what))) : setTimeout(answer, 20, tries - 1));
-      answer(searchParams.get('now') ? 0 : 100);
-    },
-    '/full': (_req, res) => res.writeHead(413, { connection: 'close' }).end('too large'),
-    '/empty': (_req, res) => res.writeHead(204).end(),
-    '/flood'(_req, res, name) {
-      const megabyte = Buffer.alloc(1024 * 1024, 'x');
-      let left = 60;
-      const write = () => {
-        while (left-- > 0) if (!res.write(megabyte)) return res.once('drain', write);
-        seen.add(`all of ${name}`);
-        res.end();
-      };
-      res.on('close', () => seen.add(`end of ${name}`));
-      write();
-    },
-    '/drip'(_req, res, name) {
-      const timer = setInterval(() => res.write('drop '), 20);
-      res.on('close', () => {
-        clearInterval(timer);
-        seen.add(`end of ${name}`);
-      });
-    },
-    '/cut'(req, res) {
-      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '100' });
-      res.write('only this', () => setTimeout(() => req.socket.destroy(), 20));
-    },
-    '/moved': (_req, res) => res.writeHead(302, { location: '/plain?case=target' }).end('moved'),
-    '/plain': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain' }).end('plain text'),
-    '/999': (_req, res) => res.writeHead(999, 'Request denied').end('denied'),
-    '/bomb': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'br' }).end(bomb),
-    '/latin1': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain; charset=ISO-8859-1' }).end(Buffer.from('caf\u00e9', 'latin1')),
-    '/japanese': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain' }).end(JAPANESE),
-    '/hang'() {},
-  };
-  const server = http.createServer((req, res) => {
-    const { pathname, searchParams } = new URL(req.url, 'http://x');
-    const route = routes[pathname] ?? (() => res.writeHead(404).end());
-    route(req, res, searchParams.get('case'));
-  });
-  server.on('upgrade', (_req, socket) => {
-    socket.on('error', () => {});
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n');
-    socket.on('data', (data) => socket.write(`${data} pong`));
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return {
-    url: `http://127.0.0.1:${server.address().port}`,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
-}
 
 /** Node's versions differ; whatever this one does, it has to do under netbridge too. */
 const VARIES = Symbol('varies');
@@ -119,6 +38,7 @@ const EXPECTED = {
   'a response without a body': [204, null, ''],
   'leaving a stream early': [true, CLOSES],
   'aborting a stream': ['AbortError', true],
+  'aborting one stream after another': Array(10).fill(true),
   'a connection lost in the middle of a body': ['TypeError', 'ECONNRESET'],
   'what a response says about itself': [
     ...Array(2).fill(['/plain?case=target', 200, 'OK', true, true, 'basic', true]),

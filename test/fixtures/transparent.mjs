@@ -2,8 +2,8 @@
 // origin of transparent.test.mjs. Each case returns what the app saw; all of
 // it is printed as one line of JSON, which has to be the same with and without
 // netbridge. Tags each call with ?case=<name>.
-import http from 'http';
-import net from 'net';
+import http from 'node:http';
+import net from 'node:net';
 
 const origin = process.env.TARGET_ORIGIN;
 const u = (route, name) => `${origin}${route}?case=${name}`;
@@ -167,6 +167,18 @@ const cases = {
     return [await failure(res.text()), await originSaw('end of aborted')];
   },
 
+  async 'aborting one stream after another'() {
+    const ended = async (_, i) => {
+      const controller = new AbortController();
+      const res = await fetch(u('/drip', `aborted-${i}`), { signal: controller.signal });
+      await sleep(100 + i * 5);
+      controller.abort();
+      await failure(res.text());
+      return originSaw(`end of aborted-${i}`);
+    };
+    return Promise.all(Array.from({ length: 10 }, ended));
+  },
+
   async 'a connection lost in the middle of a body'() {
     const viaFetch = await failure(fetch(u('/cut', 'cut-fetch')).then((res) => res.text()));
     const viaHttp = await new Promise((resolve) => {
@@ -252,7 +264,9 @@ const cases = {
 };
 
 const seen = {};
+const { SKIP = '' } = process.env; // names of cases, with a `|` in between
 for (const [name, run] of Object.entries(cases)) {
+  if (SKIP.split('|').includes(name)) continue;
   try {
     seen[name] = await run();
   } catch (err) {

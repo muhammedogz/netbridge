@@ -39,7 +39,11 @@ export function currentParent(): string | undefined {
     if (at - ctx.idleSince > AFTER_RESPONSE_GRACE_MS) return undefined;
     ctx.idleSince = at;
   }
-  ctx.open();
+  try {
+    ctx.open();
+  } catch {
+    return undefined; // a request that is over, and can't be read anymore
+  }
   return ctx.id;
 }
 

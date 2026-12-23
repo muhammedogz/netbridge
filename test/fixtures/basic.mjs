@@ -1,6 +1,6 @@
 // Exercises both HTTP stacks against the test origin (TARGET_ORIGIN), then
 // stays alive until the test stops netbridge.
-import http from 'http';
+import http from 'node:http';
 
 const origin = process.env.TARGET_ORIGIN;
 

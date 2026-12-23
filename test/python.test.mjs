@@ -96,6 +96,7 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
       refused: ['GET / > refused'],
       closed_by_the_server: ['GET /boom > closed'],
       given_up: ['GET /slow > 200 OK x cancelled'],
+      no_such_program: [],
       requests_post: [POSTED],
       requests_session: [`GET /gzip > 200 OK ${GZIP}`, `GET /json > 200 OK ${JSON_}`],
       requests_refused: ['GET / > refused'],
@@ -274,10 +275,22 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     }
   });
 
-  it('is captured in a script that gives PYTHONPATH a value of its own', async () => {
+  it('is captured when a script or program gives PYTHONPATH a value of its own', async () => {
     write('src/mine.py', 'import os, urllib.request\ndef call(name):\n    return urllib.request.urlopen(os.environ["ORIGIN"] + "/json?" + name).read()\n');
     write('app.py', "import sys\nimport mine\nprint('[app]', sys.argv[1], mine.call(sys.argv[1]))\n");
     write('start.cjs', `require('child_process').spawn(process.argv[2], ['app.py', 'program'], { env: { ...process.env, PYTHONPATH: 'src' }, stdio: 'inherit' });`);
+    write('start.py', `
+import os, subprocess, sys
+own = dict(os.environ, PYTHONPATH='src')
+subprocess.run([sys.executable, 'app.py', 'given'], env=own, check=True)
+os.environ['PYTHONPATH'] = 'src'
+subprocess.run([sys.executable, 'app.py', 'set'], check=True)
+if os.name == 'posix':
+    if not os.fork():
+        os.execv(sys.executable, [sys.executable, 'app.py', 'execv'])
+    os.wait()
+    os.execve(sys.executable, [sys.executable, 'app.py', 'execve'], own)
+`);
     const set = windows ? 'set PYTHONPATH=src&&' : 'PYTHONPATH=src';
     // Without a path in quotes: how those are read is another matter.
     const command = path.isAbsolute(python.command) ? 'python' : python.command;
@@ -286,12 +299,13 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     const runs = await Promise.all([
       under([], { command: ['npm', 'run', 'dev'], env: { PATH } }),
       under([], { command: [process.execPath, 'start.cjs', python.command] }),
+      under(['start.py']),
     ]);
+    const wanted = [['script'], ['program'], windows ? ['given', 'set'] : ['given', 'set', 'execv', 'execve']];
     for (const [i, { stdout, calls }] of runs.entries()) {
-      const name = ['script', 'program'][i];
-      assert.match(stdout, new RegExp(`^\\[app\\] ${name} b'\\{"route"`, 'm'));
-      assert.deepEqual(calls.map((call) => new URL(call.url).search), [`?${name}`]);
-      assert.deepEqual(calls[0].stack.map((line) => path.basename(line.file)), ['mine.py', 'app.py']);
+      assert.deepEqual(stdout.match(/(?<=^\[app\] )\w+(?= b'\{"route")/gm), wanted[i], stdout);
+      assert.deepEqual(calls.map((call) => new URL(call.url).search), wanted[i].map((name) => `?${name}`));
+      for (const { stack } of calls) assert.deepEqual(stack.map((line) => path.basename(line.file)), ['mine.py', 'app.py']);
     }
   });
 

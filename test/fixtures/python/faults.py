@@ -10,7 +10,7 @@ import types
 import _netbridge
 import cases
 
-MODULES = ('calls', 'context', 'exchange', 'link', 'mocks', 'wire', 'inbound', 'on_http_client', 'on_urllib3', 'on_httpcore', 'on_aiohttp', 'on_servers', 'on_tasks')
+MODULES = ('calls', 'context', 'exchange', 'link', 'mocks', 'wire', 'inbound', 'on_http_client', 'on_urllib3', 'on_httpcore', 'on_aiohttp', 'on_servers', 'on_tasks', 'on_processes')
 
 #: The app's own way leads through these. They pass on what they are given, and leave all else to others.
 IN_THE_WAY = {

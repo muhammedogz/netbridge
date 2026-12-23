@@ -14,6 +14,8 @@ HOOKS = {
     'httpcore': 'on_httpcore',
     'httpcore2': 'on_httpcore',
     'aiohttp': 'on_aiohttp',
+    'os': 'on_processes',
+    'subprocess': 'on_processes',
     'threading': 'on_tasks',
     'concurrent.futures.thread': 'on_tasks',
     'asyncio.tasks': 'on_tasks',

@@ -12,6 +12,7 @@ import importlib
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -110,6 +111,19 @@ def closed_by_the_server(url):
 def given_up(url):
     with urllib.request.urlopen(url('/slow')) as response:
         return response.read(1)
+
+
+@case()
+def no_such_program(url):
+    own = dict(os.environ, PYTHONPATH='of its own')
+    ways = [
+        lambda: subprocess.Popen(['/nowhere'], env=own),
+        lambda: subprocess.run(['/nowhere'], env=5),
+        lambda: os.execve('/nowhere', ['nowhere'], own),
+        lambda: os.execve('/nowhere', ['nowhere'], 5),
+        lambda: os.execv('/nowhere'),
+    ]
+    return [error_of(way) for way in ways] + [os.execve in os.supports_fd, own['PYTHONPATH']]
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +333,13 @@ async def aiohttp_web(url):
             return response.status, await response.text()
     finally:
         await runner.cleanup()
+
+
+def error_of(function):
+    try:
+        function()
+    except Exception as error:
+        return [type(error).__name__, str(error)]
 
 
 def seen_in(name):

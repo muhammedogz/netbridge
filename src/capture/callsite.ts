@@ -7,7 +7,7 @@
  * their lines rarely wanted.
  */
 import * as fs from 'fs';
-import type { SourceMapping } from 'module';
+import type { SourceMap, SourceMapPayload, SourceMapping } from 'module';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import type { CodeLine } from '../protocol';
@@ -36,7 +36,7 @@ const MAX_LINES = 5;
 /** The code of netbridge itself. */
 const OURS = path.join(__dirname, '..') + path.sep;
 /** Code of packages and package managers, also where Turbopack has it in a file of its own. */
-const PACKAGE = /[\\/](?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.)/;
+const PACKAGE = /(?:^|[\\/])(?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.)/;
 /** Packages that send what others ask them to. In development Next.js runs edge code in here, through two of its own. */
 const HTTP_CLIENT =
   /[\\/]node_modules[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))[\\/]/;
@@ -79,13 +79,23 @@ function takeStack(): Site[] {
   }
 }
 
+/**
+ * The module of webpack that evaluated code is from. V8 takes no name with a
+ * space from the comment in it. But webpack has the function that evaluates a
+ * module go by the name of that module, and V8 tells which one it was.
+ */
+function moduleOf(site: Site): string | undefined {
+  const name = /^eval at ((?:\([\w-]+\)\/)?\.\.?\/.+?\.\w+) \(/.exec(site.getEvalOrigin() ?? '')?.[1];
+  return name && `webpack-internal:///${name}`;
+}
+
 /** The app's frames, and the first of a package that isn't an HTTP client. */
 function sort(sites: Site[]): { own: Frame[]; guest?: Frame } {
   const own: Frame[] = [];
   let guest: Frame | undefined;
   for (const site of sites) {
     // The second one is what evaluated code calls itself in a comment.
-    const file = site.getFileName() || site.getScriptNameOrSourceURL();
+    const file = site.getFileName() || site.getScriptNameOrSourceURL() || moduleOf(site);
     if (!file || file.startsWith(OURS)) continue;
     if (LOADER.test(file) && own.length > 0) break;
     if (file.startsWith('node:')) continue;
@@ -125,50 +135,79 @@ function scriptOf(file: string): string | undefined {
   return path.isAbsolute(file) ? file : undefined;
 }
 
-/** Where the files are that bundlers name, once they were looked for. */
-const found = new Map<string, string | undefined>();
+/** A name out of a url, where some characters are written as numbers: `s%C3%BC%C3%9F.ts`. */
+function decoded(name: string): string {
+  return name.replace(/(?:%[\da-f]{2})+/gi, (letters) => {
+    try {
+      return decodeURIComponent(letters);
+    } catch {
+      return letters; // a `%` of its own
+    }
+  });
+}
 
 /**
- * The file a bundler means by a path from the root of the project. That is
- * the folder of the app for webpack and the one of the whole workspace for
+ * The files a bundler can mean by a path from the root of the project. That
+ * is the folder of the app for webpack and the one of the whole workspace for
  * Turbopack, and Node drops the `../..` of a package next to the app. So it is
  * looked for in the folder of the app and those above it.
  */
-function inProject(name: string): string | undefined {
-  if (found.has(name)) return found.get(name);
-  let file: string | undefined;
-  let dir = process.cwd();
-  while (!fs.existsSync((file = path.join(dir, name)))) {
-    const above = path.dirname(dir);
-    if (above === dir) {
-      // Built somewhere else. But `../../src/x.ts` is what the map of a package has for sources it came without.
-      file = name.startsWith('../') ? undefined : path.resolve(name);
-      break;
-    }
-    dir = above;
+function inProject(name: string): string[] {
+  const files: string[] = [];
+  for (let dir = process.cwd(); ; dir = path.dirname(dir)) {
+    const file = path.join(dir, name);
+    if (fs.existsSync(file)) files.push(file);
+    if (dir === path.dirname(dir)) return files;
   }
-  found.set(name, file);
-  return file;
+}
+
+/** The text a source had when it was compiled. */
+function textOf(source: string, map: SourceMap): string | undefined {
+  const { sections, ...whole } = map.payload as SourceMapPayload & { sections?: { map: SourceMapPayload }[] };
+  for (const { sources, sourcesContent } of sections?.map((part) => part.map) ?? [whole]) {
+    const at = sources.indexOf(source);
+    if (at >= 0) return sourcesContent?.[at];
+  }
+  return undefined;
 }
 
 /** What Turbopack calls a file up to Next.js 14, `/turbopack/[project]/x.ts`, and what becomes of that when it is taken for a path. */
 const OLD_TURBOPACK = /^(?:file:\/\/\/(?:[A-Za-z]:\/)?|\/)turbopack\/(?:\[|%5B)([\w-]+)(?:\]|%5D)/;
+// webpack://<project>/./src/x.ts?<hash>, turbopack:///[project]/src/x.ts, and webpack://<project>/?<hash> for what a loader made
+const BUNDLED = /^[\w-]+:\/\/[^/]*\/(?:\[project\]\/|\.\/)?(.*?)(?:\?[^/]*)?$/;
+/** What a bundler adds to the app's code. */
+const ADDED = /^(?:$|webpack\/|external |\[(?:turbopack[\w-]*|next|externals?)\])/;
 
 /** The file that the map of a script means by a name. Undefined for what a bundler or a package put there. */
-function sourceOf(given: string, script = ''): string | undefined {
+function sourceOf(given: string, script = '', map?: SourceMap): string | undefined {
   const name = given.replace(OLD_TURBOPACK, 'turbopack:///[$1]');
-  let file: string;
-  // webpack://<project>/./src/x.ts?<hash>, turbopack:///[project]/src/x.ts, and webpack://<project>/?<hash> for what a loader made
-  const bundled = /^[\w-]+:\/\/[^/]*\/(?:\[project\]\/|\.\/)?(.*?)(?:\?[^/]*)?$/.exec(name);
-  if (name.startsWith('file:')) file = fileURLToPath(name);
-  else if (bundled) {
-    file = decodeURI(bundled[1]);
-    if (/^(?:$|webpack\/|external |\[(?:turbopack[\w-]*|next|externals?)\])/.test(file)) return undefined;
+  const bundled = name.startsWith('file:') ? undefined : BUNDLED.exec(name)?.[1];
+  if (bundled === undefined) {
+    // Node leaves the names in a map that is made of sections as they are.
+    const file = name.startsWith('file:') ? fileURLToPath(name) : path.resolve(path.dirname(script), name);
+    return PACKAGE.test(file) ? undefined : path.resolve(file);
   }
-  // Node leaves the names in a map that is made of sections as they are.
-  else file = path.resolve(path.dirname(script), name);
-  if (PACKAGE.test(file)) return undefined;
-  return bundled ? inProject(file) : path.resolve(file);
+  if (ADDED.test(bundled) || PACKAGE.test(bundled)) return undefined;
+  let files = inProject(bundled);
+  if (files.length === 0) files = inProject(decoded(bundled));
+  if (files.length > 1 && map) {
+    // The app and the workspace around it both have a file by that path.
+    const text = textOf(given, map);
+    const same = files.find((file) => fs.readFileSync(file, 'utf8') === text);
+    if (same) return same;
+  }
+  // Built somewhere else. But `../../src/x.ts` is what the map of a package has for sources it came without.
+  return files[0] ?? (bundled.startsWith('../') ? undefined : path.resolve(decoded(bundled)));
+}
+
+/** By the map they are in: the files of the sources it names. */
+const sources = new WeakMap<SourceMap, Map<string, string | undefined>>();
+
+function sourceIn(map: SourceMap, name: string, script?: string): string | undefined {
+  let known = sources.get(map);
+  if (!known) sources.set(map, (known = new Map()));
+  if (!known.has(name)) known.set(name, sourceOf(name, script, map));
+  return known.get(name);
 }
 
 const ends = new Map<string, boolean>();
@@ -233,7 +272,7 @@ function locate({ site, file }: Frame): Place | undefined {
     // The closest entry before that place. For code the bundler added that is
     // the end of some other module.
     if (entry.originalSource === undefined || entry.generatedLine !== line - 1) return undefined;
-    const source = sourceOf(entry.originalSource, script);
+    const source = sourceIn(map, entry.originalSource, script);
     if (!source) return undefined;
     const place = { file: source, line: entry.originalLine! + 1, column: entry.originalColumn! + 1 };
     return entry.generatedColumn !== column - 1 && isEnd(place) ? undefined : place;

@@ -115,14 +115,14 @@ export async function load(name: string): Promise<Stock> {
 }
 `;
 
-/** What a build makes of a module: its code, and a map that has it in `source`. */
-function compile(source, text = STOCK, module = ts.ModuleKind.CommonJS) {
+/** What a build makes of a module: its code, and a map that has it in `source`, with its text if `more` says so. */
+function compile(source, text = STOCK, module = ts.ModuleKind.CommonJS, more = {}) {
   const { outputText, sourceMapText } = ts.transpileModule(text, {
     fileName: 'module.ts',
     compilerOptions: { module, target: ts.ScriptTarget.ES2022, sourceMap: true },
   });
   const code = outputText.replace(/\/\/# sourceMappingURL=.*/, '');
-  return { code, map: JSON.stringify({ ...JSON.parse(sourceMapText), sources: [source] }) };
+  return { code, map: JSON.stringify({ ...JSON.parse(sourceMapText), sources: [source], ...more }) };
 }
 const inBase64 = (text) => `data:application/json;charset=utf-8;base64,${Buffer.from(text).toString('base64')}`;
 /** The code with its map in the last line. */
@@ -130,7 +130,8 @@ const withMap = ({ code, map }) => `${code}//# sourceMappingURL=${inBase64(map)}
 
 /**
  * A page of the dev server of Next.js 13 and 14: it evaluates each module from
- * a string. The last one is the page itself.
+ * a string, in a function that goes by the name of the module. The last one is
+ * the page itself.
  */
 function bundle(modules) {
   const names = Object.keys(modules);
@@ -138,10 +139,10 @@ function bundle(modules) {
     const { code, map } = modules[name];
     const comment = map ? `//# sourceMappingURL=${inBase64(map)}\n` : '';
     const text = `${code}//# sourceURL=[module]\n${comment}//# sourceURL=webpack-internal:///(rsc)/./${name}.ts\n`;
-    return `${JSON.stringify(name)}: ((exports, require) => {\n\neval(${JSON.stringify(text)});\n\n/***/ })`;
+    return `${JSON.stringify(`(rsc)/./${name}.ts`)}: ((exports, require) => {\n\neval(${JSON.stringify(text)});\n\n/***/ })`;
   });
   return `const modules = {\n${list.join(',\n')}\n};
-const load = (name, exports = {}) => (modules[name](exports, load), exports);
+const load = (name, exports = {}) => (modules['(rsc)/./' + name + '.ts'](exports, load), exports);
 module.exports = load(${JSON.stringify(names.at(-1))});
 `;
 }
@@ -157,12 +158,21 @@ describe('compiled code', () => {
     'webpack://shop/webpack/startup',
     '/turbopack/[turbopack-node]/ipc.ts',
     'webpack://shop/../../../src/client/page.tsx',
+    'webpack://shop/./node_modules/api/src/index.ts',
   ];
+  // Where a name has characters that mean something else in a url. Turbopack writes them as numbers, and webpack as they are.
+  const ODD = {
+    'lib/%5Fhidden/stock.ts': 'webpack://shop/./lib/%5Fhidden/stock.ts',
+    'lib/50%/stock.ts': 'webpack://shop/./lib/50%/stock.ts',
+    'lib/süß/stock.ts': 'turbopack:///[project]/lib/s%C3%BC%C3%9F/stock.ts',
+  };
   let calls;
 
   before(async () => {
     const dir = project({
       ...Object.fromEntries(FOREIGN.map((source, i) => [`out/foreign${i}.js`, withMap(compile(source))])),
+      ...Object.fromEntries(Object.values(ODD).map((source, i) => [`out/odd${i}.js`, withMap(compile(source))])),
+      ...Object.fromEntries(Object.keys(ODD).map((file) => [file, STOCK])),
       'out/file.js': `${code}//# sourceMappingURL=file.js.map\n`,
       'out/file.js.map': map,
       'out/inline.js': withMap({ code, map }),
@@ -170,17 +180,21 @@ describe('compiled code', () => {
       'out/broken.js': withMap({ code, map: '{"version":3}' }),
       '.next/server/app/page.js': bundle({ 'lib/stock': compile('webpack://shop/./lib/stock.ts?a1b2') }),
       '.next/server/app/plain.js': bundle({ 'lib/plain': { code } }),
+      '.next/server/app/spaced.js': bundle({ 'lib/two words/in stock': compile('webpack://shop/./lib/two words/in stock.ts?a1b2') }),
       '.next/server/app/none.js': code,
       'main.js': `
         const files = { file: './out/file', inline: './out/inline', none: './out/none', broken: './out/broken',
-          next: './.next/server/app/page', plain: './.next/server/app/plain', compiled: './.next/server/app/none' };
+          next: './.next/server/app/page', plain: './.next/server/app/plain', spaced: './.next/server/app/spaced',
+          compiled: './.next/server/app/none' };
         for (const i of ${JSON.stringify(Object.keys(FOREIGN))}) files['foreign' + i] = './out/foreign' + i;
+        for (const i of ${JSON.stringify(Object.keys(Object.keys(ODD)))}) files['odd' + i] = './out/odd' + i;
+        const loaded = Object.entries(files).map(([name, file]) => [name, require(file)]);
         (async () => {
-          for (const [name, file] of Object.entries(files)) await require(file).load(name);
+          for (const [name, { load }] of loaded) await load(name);
         })();
       `,
     });
-    ({ calls } = await callsOf(dir, 'main.js', 7 + FOREIGN.length));
+    ({ calls } = await callsOf(dir, 'main.js', 8 + FOREIGN.length + Object.keys(ODD).length));
   });
 
   it('is shown as its source, by a map in a file or in the code itself', () => {
@@ -197,6 +211,13 @@ describe('compiled code', () => {
   it('is found in the bundles of Next.js 13 and 14, and only its file without a map', () => {
     assert.equal(places(calls.next)[0], `lib/stock.ts:${lineOf(STOCK, 'fetch(')}`);
     assert.equal(places(calls.plain)[0], 'lib/plain.ts');
+  });
+
+  it('is found by a name with a space in it, or a percent sign', () => {
+    const line = lineOf(STOCK, 'fetch(');
+    assert.equal(places(calls.spaced)[0], `lib/two words/in stock.ts:${line}`);
+    const odd = Object.keys(ODD).map((_, i) => places(calls[`odd${i}`])[0]);
+    assert.deepEqual(odd, Object.keys(ODD).map((file) => `${file}:${line}`));
   });
 
   it('is left out when it is what Next.js compiled, and there is no map', () => {
@@ -232,6 +253,26 @@ describe('a package next to the app in a workspace', () => {
         })();
       `,
     });
+  });
+
+  // Turbopack counts from the folder of the workspace, and webpack from the one of the app.
+  it('is told from a file by the same path in the app, by what is in it', async () => {
+    const texts = { app: STOCK, workspace: `// One line more\n${STOCK}` };
+    const both = Object.fromEntries(
+      Object.entries(texts).map(([name, text]) => {
+        const built = compile('turbopack:///[project]/lib/stock.ts', text, undefined, { sourcesContent: [text] });
+        return [`apps/web/out/${name}.js`, withMap(built)];
+      })
+    );
+    const dir = project({
+      ...both,
+      'lib/stock.ts': texts.workspace,
+      'apps/web/lib/stock.ts': texts.app,
+      'apps/web/main.js': "(async () => { for (const name of ['app', 'workspace']) await require('./out/' + name).load(name); })();\n",
+    });
+    const { calls } = await callsOf(path.join(dir, 'apps', 'web'), 'main.js', 2);
+    const line = lineOf(STOCK, 'fetch(');
+    assert.deepEqual([places(calls.app)[0], places(calls.workspace)[0]], [`lib/stock.ts:${line}`, `../../lib/stock.ts:${line + 1}`]);
   });
 
   // Node reads the maps itself with the flag, and has its own way with the names in them.

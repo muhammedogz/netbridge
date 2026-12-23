@@ -491,6 +491,20 @@ describe('the name of a function', () => {
   });
 });
 
+describe('a folder that was opened through a link', () => {
+  it('has its files by their names in there', async () => {
+    const dir = project({ 'lib/main.mjs': "await (await fetch(process.env.TARGET_ORIGIN + '/json?call=linked')).text();\n" });
+    const link = `${dir}-link`;
+    fs.symlinkSync(dir, link, 'junction');
+    try {
+      const { calls } = await callsOf(link, 'lib/main.mjs', 1);
+      assert.deepEqual(places(calls.linked), ['lib/main.mjs:1']);
+    } finally {
+      fs.unlinkSync(link);
+    }
+  });
+});
+
 describe('packages', () => {
   const RETRY = `exports.retry = (fn) => fn();
 exports.heartbeat = function heartbeat(url) {

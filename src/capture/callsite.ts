@@ -11,7 +11,7 @@ import type { SourceMap, SourceMapPayload, SourceMapping } from 'module';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import type { CodeLine } from '../protocol';
-import { bun, HOME } from '../runtime';
+import { bun, HOME, mayUse } from '../runtime';
 import { setting } from '../settings';
 import { sourceMapOf } from './sourcemaps';
 
@@ -319,11 +319,42 @@ function locate({ site, file }: Frame): Place | undefined {
   return module ? { file: path.resolve(module) } : undefined;
 }
 
+/** What files and folders are called on disk, by the name they were asked for. */
+const namesOnDisk = new Map<string, string>();
+
+function nameOnDisk(file: string): string {
+  let name = namesOnDisk.get(file);
+  if (name === undefined) {
+    name = file;
+    try {
+      if (mayUse({ name: 'read', path: file })) name = fs.realpathSync.native(file);
+    } catch {
+      /* it is gone, or on a drive that doesn't tell */
+    }
+    namesOnDisk.set(file, name);
+  }
+  return name;
+}
+
+const isOutside = (name: string) => name.startsWith('..') || path.isAbsolute(name);
+
+/**
+ * A file as seen from where netbridge was started. On Windows that folder can
+ * go by another name than the files in it: a short one, such as
+ * `C:\Users\RUNNER~1`, or the one of a link.
+ */
+function seenFromRoot(file: string): string {
+  const name = path.relative(root, file);
+  if (process.platform !== 'win32' || !isOutside(name)) return name;
+  const other = path.relative(nameOnDisk(root), nameOnDisk(file));
+  return isOutside(other) ? name : other;
+}
+
 function codeLine(frame: Frame): CodeLine | undefined {
   try {
     const place = locate(frame);
     if (!place) return undefined;
-    const file = path.relative(root, place.file).split(path.sep).join('/');
+    const file = seenFromRoot(place.file).split(path.sep).join('/');
     let name = nameOf(frame.site);
     // All that a minifier leaves of one.
     if (name?.length === 1 && place.file !== scriptOf(frame.file)) name = undefined;

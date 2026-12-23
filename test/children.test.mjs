@@ -29,9 +29,10 @@ describe('NODE_OPTIONS in the script of a shell', () => {
     const before = ['next build && ', 'next build; ', 'next build\n', '(', 'if true; then ', '! ', 'env A=1 ', 'export ', 'exec env '];
     for (const start of before) assert.equal(inSh(`${start}NODE_OPTIONS=--a next dev`), `${start}NODE_OPTIONS='OURS '--a next dev`);
     assert.equal(inSh('NODE_OPTIONS=--a x & NODE_OPTIONS=--b y'), "NODE_OPTIONS='OURS '--a x & NODE_OPTIONS='OURS '--b y");
+    assert.equal(inSh("x#y # don't; NODE_OPTIONS=--a\nNODE_OPTIONS=--a next dev"), "x#y # don't; NODE_OPTIONS=--a\nNODE_OPTIONS='OURS '--a next dev");
   });
 
-  it('is left alone where it is not a variable of a command here, is emptied, or keeps ours', () => {
+  it('is left alone where it is not a variable of a command here, is emptied, or gets read', () => {
     const scripts = [
       'docker run -e NODE_OPTIONS=--a image',
       'heroku config:set NODE_OPTIONS=--a',
@@ -45,6 +46,8 @@ describe('NODE_OPTIONS in the script of a shell', () => {
       'NODE_OPTIONS=" " next dev',
       'unset NODE_OPTIONS; next dev',
       'NODE_OPTIONS="$NODE_OPTIONS --a" next dev',
+      // Without quotes, some shells would take ours apart at its space.
+      'export NODE_OPTIONS=--a; export NODE_OPTIONS=$NODE_OPTIONS" --b"; next dev',
       `NODE_OPTIONS="--a \${NODE_OPTIONS:-}" next dev`,
     ];
     for (const script of scripts) assert.equal(inSh(script), script);

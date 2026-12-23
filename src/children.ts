@@ -19,34 +19,38 @@ interface Start {
   windowsVerbatimArguments?: boolean;
 }
 
-/** A word of a shell script, or a sign that ends a command. */
-const WORD = /(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()'"\\])+|[;&|()\n]/gs;
+/** A comment or word of a shell script, or a sign that ends a command. */
+const WORD = /#[^\n]*|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()'"\\])+|[;&|()\n]/gs;
 const ENDS_COMMAND = /^[;&|()\n]$/;
 /** What a command may have in front of it. */
 const BEFORE_COMMAND = /^(?:\w+=|(?:env|exec|export|command|time|if|elif|then|else|while|until|do|!|\{)$)/;
-/** NODE_OPTIONS with a value of its own: not an empty one, nor one that keeps what is in there. */
-const OWN_VALUE = /^NODE_OPTIONS=(?!(?:'\s*'|"\s*")?$)(?!.*\$\{?NODE_OPTIONS\b)/s;
+/** NODE_OPTIONS with a value that isn't empty. */
+const OWN_VALUE = /^NODE_OPTIONS=(?!(?:'\s*'|"\s*")?$)/;
 /** The same for cmd.exe, which takes quotes around the name and the value too. */
-const CMD_OWN_VALUE = /(?<=(?:^|[&|("@])\s*)set\s+"?NODE_OPTIONS=(?=[^\s&|"])(?![^&|"]*[%!]NODE_OPTIONS[%!])/gi;
-/** The path of a preload with settings in it, see handover.ts. A netbridge inside of this one may have put its own there. */
-const PRELOAD = /[\\/]eyJ[\w-]+[\\/]+\.\.[\\/]+preload\.js/;
+const CMD_OWN_VALUE = /(?<=(?:^|[&|("@])\s*)set\s+"?NODE_OPTIONS=(?=[^\s&|"])/gi;
+/**
+ * What makes a script one to leave alone. If it reads the variable, it works
+ * with what it finds in there. Behind `<<` is text, which can look like a
+ * command. And a netbridge inside of this one has put in its own path already,
+ * which has the settings in it, see handover.ts.
+ */
+const HANDS_OFF = /[$%!{]NODE_OPTIONS\b|<<|[\\/]eyJ[\w-]+[\\/]+\.\.[\\/]+preload\.js/i;
 
 /**
  * `script` with `option` in each value that it gives to NODE_OPTIONS. It goes
  * to the front of the value: where that ends would be harder to say.
  */
 export function keepInScript(script: string, option: string, shell: 'sh' | 'cmd'): string {
+  if (HANDS_OFF.test(script)) return script;
   if (shell === 'cmd') {
     // Quotes don't nest there: with some around the value, these signs in our path would be outside of any.
-    if (/[&|<>^%]/.test(option) || PRELOAD.test(script)) return script;
-    return script.replace(CMD_OWN_VALUE, (set) => `${set}${option} `);
+    return /[&|<>^%]/.test(option) ? script : script.replace(CMD_OWN_VALUE, (set) => `${set}${option} `);
   }
-  if (script.includes('<<')) return script; // the text of a file can look like a command
   const quoted = `'${option.replace(/'/g, `'\\''`)} '`;
   let startsCommand = true;
   return script.replace(WORD, (word) => {
     // Not in an argument, which may be for another machine: `docker run -e NODE_OPTIONS=…`.
-    const isOwn = startsCommand && OWN_VALUE.test(word) && !PRELOAD.test(word);
+    const isOwn = startsCommand && OWN_VALUE.test(word);
     startsCommand = ENDS_COMMAND.test(word) || (startsCommand && BEFORE_COMMAND.test(word));
     return isOwn ? word.replace('=', () => `=${quoted}`) : word;
   });

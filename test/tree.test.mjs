@@ -8,10 +8,10 @@ import { loadUi } from './ui-module.mjs';
 
 const { buildTree, madeAt, placesOfAll, toRows } = loadUi('tree.ts');
 
-/** `lib/user.ts:7` as a line of code. */
+/** `lib/user.ts:7` as a line of code, or `lib/user.ts:7 getUser` in a function. */
 const at = (place) => {
-  const [file, line] = place.split(':');
-  return { file, line: Number(line) };
+  const [, file, line, name] = /^(.+):(\d+)(?: (.+))?$/.exec(place);
+  return { file, line: Number(line), name };
 };
 let id = 0;
 const call = (path, from, over = {}) => ({
@@ -46,6 +46,23 @@ describe('the line a call is shown with', () => {
     ];
     // Of a chain that is all helpers, the last one. There is nothing better.
     assert.deepEqual(shown(calls), ['app/layout.tsx:5', 'app/page.tsx:12', 'lib/flags.ts:3', 'lib/api.ts:6']);
+  });
+
+  it('is not the one of a helper that a function calls more than once', () => {
+    const calls = [call('/a', ['lib/api.ts:6 getJson', 'app/page.tsx:9 Page']), call('/b', ['lib/api.ts:6 getJson', 'app/page.tsx:10 Page'])];
+    assert.deepEqual(shown(calls), ['app/page.tsx:9', 'app/page.tsx:10']);
+  });
+
+  it('stays the same when an edit moves the lines around it', () => {
+    const after = { parentId: 'after the edit' };
+    const calls = [
+      call('/me', ['lib/api.ts:6 getJson', 'lib/user.ts:7 getUser', 'app/page.tsx:12 Page']),
+      call('/flags', ['lib/api.ts:6 getJson', 'app/page.tsx:13 Page']),
+      // Three lines more at the top of the page, then one in the helper.
+      call('/me', ['lib/api.ts:6 getJson', 'lib/user.ts:7 getUser', 'app/page.tsx:15 Page'], after),
+      call('/me', ['lib/api.ts:7 getJson', 'lib/user.ts:7 getUser', 'app/page.tsx:15 Page'], { parentId: 'the next' }),
+    ];
+    assert.deepEqual(shown(calls), ['lib/user.ts:7', 'app/page.tsx:13', 'lib/user.ts:7', 'lib/user.ts:7']);
   });
 
   it('is left out when nothing is known', () => {

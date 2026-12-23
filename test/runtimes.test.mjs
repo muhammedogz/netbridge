@@ -13,7 +13,7 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import ts from 'typescript';
-import { CLI, end, FIXTURES, runCli, settled, waitFor } from './helpers.mjs';
+import { CLI, end, FIXTURES, ROOT, runCli, settled, waitFor } from './helpers.mjs';
 import { startOddOrigin } from './odd-origin.mjs';
 
 // Cases that older versions never finish or end differently each time, with
@@ -400,6 +400,43 @@ export async function load(name: string): Promise<Stock> {
         const names = ['inner', 'mine', 'own', 'thread', 'web'];
         assert.deepEqual(Object.keys(under.calls).sort(), names);
         assert.deepEqual(names.map((call) => places(under.calls[call])[0]), names.map(() => 'job.mjs:3'));
+      });
+
+      it('is captured in a script that gives NODE_OPTIONS a value of its own', { skip: process.platform === 'win32' }, async () => {
+        // Only two of its variables may have a folder of netbridge's in them.
+        const app = `
+          const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(path.join(ROOT, 'dist'))}));
+          console.log('[app]', process.argv[2], require('http').maxHeaderSize, odd.sort().join());
+          fetch(process.env.TARGET_ORIGIN + '/plain?case=' + process.argv[2]).then((res) => res.text());`;
+        const own = 'NODE_OPTIONS=--max-http-header-size=20000';
+        const scripts = { dev: `${own} node app.cjs node && ${own} bun app.cjs bun` };
+        const dir = project({ 'app.cjs': app, 'package.json': JSON.stringify({ private: true, scripts }) });
+        const { calls, output } = await callsOf(['bun', 'run', 'dev'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 2);
+        assert.deepEqual(Object.keys(calls).sort(), ['bun', 'node'], output);
+        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,NODE_OPTIONS$/m);
+        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD$/m);
+      });
+
+      // Which knows the PATH and NODE_OPTIONS, but not the variable for Bun.
+      it('is captured where Turborepo starts it', async () => {
+        const dir = project({
+          'main.mjs': "await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + process.argv[2])).text();",
+          'npm.cjs': "require('child_process').spawn('bun', ['main.mjs', 'npm'], { stdio: 'inherit' });",
+          'package.json': JSON.stringify({ private: true, scripts: { dev: 'bun main.mjs bun' } }),
+          'node_modules/turbo/bin/turbo': `
+            const known = ['NODE_OPTIONS', 'PATH', 'Path', 'SystemRoot', 'TARGET_ORIGIN'];
+            const env = Object.fromEntries(known.filter((name) => name in process.env).map((name) => [name, process.env[name]]));
+            const [command, ...args] = process.argv.slice(2);
+            require('child_process').spawn(command, args, { env, stdio: 'inherit' });`,
+        });
+        const turbo = [process.execPath, path.join(dir, 'node_modules', 'turbo', 'bin', 'turbo')];
+        const options = { cwd: dir, env: { TARGET_ORIGIN: origin.url } };
+        const byNpm = await callsOf([...turbo, process.execPath, 'npm.cjs'], options, 1);
+        assert.equal(byNpm.calls.npm.resBody, 'plain text');
+        // Bun as the package manager. On Windows that takes a setting of Turborepo's.
+        if (process.platform === 'win32') return;
+        const byBun = await callsOf([...turbo, 'bun', 'run', 'dev'], options, 1);
+        assert.equal(byBun.calls.bun.resBody, 'plain text');
       });
 
       it('can be a server that is the default export, with a list of routes of its own', async () => {

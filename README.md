@@ -58,7 +58,7 @@ netbridge --keep-open -- node import.js   # a script: keep the UI up after it en
 
 netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list.
 
-netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does. That works when npm, pnpm, Yarn, cross-env or another program on Node runs the script, because netbridge then adds its option to the new value. It can't do that in a shell file or a Makefile, nor under `bun run` and `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
+netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works when you start `bun run`, make or a shell file with netbridge. It doesn't when npm starts one of these three, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
 ```bash
 NODE_OPTIONS="$NODE_OPTIONS --inspect" next dev
@@ -161,7 +161,7 @@ A few things are different there:
 - Up to version 1.4, Bun runs code of its own in place of the packages node-fetch and undici. Calls through these two and through `Bun.fetch()` show up from Bun 1.5 on.
 - On Bun, calls through ky have no line. A request counts as done once your handler has answered it, also when the body is still on its way out.
 - For compiled code, netbridge reads source maps from Bun 1.3 and Deno 2.8 on. Code that Vite runs on the server shows its file without a line.
-- Turborepo hides variables it doesn't know from your scripts. For an app on Bun, add `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]` to `turbo.json`.
+- On Windows, a Turborepo that has Bun as its package manager needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]` in its `turbo.json`, or its apps on Bun don't show up.
 - `--overlay` adds its bubble to the pages of `node:http` servers only.
 
 ## Timing and streams
@@ -308,6 +308,7 @@ netbridge -- next dev
 ```
 
 - The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
+- If your command isn't on Node itself, such as `bun run dev` or `make dev`, netbridge puts a small shell script named `node` in front of the `PATH` on Linux and macOS. The script adds netbridge's option to a `NODE_OPTIONS` that lost it, takes itself out of the `PATH` and starts your Node. Turborepo gets one named `bun` too.
 - netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
 - The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.
 

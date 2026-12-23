@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import { createRequire } from 'module';
 import * as path from 'path';
 import { isatty } from 'tty';
+import { putInFront, takeOut } from './front';
 import { settingsIn } from './handover';
 import { quoteNodeOption, takeRequires } from './quote';
 import { atStart, bun, deno, mayUse } from './runtime';
@@ -29,7 +30,14 @@ const { rest: options, modules } = takeRequires(process.env.NODE_OPTIONS ?? '');
 const self = modules.find((name) => path.resolve(name) === __filename);
 const handedOver = self ? settingsIn(self) : {};
 if (!mayUse({ name: 'env' })) replaceSettings(handedOver);
-else if (!process.env.NETBRIDGE_PORT) Object.assign(process.env, handedOver);
+else if (self && !process.env.NETBRIDGE_PORT) {
+  Object.assign(process.env, handedOver);
+  // This may be npm, about to run a script with `bun` in it.
+  process.env.BUN_INSPECT_PRELOAD ??= self;
+}
+
+// It is for what looks for Node or Bun, and this one has been found.
+if (mayUse({ name: 'env' })) takeOut(process.env);
 
 // Preloads of the app's, which shareOneRequire() or the CLI moved here. Outside
 // the try: one that fails has to fail like it always does.
@@ -48,6 +56,9 @@ function mainOf(): string {
 /** Whether there is a project to look at. */
 const mayRead = mayUse({ name: 'read' });
 const main = mayRead ? mainOf() : '';
+
+// Turborepo hands on the PATH and NODE_OPTIONS, but not BUN_INSPECT_PRELOAD.
+if (/\/turbo\/bin\/turbo$/.test(main) && process.env.PATH) process.env.PATH = putInFront(['node', 'bun'], process.env.PATH);
 
 /**
  * The major version of Next.js that code in this folder gets, if any. On Bun

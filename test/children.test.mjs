@@ -4,13 +4,17 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { CLI, ROOT, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
 
-const { keepInScript } = createRequire(import.meta.url)(path.join(ROOT, 'dist', 'children.js'));
+const DIST = path.join(ROOT, 'dist');
+const require = createRequire(import.meta.url);
+const { keepInScript } = require(path.join(DIST, 'children.js'));
+const { isOnNode } = require(path.join(DIST, 'front.js'));
 const windows = process.platform === 'win32';
 
 describe('NODE_OPTIONS in the script of a shell', () => {
@@ -70,6 +74,89 @@ describe('NODE_OPTIONS in the script of a shell', () => {
   });
 });
 
+describe('the script in front of node and bun', { skip: windows && 'not there on Windows' }, () => {
+  const real = path.dirname(process.execPath);
+  let dir;
+  let ours;
+  let preload;
+  before(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-front-'));
+    const home = path.join(dir, "it's a $& `folder`");
+    ours = path.join(home, 'bin', 'node');
+    preload = `${home}/eyJ-_0/../preload.js`;
+    fs.cpSync(path.join(DIST, 'bin'), path.join(home, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'preload.js'), 'globalThis.loaded = true;');
+    fs.symlinkSync(process.execPath, path.join(dir, 'bun')); // Node does for a Bun here
+  });
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  /** What a program sees that was started by it. */
+  function seen(env, { args = [], file = path.join(ours, 'node') } = {}) {
+    const code = 'console.log(JSON.stringify({ env: process.env, args: process.argv.slice(1), loaded: globalThis.loaded === true }))';
+    const run = spawnSync(file, ['-e', code, '--', ...args], { env: { BUN_INSPECT_PRELOAD: preload, ...env }, encoding: 'utf8' });
+    return JSON.parse(run.stdout || JSON.stringify(run.stderr));
+  }
+
+  it('takes itself out of the variables, and nothing else', () => {
+    const paths = [
+      [`${ours}:${real}:/bin`, `${real}:/bin`],
+      [`/a b:${ours}:${real}`, `/a b:${real}`],
+      [`${real}:${ours}`, real],
+      [`${ours}::${real}`, `:${real}`],
+      [`${ours}2:${ours}:${real}`, `${ours}2:${real}`],
+      [real, real],
+    ];
+    for (const [PATH, left] of paths) assert.equal(seen({ PATH }).env.PATH, left);
+    const PATH = `${ours}:${real}`;
+    const node = path.join(real, 'node');
+    const own = path.join(ours, 'node');
+    const found = seen({ PATH, NODE: own, npm_node_execpath: own, _: own }).env;
+    assert.deepEqual([found.NODE, found.npm_node_execpath, found._], [node, node, node]);
+    const others = seen({ PATH, NODE: '/a', npm_node_execpath: '/b', _: '/c' }).env;
+    assert.deepEqual([others.NODE, others.npm_node_execpath, others._], ['/a', '/b', '/c']);
+  });
+
+  it('adds our option to a value without it, unless that is empty', () => {
+    const PATH = `${ours}:${real}`;
+    const added = seen({ PATH, NODE_OPTIONS: '--no-warnings' });
+    assert.deepEqual([added.env.NODE_OPTIONS, added.loaded], [`--no-warnings --require "${preload}"`, true]);
+    assert.equal(seen({ PATH, NODE_OPTIONS: added.env.NODE_OPTIONS }).env.NODE_OPTIONS, added.env.NODE_OPTIONS);
+    for (const NODE_OPTIONS of ['', ' ', undefined]) assert.equal(seen({ PATH, NODE_OPTIONS }).env.NODE_OPTIONS, NODE_OPTIONS);
+    // A preload that somebody else has for Bun is none for Node.
+    assert.equal(seen({ PATH, NODE_OPTIONS: '--no-warnings', BUN_INSPECT_PRELOAD: '/own.js' }).env.NODE_OPTIONS, '--no-warnings');
+  });
+
+  it('gets the variable for Bun from that option', () => {
+    const bun = path.join(ours, '..', 'bun');
+    const start = (env) => seen({ PATH: `${bun}:${dir}`, BUN_INSPECT_PRELOAD: undefined, ...env }, { file: path.join(bun, 'bun') }).env;
+    for (const NODE_OPTIONS of [`--require "${preload}"`, `--no-warnings --require "${preload}" --no-deprecation`]) {
+      assert.deepEqual([start({ NODE_OPTIONS }).BUN_INSPECT_PRELOAD, start({ NODE_OPTIONS }).NODE_OPTIONS], [preload, NODE_OPTIONS]);
+      assert.equal(start({ NODE_OPTIONS, BUN_INSPECT_PRELOAD: '/own.js' }).BUN_INSPECT_PRELOAD, '/own.js');
+    }
+    assert.equal(start({ NODE_OPTIONS: '--no-warnings' }).BUN_INSPECT_PRELOAD, undefined);
+    assert.equal(start({}).PATH, dir);
+  });
+
+  it('hands on arguments, the exit code and signals', () => {
+    const args = ['a b', '', '*', '"q" $HOME \\n', "it's", 'two\nlines', '--inspect'];
+    assert.deepEqual(seen({ PATH: real }, { args }).args, args);
+    const end = (code) => spawnSync(path.join(ours, 'node'), ['-e', code]);
+    assert.equal(end('process.exit(7)').status, 7);
+    assert.equal(end("process.kill(process.pid, 'SIGTERM'); setTimeout(() => {}, 5000)").signal, 'SIGTERM');
+  });
+
+  it('is only there for commands that do not run on Node', () => {
+    const bin = path.join(dir, 'node_modules', '.bin');
+    fs.mkdirSync(bin, { recursive: true });
+    const files = { cli: '#!/usr/bin/env node\n', 'cli-with-flags': '#!/usr/bin/env -S node --no-warnings\n', 'dev.sh': '#!/bin/sh\nnode x\n', npm: '#!/bin/bash\n' };
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'next'), '#!/bin/sh\nexec node next\n', { mode: 0o755 });
+    const PATH = [bin, dir, '/bin'].join(':');
+    for (const command of ['cli', 'cli-with-flags', 'npm', 'next', process.execPath, path.join(dir, 'cli')]) assert.equal(isOnNode(command, PATH), true, command);
+    for (const command of ['dev.sh', 'sh', path.join(dir, 'dev.sh'), 'not-installed', 'A=1']) assert.equal(isOnNode(command, PATH), false, command);
+  });
+});
+
 describe('an app started with a NODE_OPTIONS of its own', () => {
   const OWN = '--max-http-header-size=20000';
   let origin;
@@ -78,11 +165,13 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
     origin = await startOrigin();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-own-'));
     // Says whether its option is in force and how often it gets a module to load, and makes a call.
+    // Only two of its variables may have a folder of netbridge's in them.
     fs.writeFileSync(
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads].join(' '));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD)$/.test(name));
+      console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `
     );
@@ -110,6 +199,14 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
   it('by npm is captured', async () => {
     const { said, calls } = await run(['npm', 'run', 'dev']);
     assert.deepEqual([said, calls], [['dev 20000 1'], ['dev']]);
+  });
+
+  it('in a shell file or by make is captured', { skip: windows }, async () => {
+    fs.writeFileSync(path.join(dir, 'dev.sh'), `#!/bin/sh\nNODE_OPTIONS=${OWN} node app.cjs file\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'Makefile'), `dev:\n\tNODE_OPTIONS=${OWN} node app.cjs make\n`);
+    const [byFile, byMake] = await Promise.all([run(['./dev.sh']), run(['make', 'dev'])]);
+    assert.deepEqual([byFile.said, byFile.calls], [['file 20000 1'], ['file']]);
+    assert.deepEqual([byMake.said, byMake.calls], [['make 20000 1'], ['make']]);
   });
 
   it('by a program is captured, unless that takes all options out', async () => {

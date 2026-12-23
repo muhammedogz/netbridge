@@ -73,12 +73,12 @@ Check these before suspecting netbridge:
 - It ran in Edge code of Next.js (Edge middleware / route handlers) and the cache answered it. What such code sends is listed, as `source: "undici"` and without a `stack`.
 - It was a `fetch` that a mock library inside the app (MSW, nock) answered.
 - It went over HTTP/2 (`http2`, gRPC) or a WebSocket: neither is captured.
-- The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: in a shell file or a Makefile, or under `bun run` or `deno task`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
+- The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: under `deno task`, in a shell file, a Makefile or a `bun run` that npm starts, or on Windows under `bun run`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
 - It came from a process on something other than Node, Bun or Deno.
 - On Deno: the server runs with `deno serve`, which loads no preload. Use `DENO_AUTO_SERVE=1 deno run -A <file>`.
 - On Deno: it was made in a `Worker`.
 - On Bun: it was made by a program that `bun build --compile` made, or before Bun 1.5 through node-fetch, undici or `Bun.fetch()`.
-- On Bun in a Turborepo: `turbo.json` needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]`.
+- On Bun on Windows, in a Turborepo with Bun as its package manager: `turbo.json` needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]`.
 - It's browser traffic: that's the browser's own Network tab.
 
 netbridge binds to `127.0.0.1` and keeps captures in memory only. It is a development tool: run it around dev servers, scripts and tests, never around a production process.

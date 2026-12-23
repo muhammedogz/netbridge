@@ -325,4 +325,12 @@ describe('cached calls for an AI agent', () => {
     assert.deepEqual(text.match(/^\S+(?=\s+GET )/gm), [hit.id]);
     assert.match(text, new RegExp(`from ${at('// menu')} < ${at('// again')}$`, 'm'));
   });
+
+  it('are found by the full path of that file, and not by the one of another app', async () => {
+    const { cwd } = await (await fetch(`${app.nb.base}/api/config`)).json();
+    const found = async (from) => (await mcp.tool('list_requests', { from })).text.match(/^\S+(?=\s+GET )/gm)?.length ?? 0;
+    assert.equal(await found(path.join(cwd, 'app.cjs')), 4);
+    assert.equal(await found(path.join(cwd, at('// again'))), 1);
+    assert.equal(await found(path.join(cwd, '..', 'admin', 'app.cjs')), 0);
+  });
 });

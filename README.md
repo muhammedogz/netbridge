@@ -108,7 +108,7 @@ called from   lib/api.ts:6      getJson
               app/page.tsx:12   Page
 ```
 
-Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function. The full path that your editor copies works too.
+Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function. The full path that your editor copies works too, and finds that one file only.
 
 netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers `next dev` from Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig. Code that was compiled without a map shows its line in the compiled file.
 

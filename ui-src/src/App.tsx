@@ -82,7 +82,7 @@ export function App({ config }: { config: ViewConfig }) {
   // Defer the expensive scan (bodies can total hundreds of MB) so keystrokes
   // render immediately and the row list catches up a frame later.
   const deferredFilter = useDeferredValue(filterText);
-  const terms = useMemo(() => parseFilter(deferredFilter), [deferredFilter]);
+  const terms = useMemo(() => parseFilter(deferredFilter, config.cwd), [deferredFilter, config]);
 
   // An inverted range (min > max) is flagged in the bar and ignored here.
   let minMs = parseDurationMs(durMin);

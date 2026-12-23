@@ -24,6 +24,7 @@ const {
   codePlace,
   duplicateCounts,
   madeFrom,
+  seenFrom,
   startedAt,
   tokensInHeaders,
   claimTime,
@@ -652,5 +653,31 @@ describe('lines of code', () => {
     }
     for (const text of ['/home/me/app/lib/User.ts:4', '/home/me/app/mylib/User.ts', './app/lib/User.ts']) assert.ok(!madeFrom(line, text), text);
     assert.ok(madeFrom({ file: '../packages/api/index.ts', line: 1 }, '/repo/packages/api/index.ts:1'), 'above the folder it was started in');
+  });
+
+  it('are not taken for those of a file with the same end in the app next to it', () => {
+    const found = (file, text, cwd = '/repo/apps/web') => {
+      const wanted = seenFrom(cwd, text);
+      return madeFrom({ file, line: 3 }, wanted.text, wanted.exact);
+    };
+    assert.ok(found('lib/api.ts', '/repo/apps/web/lib/api.ts'));
+    assert.ok(found('lib/api.ts', '/Repo/apps/web/lib/api.ts:3:27'));
+    assert.ok(!found('lib/api.ts', '/repo/apps/admin/lib/api.ts'));
+    assert.ok(!found('src/lib/api.ts', '/repo/apps/web/lib/api.ts'));
+    assert.ok(!found('lib/api.ts', '/repo/apps/web-2/lib/api.ts'));
+    assert.ok(found('../admin/lib/api.ts', '/repo/apps/admin/lib/api.ts:3'));
+    assert.ok(found('../../packages/api/index.ts', '/repo/packages/api/index.ts'));
+    assert.ok(found('lib/api.ts', 'c:\\repo\\web\\lib\\api.ts:3', 'C:\\repo\\web'));
+    assert.ok(!found('lib/api.ts', 'C:\\repo\\admin\\lib\\api.ts', 'C:\\repo\\web'));
+    // The editor sees other folders than a container does, and than Linux on Windows.
+    assert.ok(found('lib/api.ts', '/home/me/shop/lib/api.ts', '/app'));
+    assert.ok(found('lib/api.ts', '\\\\wsl.localhost\\Ubuntu\\repo\\apps\\web\\lib\\api.ts'));
+    for (const text of ['api.ts', './lib/api.ts', 'lib/']) assert.ok(found('lib/api.ts', text), text);
+    // As in the stack trace of an ES module, and a whole folder.
+    assert.ok(found('lib/api.ts', 'file:///repo/apps/web/lib/api.ts:3:27'));
+    assert.ok(found('lib/api.ts', 'file:///C:/repo/web/lib/api.ts:3', 'C:\\repo\\web'));
+    assert.ok(!found('lib/api.ts', 'file:///repo/apps/admin/lib/api.ts'));
+    assert.ok(found('lib/api.ts', '/repo/apps/web/lib/'));
+    assert.ok(!found('src/lib/api.ts', '/repo/apps/web/lib/'));
   });
 });

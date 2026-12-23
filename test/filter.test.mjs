@@ -276,6 +276,11 @@ test('from: matches the code a call was made from', () => {
   eq(shown('from:GetUser'), ['user'], 'a function');
   eq([shown('from:=page'), shown('from:=page.tsx'), shown('from:=app/page.tsx')], [['user'], [], ['user']], '= takes the whole name or path');
   eq(shown('-from:app/page.tsx'), ['menu', 'got'], 'negated');
+  const inApp = (query) => rows.filter((r) => matchesFilter(r, parseFilter(query, '/Repo/apps/web'))).map((r) => r.name);
+  eq(inApp('from:/Repo/apps/web/lib/user.ts:7'), ['user'], 'the full path an editor copies');
+  eq(inApp('from:/Repo/apps/admin/lib/user.ts'), [], 'which is not that of the same file in another app');
+  eq(inApp('-from:/Repo/apps/web/app/page.tsx'), ['menu', 'got'], 'negated as well');
+  eq([inApp('from:lib/user'), inApp('from:=page')], [['user'], ['user']], 'all others work as before');
   eq(shown('user.ts'), ['got'], 'plain text looks elsewhere');
   eq(shown('source:cache'), ['menu'], 'and what a cache answered has a source of its own');
 });

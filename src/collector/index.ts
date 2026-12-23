@@ -126,6 +126,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     startedAt: Date.now(),
     bufferLimit: store.maxBytes,
     version,
+    cwd: options.cwd,
   });
   // The bound port, for the Origin check; set once listening.
   let listeningPort = 0;

@@ -112,14 +112,19 @@ export function codePlace({ file, line, column }: CodeLine, withColumn = false):
 /**
  * Whether `text` names a line of code: part of its path or of its function's
  * name, or with a number at the end that very line. `user.ts`, `app/page.tsx:12`
- * and `getUser` all do. `exact` asks for the whole path or name.
+ * and `getUser` all do, and so does the absolute path that an editor copies.
+ * `exact` asks for the whole path or name.
  */
 export function madeFrom({ file, line, name = '' }: CodeLine, text: string, exact = false): boolean {
   // A number that is still to come, `user.ts:`, asks for nothing.
-  const [, wanted, number] = /^(.*?)(?::(\d*))?(?::\d*)?$/s.exec(text.toLowerCase().replace(/\\/g, '/')) as RegExpExecArray;
+  const [, given, number] = /^(.*?)(?::(\d*))?(?::\d*)?$/s.exec(text.toLowerCase().replace(/\\/g, '/')) as RegExpExecArray;
   if (number && line !== Number(number)) return false;
+  const wanted = given.replace(/^\.\//, '');
+  const path = file.toLowerCase();
+  // Files are known by their path from where netbridge was started.
+  if (/^(?:[a-z]:)?\//.test(wanted) && wanted.endsWith(`/${path.replace(/^(?:\.\.\/)+/, '')}`)) return true;
   const has = (value: string) => (exact ? value === wanted : value.includes(wanted));
-  return has(file.toLowerCase()) || (!number && has(name.toLowerCase()));
+  return has(path) || (!number && has(name.toLowerCase()));
 }
 
 /** Why no request went out for a call that a cache answered; empty for one that did go out. */

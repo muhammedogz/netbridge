@@ -645,4 +645,12 @@ describe('lines of code', () => {
     for (const text of ['user.ts:4', 'user.ts:33', 'getUser:3', 'app/', 'user.tsx']) assert.ok(!madeFrom(line, text), text);
     assert.ok(!madeFrom({ file: 'lib/User.ts' }, 'user.ts:3'), 'the line is not known');
   });
+
+  it('are found by the path an editor copies', () => {
+    for (const text of ['/home/me/app/lib/User.ts', '/home/me/app/lib/User.ts:3:27', 'C:\\me\\app\\lib\\User.ts:3', './lib/User.ts:3', './lib']) {
+      assert.ok(madeFrom(line, text), text);
+    }
+    for (const text of ['/home/me/app/lib/User.ts:4', '/home/me/app/mylib/User.ts', './app/lib/User.ts']) assert.ok(!madeFrom(line, text), text);
+    assert.ok(madeFrom({ file: '../packages/api/index.ts', line: 1 }, '/repo/packages/api/index.ts:1'), 'above the folder it was started in');
+  });
 });

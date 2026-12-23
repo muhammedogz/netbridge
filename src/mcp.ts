@@ -367,7 +367,7 @@ const tools: Tool[] = [
           enum: ['fetch', 'http', 'undici', 'cache', 'replay', 'inbound'],
           description: 'cache: answered by Next.js without a request, from its cache or with the response to an equal call',
         },
-        from: { type: 'string', description: 'only calls made from this code: part of a file path, a line such as "app/page.tsx:12", or a function name' },
+        from: { type: 'string', description: 'only calls made from this code: a file path or a part of one, a line such as "app/page.tsx:12", or a function name' },
         parent: { type: 'string', description: 'only calls made while handling this inbound request id' },
         sinceSeconds: { type: 'number', description: 'only requests active in the last N seconds, or still running' },
         limit: { type: 'number', description: 'newest N matches (default 50)' },

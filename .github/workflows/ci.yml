@@ -151,7 +151,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ['3.x']
         include:
-          - os: ubuntu-latest
+          # There is no 3.8 for a newer Ubuntu.
+          - os: ubuntu-24.04
             python: '3.8'
           - os: ubuntu-latest
             python: pypy3.11

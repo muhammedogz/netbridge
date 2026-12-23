@@ -58,10 +58,10 @@ netbridge --keep-open -- node import.js   # a script: keep the UI up after it en
 
 netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node also worker threads. Their calls all go to one list.
 
-A script that sets `NODE_OPTIONS` itself, such as `NODE_OPTIONS=--max-old-space-size=8192 next dev`, keeps netbridge out, and the list stays empty. Add to the variable instead of replacing it:
+netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does. That works when npm, pnpm, Yarn, cross-env or another program on Node runs the script, because netbridge then adds its option to the new value. It can't do that in a shell file or a Makefile, nor under `bun run` and `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
 ```bash
-NODE_OPTIONS="$NODE_OPTIONS --max-old-space-size=8192" next dev
+NODE_OPTIONS="$NODE_OPTIONS --inspect" next dev
 ```
 
 ## The UI

@@ -176,6 +176,10 @@ function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls
           the app has to run under netbridge: <code>npx netbridge -- &lt;your dev command&gt;</code>
         </li>
         <li>only the server's calls show here; the browser's own are in its DevTools</li>
+        <li>
+          a shell file or Makefile that sets <code>NODE_OPTIONS</code> leaves netbridge out, unless it adds to it:{' '}
+          <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>
+        </li>
       </ul>
       <button type="button" className="linkbtn" onClick={onHelp}>
         keys and filter syntax (?)

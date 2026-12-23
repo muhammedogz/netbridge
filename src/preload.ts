@@ -29,18 +29,31 @@ if (process.env.NETBRIDGE_REQUIRE) {
   for (const name of JSON.parse(process.env.NETBRIDGE_REQUIRE) as string[]) fromProject(name);
 }
 
+/** The program that was started, wherever its name links to. */
+function mainOf(): string {
+  try {
+    return fs.realpathSync(process.argv[1]);
+  } catch {
+    return ''; // node -e, a REPL
+  }
+}
+
+const main = mainOf();
+
+/** The major versions of Next.js in the project we are in, and in the one of the program. */
+const nextVersions = [fromProject, createRequire(main || __filename)].flatMap((from) => {
+  try {
+    return [parseInt(from('next/package.json').version, 10)];
+  } catch {
+    return [];
+  }
+});
+
 /** Whether Next.js runs in here: a program of its own, or the app's server in a project that has it. */
 function runsNext(): boolean {
-  try {
-    const main = fs.realpathSync(process.argv[1]);
-    if (/[\\/]next[\\/]dist[\\/]/.test(main)) return true;
-    // A package manager or task runner may hand on only a part of the environment.
-    if (/[\\/](?:node_modules|corepack|\.yarn)[\\/]/.test(main)) return false;
-    fromProject.resolve('next/package.json');
-    return true;
-  } catch {
-    return false;
-  }
+  if (/[\\/]next[\\/]dist[\\/]/.test(main)) return true;
+  // A package manager or task runner may hand on only a part of the environment.
+  return main !== '' && !/[\\/](?:node_modules|corepack|\.yarn)[\\/]/.test(main) && nextVersions.length > 0;
 }
 
 /**
@@ -55,8 +68,7 @@ function shareOneRequire(): void {
 }
 
 try {
-  const next = runsNext();
-  if (next) shareOneRequire();
+  if (runsNext()) shareOneRequire();
   if (process.env.NETBRIDGE_PORT) {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { connect } = require('./capture/transport');
@@ -74,8 +86,9 @@ try {
     startMockSync();
     patchHttp();
     patchFetch();
+    // Tools such as ts-node load the app's server into their own process.
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    if (next) require('./capture/cached').watchNextFetch();
+    if (nextVersions.length > 0) require('./capture/cached').watchNextFetch(Math.min(...nextVersions));
     patchUndici();
     patchInbound();
     // For a person at a terminal only: a program that runs this one may read

@@ -13,8 +13,6 @@ export interface InboundContext {
   open(): void;
   /** When the response closed, then pushed forward by each call made after it. */
   idleSince?: number;
-  /** Urls of the calls that went out from under the fetch of Next.js, see cached.ts. */
-  sent?: Set<string>;
 }
 
 /**
@@ -77,8 +75,12 @@ export function currentFetch(): FetchCall | undefined {
 export interface CallAbove {
   url: string;
   stack: () => CodeLine[] | undefined;
-  /** Ours was asked, and has brought an answer. */
-  answered: boolean;
+  /** Next.js has asked for the answer below, and that call is over. */
+  passed?: boolean;
+  /** It is in the list: as a call of ours, or as one that the cache answered. */
+  recorded?: boolean;
+  /** Next.js has its answer in the cache now. */
+  kept?: boolean;
   /** The call this one was made during, such as by a cache that is kept behind an API. */
   during?: CallAbove;
 }
@@ -86,30 +88,24 @@ export interface CallAbove {
 const above = new AsyncLocalStorage<CallAbove>();
 
 export function newCallAbove(url: string, stack: CallAbove['stack']): CallAbove {
-  return { url, stack, answered: false, during: above.getStore() };
+  return { url, stack, during: above.getStore() };
 }
 
 export function runAbove<T>(call: CallAbove, fn: () => T): T {
   return above.run(call, fn);
 }
 
-/** The calls above that ours is asked for `url` by, the closest first: more than one when Next.js is wrapped twice. */
+/** The calls above that `url` is asked for by, the closest first: more than one when Next.js is wrapped twice. */
 export function callsAbove(url: string): CallAbove[] {
   const calls: CallAbove[] = [];
   for (let call = above.getStore(); call; call = call.during) if (call.url === url) calls.push(call);
   return calls;
 }
 
-/** Ours has an answer for these. Next.js may give it to an equal call of the same render as well. */
-export function answered(calls: CallAbove[]): void {
-  const ctx = inbound.getStore();
+/** What these asked for is over. `recorded`: with an answer, and an entry in the list. */
+export function cameBack(calls: CallAbove[], recorded: boolean): void {
   for (const call of calls) {
-    call.answered = true;
-    if (ctx) (ctx.sent ??= new Set()).add(call.url);
+    call.passed = true;
+    call.recorded ||= recorded;
   }
-}
-
-/** Whether a call to `url` went out for the inbound request being handled. */
-export function wentOut(url: string): boolean {
-  return inbound.getStore()?.sent?.has(url) ?? false;
 }

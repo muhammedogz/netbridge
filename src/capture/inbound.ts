@@ -12,6 +12,7 @@ import type { EventEmitter } from 'events';
 import type * as httpType from 'http';
 import type * as netType from 'net';
 import { tokensInHeaders } from '../protocol';
+import { lookAtFetch } from './cached';
 import { now } from './clock';
 import { type InboundContext, runInbound } from './context';
 import { serverAction } from './next';
@@ -213,6 +214,7 @@ export function patchInbound(): void {
     if (REQUEST_EVENTS.has(event)) {
       let ctx: InboundContext | undefined;
       try {
+        lookAtFetch();
         ctx = contextOf(args[0], args[1]);
       } catch {
         /* never break the host app */

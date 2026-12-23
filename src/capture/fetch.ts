@@ -15,7 +15,7 @@ import { mockAction, processEnded, tokensInHeaders } from '../protocol';
 import type { Hop, MockResponse, MockRule, NetbridgeEvent } from '../protocol';
 import { callSite } from './callsite';
 import { cancelLater, later, now } from './clock';
-import { type FetchCall, answered, callsAbove, currentParent, outsideFetch, runInFetch } from './context';
+import { type FetchCall, callsAbove, cameBack, currentParent, outsideFetch, runInFetch } from './context';
 import { mockFor, mocksReady } from './mocks';
 import {
   BodyCollector,
@@ -325,8 +325,11 @@ type Identity = Pick<Response, 'type' | 'url' | 'redirected' | 'status' | 'ok' |
 function identify(response: Response, as: Partial<Identity>): Response {
   for (const [key, value] of Object.entries(as)) Object.defineProperty(response, key, { value, configurable: true });
   const { clone } = response;
+  const { type, headers } = as;
+  // Those of a response that was sent can't be changed. A clone of any other one has its own.
+  const own = () => (type === 'default' && headers ? { headers: new (headers.constructor as typeof Headers)(headers) } : {});
   Object.defineProperty(response, 'clone', {
-    value: () => identify(clone.call(response), as),
+    value: () => identify(clone.call(response), { ...as, ...own() }),
     configurable: true,
     writable: true,
   });
@@ -513,20 +516,25 @@ async function capture(call: Outgoing): Promise<Response> {
   const { url, method } = call.request;
   const outer = callsAbove(url);
   const stack = outer[0]?.stack ?? callSite();
-  // Only the first calls of a process wait here, for the mock rules.
-  const sync = mocksReady();
-  if (sync) await sync;
+  let recorded = false;
+  try {
+    // Only the first calls of a process wait here, for the mock rules.
+    const sync = mocksReady();
+    if (sync) await sync;
 
-  const rule = mockFor(method, url);
-  const parentId = currentParent();
-  const marked: FetchCall = { hops: [] };
-  const send = () => runInFetch(marked, call.send);
-  const start = now();
-  const answer = rule ? applyRule(rule, call, send) : send();
-  const facts = { parentId, mocked: rule?.id, mockAction: rule && mockAction(rule), stack: stack() };
-  const response = await record(call, answer, start, facts, marked.hops);
-  answered(outer);
-  return response;
+    const rule = mockFor(method, url);
+    const parentId = currentParent();
+    const marked: FetchCall = { hops: [] };
+    const send = () => runInFetch(marked, call.send);
+    const start = now();
+    const answer = rule ? applyRule(rule, call, send) : send();
+    const facts = { parentId, mocked: rule?.id, mockAction: rule && mockAction(rule), stack: stack() };
+    const response = await record(call, answer, start, facts, marked.hops);
+    recorded = true;
+    return response;
+  } finally {
+    cameBack(outer, recorded);
+  }
 }
 
 /**

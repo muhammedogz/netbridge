@@ -1,7 +1,7 @@
 {
   "name": "netbridge",
   "version": "0.9.0",
-  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP traffic (fetch, axios, ky, got) in Next.js and any Node.js, Bun or Deno app, bodies included.",
+  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP traffic (fetch, axios, ky, got) in Next.js and any Node.js, Bun, Deno or Python app, bodies included.",
   "keywords": [
     "debug",
     "devtools",
@@ -12,6 +12,7 @@
     "nextjs",
     "bun",
     "deno",
+    "python",
     "fetch",
     "axios",
     "server-side",

@@ -19,7 +19,7 @@ npx netbridge -- next dev
 
 Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
-netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Your app can run on Node, or on [Bun or Deno](#bun-and-deno).
+netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Your app can run on Node, on [Bun or Deno](#bun-and-deno), or on [Python](#python), where it captures requests, httpx, aiohttp and urllib.
 
 ## Quick start
 
@@ -40,7 +40,7 @@ npx netbridge init        # adds "dev:netbridge": "netbridge -- <your dev comman
 npm run dev:netbridge
 ```
 
-Any command that ends up running Node, Bun or Deno works:
+Any command that ends up running Node, Bun, Deno or Python works:
 
 ```bash
 netbridge -- pnpm dev
@@ -48,6 +48,7 @@ netbridge -- node server.js
 netbridge -- npm run start:dev      # NestJS, Express, anything
 netbridge -- bun --hot server.ts
 netbridge -- deno task dev
+netbridge -- python manage.py runserver
 netbridge -- turbo run dev          # a monorepo, in Turborepo's strict env mode too
 netbridge --port 5000 -- next dev   # custom UI port
 netbridge --exclude localhost:4318 -- pnpm dev   # hide OpenTelemetry exports in the UI
@@ -56,7 +57,7 @@ netbridge --overlay -- next dev     # a netbridge bubble on your app's pages
 netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
 ```
 
-netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list.
+netbridge covers every Node, Bun, Deno and Python process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list. If one command starts your Next.js app and the Python API behind it, you see the calls of both.
 
 netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge -- bun run dev` or `netbridge -- make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
@@ -164,6 +165,33 @@ A few things are different there:
 - On Windows, a Turborepo that has Bun as its package manager needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]` in its `turbo.json`, or its apps on Bun don't show up.
 - `--overlay` adds its bubble to the pages of `node:http` servers only.
 
+## Python
+
+```bash
+netbridge -- python manage.py runserver
+netbridge -- uvicorn main:app --reload
+netbridge --keep-open -- python import.py
+```
+
+This works from Python 3.8 on, and you don't install or import anything in your Python project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
+
+netbridge captures calls made with:
+
+- `http.client` and urllib, which also covers urllib3, requests and boto3
+- httpx 0.21 or later, HTTP/2 included, which also covers the OpenAI and Anthropic SDKs
+- aiohttp
+
+It groups the calls of a server under the request they were made for. Django, Flask, FastAPI, Starlette, Quart, Litestar, aiohttp, Tornado and Sanic all work, and so does any other WSGI or ASGI app under uvicorn, gunicorn, hypercorn, waitress, gevent or Werkzeug. netbridge follows a request through `await` and into the threads and thread pools it uses.
+
+A few things don't work, or work differently:
+
+- netbridge gets into Python through `PYTHONPATH`. When npm or a tool on Python such as Pipenv, Hatch or honcho sets that variable for your app, netbridge adds its folder to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `PYTHONPATH="src:$PYTHONPATH"` there.
+- If your app itself reads `PYTHONPATH` from a `.env` file, set it on the command instead: `PYTHONPATH=src netbridge -- python manage.py runserver`. python-dotenv leaves a variable alone that already has a value.
+- `python -I`, `-E` and `-S` keep netbridge out, and so do apps packed with PyInstaller or pex.
+- Calls through C libraries don't show up, such as those of pycurl, curl_cffi and gRPC. Neither do those of niquests and of Tornado's `AsyncHTTPClient`.
+- Calls that a process pool or a Celery worker makes stand on their own, without the request that asked for them.
+- `--overlay` doesn't add its bubble to the pages of a Python server.
+
 ## Timing and streams
 
 The time of a call has two parts: waiting for the response headers, then receiving the body. The waterfall draws the wait lighter, and the tooltip of the time column gives both numbers. A long wait means a slow server. A short wait and a long body mean a big or streamed download.
@@ -214,7 +242,7 @@ The first enabled rule that matches wins. A rule looks at the method and the url
 
 Edit the file and the running app follows in about a second. netbridge tells you when a rule has a mistake in it, such as a `status` next to the `url` instead of inside `response`. At the start it stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only. **copy as a mocks file** in the rule list copies them in this format.
 
-Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch. Calls through undici's own API are captured but not mocked. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
+Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every call that netbridge captures in Python. Calls through undici's own API are captured but not mocked. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
 
 ## The bubble (`--overlay`)
 
@@ -293,7 +321,8 @@ netbridge -- next dev
    │
    ├─ starts a local collector + web UI (127.0.0.1, your machine only)
    └─ spawns your command with NODE_OPTIONS="--require netbridge/preload"
-        │  (Deno reads that too, for Bun it's BUN_INSPECT_PRELOAD)
+        │  (Deno reads that too, for Bun it's BUN_INSPECT_PRELOAD,
+        │  and for Python a folder in PYTHONPATH)
         │
         └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
            (Next.js workers included; env vars propagate where CLI flags can't)
@@ -309,6 +338,7 @@ netbridge -- next dev
 
 - The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
 - If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
+- In Python an agent does the same job. It wraps the HTTP clients and servers when your app imports them, and the collector does the rest. [docs/agents.md](https://github.com/muhammedogz/netbridge/blob/main/docs/agents.md) describes how it works, for anyone who'd like to add a language.
 - netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
 - The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.
 
@@ -415,7 +445,7 @@ A replay can differ from the original:
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - Calls over Node's `http2` module, which gRPC clients use, don't show up. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
-- netbridge can't see processes that run on something other than Node, Bun or Deno, such as curl or Python. [Bun and Deno](#bun-and-deno) have a few limits of their own.
+- netbridge can't see processes that run on something other than Node, Bun, Deno or Python, such as curl or a Go server. [Bun and Deno](#bun-and-deno) and [Python](#python) have a few limits of their own.
 
 ## Development
 
@@ -429,6 +459,8 @@ pnpm lint       # Biome
 `node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
 
 `node test/run.mjs runtimes` tests apps on Bun and Deno, and skips the one that isn't installed. `NETBRIDGE_TEST_RUNTIME=bun node test/run.mjs capture` runs the apps of another suite on Bun. For Deno, use `NETBRIDGE_TEST_RUNTIME="deno run -A"`.
+
+`node test/run.mjs python` tests apps on Python. It takes the `python3` it finds and leaves out what needs a package you don't have. `test/fixtures/python/requirements.txt` lists the packages, and `NETBRIDGE_TEST_PYTHON=path/to/python` picks another Python, one that has to have them all.
 
 ## License
 

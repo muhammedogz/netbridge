@@ -1,0 +1,111 @@
+# Agents for other languages
+
+netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. The one for Python is in [agents/python](../agents/python).
+
+This page is for people who change an agent or write a new one. It says what an agent has to do and what it sends.
+
+## What an agent does
+
+1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own.
+2. It wraps the HTTP clients of the language.
+3. It knows which request the app's server is handling when a call is made.
+4. It applies the mock rules.
+
+The app must not notice. An agent never raises an error into the app, never waits long for the collector and never keeps a process alive. When the collector is gone, calls go out as if there were no netbridge.
+
+An agent reports what it sees, as it happens. The collector does everything else: it hides credentials, decodes tokens, decompresses bodies, finds their charset, takes the times, shortens the paths of files and puts each call under its request. So an agent stays small, and all languages get the same.
+
+## The connection
+
+A process opens one connection to the collector, no later than for its first call, and keeps it until it ends:
+
+```
+POST /ingest HTTP/1.1
+host: 127.0.0.1:4499
+content-type: application/x-ndjson
+x-netbridge-token: <NETBRIDGE_TOKEN>
+x-netbridge-live: 1
+x-netbridge-agent: python
+transfer-encoding: chunked
+```
+
+`x-netbridge-agent` says that agent messages follow, and `x-netbridge-live` that this request lasts as long as the process does. Once it closes, the collector ends the calls that are still open. A forked process needs a connection of its own.
+
+The answer comes at once, with status 200 and a body that never ends. Its first line is the list of mock rules, a JSON array. Whenever the rules change, the whole list comes again as another line.
+
+These variables are set in every process:
+
+| Variable | |
+|---|---|
+| `NETBRIDGE_PORT` | the collector's port on 127.0.0.1. Without it an agent does nothing |
+| `NETBRIDGE_TOKEN` | the token for the header above |
+| `NETBRIDGE_BODY_LIMIT` | how many bytes of each body to send |
+| `NETBRIDGE_QUIET` | `1`: don't print the `capturing HTTP in pid …` line. Without it, print that line only if stderr is a terminal |
+| `NETBRIDGE_DEBUG` | print errors of the agent, for the people who work on it |
+
+## Messages
+
+A message is one line of JSON. This is a call from its start to its end:
+
+```json
+{"id":"4711-1","phase":"start","ts":1798000000000.0,"pid":4711,"method":"POST","url":"https://api.example.com/orders","headers":[["content-type","application/json"]],"body":"eyJxdHkiOjJ9","stack":[{"file":"/app/shop/api.py","line":12,"name":"post"},{"file":"/app/shop/views.py","line":40,"name":"checkout"}],"parentId":"4711-0"}
+{"id":"4711-1","phase":"response","ts":1798000000120.5,"status":201,"statusText":"Created","headers":[["content-type","application/json"]]}
+{"id":"4711-1","phase":"body","ts":1798000000121.0,"body":"eyJpZCI6Nzd9"}
+{"id":"4711-1","phase":"end","ts":1798000000121.2}
+```
+
+Every message has these three:
+
+| Field | |
+|---|---|
+| `id` | the call's, made up by the agent. No other process may have the same |
+| `phase` | what happened: `start`, `request`, `response`, `body`, `end` or `error` |
+| `ts` | when it happened, in milliseconds since 1970. Take the time between two messages of a call from a clock that never jumps |
+
+**`start`**: the call goes out.
+
+| Field | |
+|---|---|
+| `pid`, `method`, `url` | |
+| `headers` | a list of names and values, with what the client adds by itself. A name can be in there more than once |
+| `body` | the first piece of the body in base64, if there is one already |
+| `stack` | the lines of the app that led to the call, the innermost first, at most five. Each has the full path of its `file`, the `line` and the `name` of the function. Leave out the client's own code. If no line is the app's, name that of the package that made the call |
+| `parentId` | the `id` of the inbound request the app was handling |
+| `mocked`, `mockAction` | the `id` of the mock rule that applied, and what it did: `response`, `fail` or `delay` |
+| `source` | `inbound` for a request that the app's own server got |
+
+**`request`**: there is more to the request. `body` has the next piece. `headers` and `url` replace what `start` had.
+
+**`response`**: the status and the headers are in. It has `status`, `statusText` and `headers`. A client that hands out bodies only after it decompressed them sets `decoded` to `true`. All others send bodies as they came over the wire.
+
+**`body`**: the next piece of the response body, in `body`.
+
+**`end`**: the app has the whole response. `cancelled` is `true` if it stopped reading before the end. The message can also have what `response` and `body` have.
+
+**`error`**: the call failed, with the reason in `error`, for example `ConnectionRefusedError: [Errno 111] Connection refused`.
+
+Of a body that is longer than `NETBRIDGE_BODY_LIMIT` an agent sends the first part and counts the rest: `size` is the number of bytes that a piece had, if there were more than `body` has.
+
+## Inbound requests
+
+A request that the app's server got is told like a call, with `"source":"inbound"`. Its bodies aren't needed. Send all of them. The collector shows a request only once a call names it as its `parentId`, so page assets and health checks stay out of the list. A call that starts more than two seconds after both the response and the last call of the request doesn't count toward it.
+
+When the server starts to listen, one more message says on which port, so that the browser extension finds the right netbridge:
+
+```json
+{"kind":"listen","pid":4711,"port":8000}
+```
+
+## Mock rules
+
+The README describes [the fields of a rule](../README.md#mocking-backends). In the list each rule also has an `id`, `enabled`, and a `method` in upper case that is empty for any. The first enabled rule that matches applies. `mockMatches()` in [src/protocol.ts](../src/protocol.ts) says how to compare.
+
+- `delayMs`: wait before the call goes out.
+- `fail`: fail with the error of a refused connection, with this text in it.
+- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend.
+
+What the app sees, such as the url of the response, is still that of the real backend.
+
+## Tests
+
+[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/python.test.mjs](../test/python.test.mjs) runs apps on Python with and without netbridge and compares what they get to see, has every function of the agent fail in turn, and checks how a process ends. An agent for another language needs the same.

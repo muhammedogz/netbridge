@@ -12,7 +12,7 @@ npx netbridge -- next dev
 ```
 
 ```
-  netbridge v0.7.0  UI  →  http://localhost:4499
+  netbridge v0.8.0  UI  →  http://localhost:4499
 ```
 
 ![A product page and the seven backend calls it made: three steps that waited for each other, one call made twice from two files, one answered from the cache](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)

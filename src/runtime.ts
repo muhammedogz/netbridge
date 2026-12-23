@@ -7,7 +7,7 @@ import * as path from 'path';
 
 /** What Deno wants to be asked about, before it is done. Without a host or a path: about all of them. */
 interface Permission {
-  name: 'net' | 'read' | 'env';
+  name: 'net' | 'read' | 'env' | 'run';
   /** `127.0.0.1:4499` */
   host?: string;
   path?: string;

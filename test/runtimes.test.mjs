@@ -13,7 +13,7 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import ts from 'typescript';
-import { CLI, end, FIXTURES, runCli, settled, waitFor } from './helpers.mjs';
+import { CLI, end, FIXTURES, ROOT, runCli, settled, waitFor } from './helpers.mjs';
 import { startOddOrigin } from './odd-origin.mjs';
 
 // Cases that older versions never finish or end differently each time, with
@@ -50,8 +50,8 @@ function project(files) {
 }
 
 /** Start a command without netbridge. */
-function start(command, env) {
-  const child = spawn(command[0], command.slice(1), { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+function start(command, env, cwd) {
+  const child = spawn(command[0], command.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   const run = { child, output: '', ended: new Promise((resolve) => child.on('close', resolve)) };
   child.stdout.on('data', (c) => (run.output += c));
   child.stderr.on('data', (c) => (run.output += c));
@@ -216,6 +216,37 @@ for (const [name, { command, flawedBefore, mapsSince }] of Object.entries(RUNTIM
       assert.equal(calls.mocked.status, 203);
     });
 
+    // Deno connects to netbridge once the app runs, so the rules are on their way at its first call.
+    it('gets one for its first call, however long it took to get to that', async () => {
+      const dir = project({
+        'main.mjs': `
+          const end = Date.now() + 600;
+          while (Date.now() < end);
+          const res = await fetch(process.env.TARGET_ORIGIN + '/json?case=late');
+          console.log('[app]', res.status, await res.text());
+          process.exit();`,
+        'start.cjs': `
+          const [command, ...args] = process.argv.slice(2);
+          const timer = setInterval(() => {
+            if (!require('fs').existsSync('go')) return;
+            clearInterval(timer);
+            require('child_process').spawn(command, args, { stdio: 'inherit' });
+          }, 20);`,
+      });
+      const options = { args: ['--keep-open'], cwd: dir, env: { TARGET_ORIGIN: origin.url } };
+      const nb = await runCli({ command: [process.execPath, 'start.cjs', ...command, 'main.mjs'], ...options });
+      try {
+        const rule = JSON.stringify({ url: '/json', response: { status: 203, body: 'from a rule' } });
+        await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rule });
+        fs.writeFileSync(path.join(dir, 'go'), '');
+        const list = await nb.waitForRequests((l) => l.length > 0 && l.every(settled), `the mocked call\n${nb.output}`);
+        assert.deepEqual(list.map((e) => e.status), [203]);
+        assert.match(nb.output, /^\[app\] 203 from a rule$/m);
+      } finally {
+        await nb.stop();
+      }
+    });
+
     it('ends once it has nothing left to do', async () => {
       const dir = project({ 'main.mjs': "console.log('[app]', await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=only')).text());" });
       const { calls, output } = await callsOf([...command, 'main.mjs'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 1);
@@ -328,6 +359,104 @@ export async function load(name: string): Promise<Stock> {
         }
       });
 
+      it('can have workers, which see what they see without netbridge', async () => {
+        const dir = project({
+          'own.cjs': 'globalThis.loaded = (globalThis.loaded ?? 0) + 1;',
+          'look.mjs': `
+            console.log('[app] look', process.env.CHANGED, process.env.A, process.argv.slice(2).join());
+            // Windows finds a variable by its name in any case, but not in a worker with options.
+            if (!process.env.CHANGED) {
+              const before = [typeof process.env.PATH, typeof process.env.path, 'path' in process.env];
+              process.env.path = 'new';
+              console.log('[app] PATH', ...before, process.env.PATH === 'new', Object.keys(process.env).filter((name) => /^path$/i.test(name)).length);
+            }`,
+          'job.mjs': `
+            const [name, inner] = process.argv.slice(2);
+            await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + name)).text();
+            console.log('[app]', name, 'loaded', globalThis.loaded ?? 0, Worker.name, Bun.isMainThread);
+            if (inner) new Worker(new URL(import.meta.url), { argv: [inner] });`,
+          'main.mjs': `
+            import threads, { Worker as Thread } from 'node:worker_threads';
+            const job = new URL('./job.mjs', import.meta.url);
+            const ended = (worker) => new Promise((resolve) => (worker.on ? worker.on('exit', resolve) : worker.addEventListener('close', resolve)));
+            class Mine extends Thread {}
+            const options = Object.freeze({ argv: ['thread'] });
+            process.env.CHANGED = 'after the start';
+            await ended(new Worker(job, { argv: ['web', 'inner'] }));
+            await ended(new Thread(job, options));
+            await ended(new Worker(job, { argv: ['own'], preload: './own.cjs' }));
+            const mine = new Mine(job, { argv: ['mine'], preload: ['./own.cjs'] });
+            console.log('[app]', mine instanceof Mine, mine instanceof Thread, mine.constructor === Mine, threads.Worker === Thread);
+            await ended(mine);
+            for (const Any of [Worker, Thread]) {
+              console.log('[app]', Any.name, Any.length, Any.prototype.constructor === Any, Object.keys(Any.prototype).includes('constructor'));
+              // One without options gets other variables than one with some, and options may come from anywhere.
+              class Options {
+                #argv = ['getter'];
+                get argv() { return this.#argv; }
+              }
+              for (const args of [[], [undefined], [{}], [{ env: { A: '1' } }], [new Options()], [Object.create({ argv: ['inherited'] })]]) {
+                await ended(new Any(new URL('./look.mjs', import.meta.url), ...args));
+              }
+              for (const args of [[], [undefined], [5]]) {
+                try {
+                  new Any(...args);
+                } catch (err) {
+                  console.log('[app]', err.name, err.message);
+                }
+              }
+            }`,
+        });
+        const alone = start(['bun', 'main.mjs'], { TARGET_ORIGIN: origin.url }, dir);
+        const under = await callsOf(['bun', 'main.mjs'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 5);
+        await alone.ended;
+        // The one in a worker may be done before or after the next one.
+        const said = (output) => output.match(/^\[app\] .*$/gm).sort();
+        assert.deepEqual(said(under.output), said(alone.output));
+        assert.equal(said(under.output).length, 30, under.output);
+        const names = ['inner', 'mine', 'own', 'thread', 'web'];
+        assert.deepEqual(Object.keys(under.calls).sort(), names);
+        assert.deepEqual(names.map((call) => places(under.calls[call])[0]), names.map(() => 'job.mjs:3'));
+      });
+
+      it('is captured in a script that gives NODE_OPTIONS a value of its own', { skip: process.platform === 'win32' }, async () => {
+        // Only two of its variables may have a folder of netbridge's in them.
+        const app = `
+          const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(path.join(ROOT, 'dist'))}));
+          console.log('[app]', process.argv[2], require('http').maxHeaderSize, odd.sort().join());
+          fetch(process.env.TARGET_ORIGIN + '/plain?case=' + process.argv[2]).then((res) => res.text());`;
+        const own = 'NODE_OPTIONS=--max-http-header-size=20000';
+        const scripts = { dev: `${own} node app.cjs node && ${own} bun app.cjs bun` };
+        const dir = project({ 'app.cjs': app, 'package.json': JSON.stringify({ private: true, scripts }) });
+        const { calls, output } = await callsOf(['bun', 'run', 'dev'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 2);
+        assert.deepEqual(Object.keys(calls).sort(), ['bun', 'node'], output);
+        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,NODE_OPTIONS$/m);
+        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD$/m);
+      });
+
+      // Which knows the PATH and NODE_OPTIONS, but not the variable for Bun.
+      it('is captured where Turborepo starts it', async () => {
+        const app = {
+          'main.mjs': "await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + process.argv[2])).text();",
+          'node_modules/turbo/bin/turbo': `
+            const known = ['NODE_OPTIONS', 'PATH', 'Path', 'SystemRoot', 'TARGET_ORIGIN'];
+            const env = Object.fromEntries(known.filter((name) => name in process.env).map((name) => [name, process.env[name]]));
+            const [command, ...args] = process.argv.slice(2);
+            require('child_process').spawn(command, args, { env, stdio: 'inherit' });`,
+        };
+        const calls = async (files, count, ...task) => {
+          const dir = project({ ...app, ...files });
+          const turbo = path.join(dir, 'node_modules', 'turbo', 'bin', 'turbo');
+          return Object.keys((await callsOf([process.execPath, turbo, ...task], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, count)).calls).sort();
+        };
+        const npm = "require('child_process').spawn('bun', ['main.mjs', 'npm'], { stdio: 'inherit' });";
+        assert.deepEqual(await calls({ 'npm.cjs': npm }, 1, process.execPath, 'npm.cjs'), ['npm']);
+        // Bun as the package manager. On Windows that takes a setting of Turborepo's.
+        if (process.platform === 'win32') return;
+        const scripts = { dev: 'bun main.mjs bun && NODE_OPTIONS=--no-warnings bun main.mjs own' };
+        assert.deepEqual(await calls({ 'package.json': JSON.stringify({ private: true, scripts }), 'bun.lock': '' }, 2, 'bun', 'run', 'dev'), ['bun', 'own']);
+      });
+
       it('can be a server that is the default export, with a list of routes of its own', async () => {
         const dir = project({
           'app.mjs': `
@@ -387,6 +516,25 @@ export async function load(name: string): Promise<Stock> {
       });
 
       // Next.js reads NODE_OPTIONS, writes them anew for the server it starts, and puts a `=` where Deno wants a space.
+      it('may be kept from the PATH, and from most programs', async () => {
+        const dir = project({
+          'main.mjs': `
+            await (await fetch('${origin.url}/plain?case=' + Deno.args[0])).text();
+            if (Deno.args[0] === 'node') {
+              const { stdout } = await new Deno.Command('node', { args: ['-p', '6 * 7'] }).output();
+              console.log('[app]', new TextDecoder().decode(stdout));
+            }`,
+        });
+        const allow = ['deno', 'run', '--no-prompt', '--allow-net', '--allow-read', '--allow-env'];
+        const { calls } = await callsOf([...allow, '--deny-env=PATH,NODE', 'main.mjs', 'env'], { cwd: dir }, 1);
+        assert.equal(calls.env.resBody, 'plain text');
+        // Deno looks for this one at the start, and it has to be the same one later on.
+        const words = [...allow, '--allow-run=node', 'main.mjs', 'node'];
+        fs.writeFileSync(path.join(dir, 'dev.sh'), `#!/bin/sh\n# leaves NODE_OPTIONS alone\n${words.join(' ')}\n`, { mode: 0o755 });
+        const { output } = await callsOf(process.platform === 'win32' ? words : ['./dev.sh'], { cwd: dir }, 1);
+        assert.match(output, /^\[app\] 42$/m);
+      });
+
       it('can be the dev server of Next.js', async () => {
         const dir = project({
           'node_modules/next/package.json': '{"name":"next","version":"16.5.3"}',

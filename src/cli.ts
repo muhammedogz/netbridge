@@ -23,6 +23,7 @@ import { keepInChildren } from './children';
 import { startCollector } from './collector';
 import { parseAllowedHosts } from './collector/guard';
 import { MockStore } from './collector/mocks';
+import { pathForCommand } from './front';
 import { isPreload, preloadPath } from './handover';
 import { detectProject, runInit, runScriptCommand } from './init';
 import { parseBytes } from './limits';
@@ -364,8 +365,9 @@ async function main(): Promise<void> {
     cwd: process.cwd(),
   });
   const { preload, env } = captureEnv(options, collector.port, token);
-  // For a command that is a script and sets NODE_OPTIONS in there.
+  // For a command that is a script and sets NODE_OPTIONS in there, and for one that runs such scripts.
   keepInChildren(preload);
+  if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
 
   // On stderr: what the command prints may be piped into something else.
   if (shellCommand) say(`\n  running: ${shellCommand}`);

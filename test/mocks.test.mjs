@@ -321,3 +321,26 @@ describe('a rule that delays, and a caller that gives up', () => {
     });
   });
 });
+
+describe('a rule made before a process starts', () => {
+  it('is there for its first call, however long the process takes to get to that', async () => {
+    const origin = await startOrigin();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-late-'));
+    const go = path.join(dir, 'go');
+    const busy = 'const end = Date.now() + 600; while (Date.now() < end);';
+    const app = `${busy} fetch(process.env.TARGET_ORIGIN + '/json').then(async (res) => console.log('[app] ' + res.status + ' ' + (await res.text())))`;
+    const start = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(app)}], { stdio: 'inherit' })`;
+    const wait = `const timer = setInterval(() => { if (require('fs').existsSync(${JSON.stringify(go)})) { clearInterval(timer); ${start}; } }, 20)`;
+    const nb = await runCli({ command: [process.execPath, '-e', wait], env: { TARGET_ORIGIN: origin.url } });
+    try {
+      await fetch(`${nb.base}/api/mocks`, json({ url: '/json', response: { status: 203, body: 'from a rule' } }));
+      fs.writeFileSync(go, '');
+      await nb.exited;
+      assert.match(nb.output, /^\[app\] 203 from a rule$/m);
+    } finally {
+      await nb.stop();
+      await origin.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  });
+});

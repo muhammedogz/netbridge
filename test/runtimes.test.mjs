@@ -216,6 +216,37 @@ for (const [name, { command, flawedBefore, mapsSince }] of Object.entries(RUNTIM
       assert.equal(calls.mocked.status, 203);
     });
 
+    // Deno connects to netbridge once the app runs, so the rules are on their way at its first call.
+    it('gets one for its first call, however long it took to get to that', async () => {
+      const dir = project({
+        'main.mjs': `
+          const end = Date.now() + 600;
+          while (Date.now() < end);
+          const res = await fetch(process.env.TARGET_ORIGIN + '/json?case=late');
+          console.log('[app]', res.status, await res.text());
+          process.exit();`,
+        'start.cjs': `
+          const [command, ...args] = process.argv.slice(2);
+          const timer = setInterval(() => {
+            if (!require('fs').existsSync('go')) return;
+            clearInterval(timer);
+            require('child_process').spawn(command, args, { stdio: 'inherit' });
+          }, 20);`,
+      });
+      const options = { args: ['--keep-open'], cwd: dir, env: { TARGET_ORIGIN: origin.url } };
+      const nb = await runCli({ command: [process.execPath, 'start.cjs', ...command, 'main.mjs'], ...options });
+      try {
+        const rule = JSON.stringify({ url: '/json', response: { status: 203, body: 'from a rule' } });
+        await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: rule });
+        fs.writeFileSync(path.join(dir, 'go'), '');
+        const list = await nb.waitForRequests((l) => l.length > 0 && l.every(settled), `the mocked call\n${nb.output}`);
+        assert.deepEqual(list.map((e) => e.status), [203]);
+        assert.match(nb.output, /^\[app\] 203 from a rule$/m);
+      } finally {
+        await nb.stop();
+      }
+    });
+
     it('ends once it has nothing left to do', async () => {
       const dir = project({ 'main.mjs': "console.log('[app]', await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=only')).text());" });
       const { calls, output } = await callsOf([...command, 'main.mjs'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 1);

@@ -15,45 +15,51 @@ import { findMock, normalizeMockRules } from '../protocol';
 import type { MockRule } from '../protocol';
 import { atStart, inBackground, mayUse } from '../runtime';
 import { setting } from '../settings';
-import { cancelLater, later, now } from './clock';
+import { cancelLater, later } from './clock';
 import { config } from './shared';
 
 let rules: MockRule[] = [];
 let synced = false;
-let onSync: (() => void)[] = [];
-/** How long a process's first calls wait for the rules at most. */
-const SYNC_WAIT_MS = 300;
-const syncDeadline = now() + SYNC_WAIT_MS;
+/** The calls that wait for the rules, and the timer that ends their wait. */
+let waiting: (() => void)[] = [];
+let patience: NodeJS.Timeout | undefined;
+/**
+ * How long a process's first calls wait for the rules at most. Counted in
+ * steps, so that a stretch in which the app is busy, and nothing can arrive,
+ * uses up one of them only.
+ */
+const WAIT_STEPS = 10;
+const WAIT_STEP_MS = 30;
 
 function setRules(next: unknown): void {
   if (Array.isArray(next)) rules = next as MockRule[];
-  if (!synced) {
-    synced = true;
-    for (const resolve of onSync) resolve();
-    onSync = [];
-  }
+  synced = true;
+  cancelLater(patience);
+  for (const resolve of waiting) resolve();
+  waiting = [];
 }
 
 export function mockFor(method: string, url: string): MockRule | undefined {
   return rules.length === 0 ? undefined : findMock(rules, method, url);
 }
 
+/** Go on without the rules when the collector doesn't answer. */
+function giveUpAfter(steps: number): void {
+  // A regular (ref'd) timer: the caller's fetch is pending, so the process must not exit.
+  patience = later(() => (steps > 1 ? giveUpAfter(steps - 1) : setRules(undefined)), WAIT_STEP_MS);
+}
+
 /**
  * Until the first sync: a promise that resolves once the rules arrived, or
  * shortly after when the collector doesn't answer. The fetch wrapper waits on
- * it so a process's first calls see the rules too. Its timer is a regular
- * (ref'd) one: the caller's fetch is pending, so the process must not exit.
- * After the first sync: undefined, so the wrapper doesn't wait at all.
+ * it so a process's first calls see the rules too, however long the app took
+ * to get to them. After the first sync: undefined, so the wrapper doesn't
+ * wait at all.
  */
 export function mocksReady(): Promise<void> | undefined {
   if (synced) return undefined;
-  return new Promise((resolve) => {
-    const t = later(resolve, Math.max(0, syncDeadline - now()));
-    onSync.push(() => {
-      cancelLater(t);
-      resolve();
-    });
-  });
+  if (waiting.length === 0) giveUpAfter(WAIT_STEPS);
+  return new Promise((resolve) => waiting.push(resolve));
 }
 
 // In HTTP 1.0 the answer is the plain lines, without the length of each piece in between.
@@ -125,7 +131,5 @@ export function startMockSync(): void {
       /* the collector reports a bad file; the stream still syncs */
     }
   }
-  const t = later(() => setRules(undefined), SYNC_WAIT_MS);
-  t.unref?.();
   atStart(connect);
 }

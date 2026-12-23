@@ -12,7 +12,7 @@ export interface Tree {
   children: Map<string, CapturedRequest[]>;
   /** Call id → the equal calls that went out under the same parent, itself included (≥ 2). */
   repeats: Map<string, CapturedRequest[]>;
-  /** Lines of code that several others lead to, such as in the app's own wrapper around fetch. */
+  /** Functions that are called from several places, such as the app's own wrapper around fetch. */
   helpers: ReadonlySet<string>;
 }
 
@@ -28,25 +28,44 @@ function cachedKey(r: CapturedRequest): string {
   return key;
 }
 
-// The same goes for the lines of code, which never change once they are known.
-const places = new WeakMap<CodeLine[], string[]>();
+/** A line of code, and the function it is in, which stays the same when an edit moves the line. */
+interface Level {
+  place: string;
+  fn: string;
+}
 
-function placesOf(stack: CodeLine[]): string[] {
-  let known = places.get(stack);
-  if (!known) places.set(stack, (known = stack.map((line) => codePlace(line))));
+// The same goes for the lines of code, which never change once they are known.
+const levels = new WeakMap<CodeLine[], Level[]>();
+
+function levelsOf(stack: CodeLine[]): Level[] {
+  let known = levels.get(stack);
+  if (!known) {
+    known = stack.map((line) => {
+      const place = codePlace(line);
+      return { place, fn: line.name ? `${line.file} ${line.name}` : place };
+    });
+    levels.set(stack, known);
+  }
   return known;
 }
 
 function findHelpers(requests: readonly CapturedRequest[]): Set<string> {
-  const callers = new Map<string, string>();
+  /** Function → the one that calls it, and the line that does so in each inbound request. */
+  const callers = new Map<string, { fn: string; places: Map<string, string> }>();
   const helpers = new Set<string>();
-  for (const { stack } of requests) {
+  for (const { stack, parentId = '' } of requests) {
     if (!stack) continue;
-    const at = placesOf(stack);
+    const at = levelsOf(stack);
     for (let i = 0; i < at.length - 1; i++) {
-      const caller = callers.get(at[i]);
-      if (caller === undefined) callers.set(at[i], at[i + 1]);
-      else if (caller !== at[i + 1]) helpers.add(at[i]);
+      const { fn } = at[i];
+      if (helpers.has(fn)) continue;
+      const by = at[i + 1];
+      const known = callers.get(fn);
+      const place = known?.places.get(parentId);
+      if (!known) callers.set(fn, { fn: by.fn, places: new Map([[parentId, by.place]]) });
+      // Another line of the same function is the same one after an edit, unless both ran in one request.
+      else if (known.fn !== by.fn || (place !== undefined && place !== by.place)) helpers.add(fn);
+      else known.places.set(parentId, by.place);
     }
   }
   return helpers;
@@ -54,12 +73,12 @@ function findHelpers(requests: readonly CapturedRequest[]): Set<string> {
 
 /**
  * The line of code to show for a call where there is room for one: the closest
- * to it that is no helper. Every call of an app can be made by the same line
- * of its API client, and that one would tell nothing.
+ * to it that is not in a helper. Every call of an app can be made by the same
+ * line of its API client, and that one would tell nothing.
  */
 export function madeAt({ stack }: CapturedRequest, tree: Tree): CodeLine | undefined {
   if (!stack) return undefined;
-  const at = placesOf(stack).findIndex((place) => !tree.helpers.has(place));
+  const at = levelsOf(stack).findIndex(({ fn }) => !tree.helpers.has(fn));
   return stack[at < 0 ? stack.length - 1 : at];
 }
 

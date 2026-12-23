@@ -49,6 +49,45 @@ function mapOfScript(script: string): SourceMap | undefined {
   return sizeOf(file) > MAX_MAP_BYTES ? undefined : parse(fs.readFileSync(file, 'utf8'), file);
 }
 
+/** Maps that were read, or couldn't be. */
+type Maps<Key> = { get(key: Key): { map?: SourceMap } | undefined; set(key: Key, read: { map?: SourceMap }): unknown };
+
+/** The map in there, which is read the first time it is asked for. */
+function remembered<Key>(maps: Maps<Key>, key: Key, read: () => SourceMap | undefined): SourceMap | undefined {
+  let known = maps.get(key);
+  if (!known) {
+    known = {};
+    maps.set(key, known);
+    try {
+      known.map = read();
+    } catch {
+      /* one that makes no sense: the code is shown as it runs */
+    }
+  }
+  return known.map;
+}
+
+/** By the module that Node makes of a script: another one when it is loaded again. */
+const ofScripts = new WeakMap<object, { map?: SourceMap }>();
+/** There is none for what was imported, only a new name each time: `build.js?t=1`, `build.js?t=2`, … */
+const ofImports = new Map<string, Map<string, { map?: SourceMap }>>();
+/** Versions of a script to keep the map of. */
+const MAX_IMPORTS = 3;
+
+function mapOfFile(name: string, script: string): SourceMap | undefined {
+  const read = () => mapOfScript(script);
+  const loaded = require.cache[script];
+  if (loaded) return remembered(ofScripts, loaded, read);
+  let imports = ofImports.get(script);
+  if (!imports) ofImports.set(script, (imports = new Map()));
+  if (!imports.has(name)) {
+    // Its entry stays: the file has other lines by now, and must not be read for it again.
+    const oldest = [...imports.values()][imports.size - MAX_IMPORTS];
+    if (oldest) oldest.map = undefined;
+  }
+  return remembered(imports, name, read);
+}
+
 // ---------------------------------------------------------------------------
 // Next.js 13 and 14 have webpack write each module as a string for eval(),
 // with its map in a comment at the end. A module can be in the bundles of
@@ -56,16 +95,40 @@ function mapOfScript(script: string): SourceMap | undefined {
 // when the module changes. So it is looked up in the bundle loaded last.
 // ---------------------------------------------------------------------------
 
+/** Such a file takes megabytes, and one call leads through several of its modules. */
 interface Bundle {
   file: string;
   mtimeMs: number;
-  /** The app's modules in it, by the name their code goes by. */
-  modules: string[];
+  /** The first and the last byte of the map of each module, by the name that its code goes by. */
+  places: Map<string, [number, number]>;
+  maps: Map<string, { map?: SourceMap }>;
 }
 
-const NEXT_BUNDLE = /[\\/]\.next[\\/]server[\\/].*\.js$/;
-const MODULE = /\\n\/\/# sourceURL=(webpack-internal:\/\/\/[^"\\]+)\\n/g;
-const bundles = new Map<string, Bundle>();
+const MODULE_END = /\\n\/\/# sourceURL=(webpack-internal:\/\/\/[^"\\]+)\\n/g;
+const MAP_START = ';base64,';
+
+function readBundle(file: string): Bundle {
+  const places: Bundle['places'] = new Map();
+  const bundle = { file, mtimeMs: 0, places, maps: new Map() };
+  try {
+    bundle.mtimeMs = fs.statSync(file).mtimeMs;
+    // This way it has one character for each byte.
+    const text = fs.readFileSync(file, 'latin1');
+    let last = 0;
+    for (const { 0: whole, 1: name, index } of text.matchAll(MODULE_END)) {
+      if (!name.includes('/node_modules/')) {
+        const start = text.lastIndexOf(MAP_START, index) + MAP_START.length;
+        if (start > last) places.set(Buffer.from(name, 'latin1').toString(), [start, index]);
+      }
+      last = index + whole.length;
+    }
+  } catch {
+    /* gone since it was loaded */
+  }
+  return bundle;
+}
+
+const bundles = new WeakMap<object, Bundle>();
 /** The bundle to look in for a module. */
 const homes = new Map<string, Bundle>();
 /** How long to go by the last look at the bundles: a page takes longer to compile. */
@@ -73,33 +136,36 @@ const LOOK_AGAIN_MS = 200;
 let lookedAt = 0;
 
 function lookAtBundles(): void {
-  // In the order they were loaded: one that changed is loaded again.
-  for (const file of Object.keys(require.cache)) {
-    if (!NEXT_BUNDLE.test(file)) continue;
-    const { mtimeMs } = fs.statSync(file);
-    let bundle = bundles.get(file);
-    if (bundle?.mtimeMs !== mtimeMs) {
-      const names = Array.from(fs.readFileSync(file, 'utf8').matchAll(MODULE), (m) => m[1]);
-      bundle = { file, mtimeMs, modules: names.filter((name) => !name.includes('/node_modules/')) };
-      bundles.set(file, bundle);
-    }
-    for (const name of bundle.modules) homes.set(name, bundle);
+  // In the order they were loaded.
+  for (const [file, loaded] of Object.entries(require.cache)) {
+    if (!loaded || !file.endsWith('.js') || /[\\/]node_modules[\\/]/.test(file)) continue;
+    let bundle = bundles.get(loaded);
+    if (!bundle) bundles.set(loaded, (bundle = readBundle(file)));
+    for (const name of bundle.places.keys()) homes.set(name, bundle);
   }
 }
 
-function homeOf(module: string): Bundle | undefined {
+function mapInBundle(module: string, { file, mtimeMs, places }: Bundle): SourceMap | undefined {
+  const [start, end] = places.get(module)!;
+  const base64 = Buffer.alloc(end - start);
+  const fd = fs.openSync(file, 'r');
+  try {
+    // One that was compiled again, but not loaded yet, has other maps in there.
+    if (fs.fstatSync(fd).mtimeMs !== mtimeMs) return undefined;
+    fs.readSync(fd, base64, 0, base64.length, start);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return parse(Buffer.from(base64.toString('latin1'), 'base64').toString(), file);
+}
+
+function mapOfModule(module: string): SourceMap | undefined {
   if (now() - lookedAt > LOOK_AGAIN_MS) {
     lookedAt = now();
     lookAtBundles();
   }
-  return homes.get(module);
-}
-
-function mapInBundle(module: string, { file }: Bundle): SourceMap | undefined {
-  const text = fs.readFileSync(file, 'utf8');
-  const end = text.lastIndexOf(`\\n//# sourceURL=${module}\\n`);
-  const start = text.lastIndexOf(';base64,', end) + ';base64,'.length;
-  return end < 0 ? undefined : parse(Buffer.from(text.slice(start, end), 'base64').toString(), file);
+  const home = homes.get(module);
+  return home && remembered(home.maps, module, () => mapInBundle(module, home));
 }
 
 // ---------------------------------------------------------------------------
@@ -113,8 +179,6 @@ function mapOfNode(name: string): SourceMap | undefined {
   }
 }
 
-/** The maps read here, and what each was read from. */
-const read = new Map<string, { from: Bundle | string; map?: SourceMap }>();
 const tooLarge = new Map<string, boolean>();
 
 /**
@@ -129,17 +193,6 @@ export function sourceMapOf(name: string, script?: string): SourceMap | undefine
   }
   const nodes = mapOfNode(name);
   if (nodes) return nodes;
-  const from = script ?? (name.startsWith('webpack-internal:') ? homeOf(name) : undefined);
-  if (!from) return undefined;
-  let known = read.get(name);
-  if (known?.from !== from) {
-    known = { from };
-    read.set(name, known);
-    try {
-      known.map = typeof from === 'string' ? mapOfScript(from) : mapInBundle(name, from);
-    } catch {
-      /* one that makes no sense: the code is shown as it runs */
-    }
-  }
-  return known?.map;
+  if (script) return mapOfFile(name, script);
+  return name.startsWith('webpack-internal:') ? mapOfModule(name) : undefined;
 }

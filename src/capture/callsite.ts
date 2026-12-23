@@ -37,9 +37,9 @@ const MAX_LINES = 5;
 const OURS = path.join(__dirname, '..') + path.sep;
 /** Code of packages and package managers, also where Turbopack has it in a file of its own. */
 const PACKAGE = /[\\/](?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.)/;
-/** Packages that send what others ask them to. */
+/** Packages that send what others ask them to. In development Next.js runs edge code in here, through two of its own. */
 const HTTP_CLIENT =
-  /[\\/]node_modules[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|[\w-]+-proxy-agent)[\\/]/;
+  /[\\/]node_modules[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))[\\/]/;
 /** What loads modules. Further down the stack is who imported one, not who made the call. */
 const LOADER = /^node:internal\/modules\/|[\\/](?:webpack-runtime|\[turbopack\]_runtime)\.js$/;
 /** What Next.js compiles the app to. Without a map its lines tell nothing. */
@@ -55,19 +55,27 @@ const root = process.env.NETBRIDGE_CWD || process.cwd();
 /** The one whose settings V8 reads, whatever the app puts in its place. */
 const NodeError = Error;
 
+/** Change one of them for a moment. What comes back puts the app's in its place again. */
+function override(setting: 'stackTraceLimit' | 'prepareStackTrace', value: unknown): () => void {
+  const before = Object.getOwnPropertyDescriptor(NodeError, setting);
+  // An app that wants to know of it can have put a getter and a setter there.
+  Object.defineProperty(NodeError, setting, before?.writable ? { value } : { value, writable: true, configurable: true });
+  return () => {
+    if (before) Object.defineProperty(NodeError, setting, before);
+    else delete (NodeError as { prepareStackTrace?: unknown })[setting as 'prepareStackTrace'];
+  };
+}
+
 function takeStack(): Site[] {
-  const { stackTraceLimit, prepareStackTrace } = NodeError;
   const holder: { stack?: unknown } = {};
+  const undo = [override('stackTraceLimit', MAX_FRAMES)];
   try {
-    NodeError.stackTraceLimit = MAX_FRAMES;
-    NodeError.prepareStackTrace = (_, sites) => sites;
+    undo.push(override('prepareStackTrace', (_: Error, sites: Site[]) => sites));
     NodeError.captureStackTrace(holder);
     // Read in here: V8 may put the list together only when asked for it.
     return Array.isArray(holder.stack) ? holder.stack : [];
   } finally {
-    NodeError.stackTraceLimit = stackTraceLimit;
-    if (prepareStackTrace) NodeError.prepareStackTrace = prepareStackTrace;
-    else delete (NodeError as { prepareStackTrace?: unknown }).prepareStackTrace;
+    for (const restore of undo) restore();
   }
 }
 
@@ -90,17 +98,20 @@ function sort(sites: Site[]): { own: Frame[]; guest?: Frame } {
 /** What V8 calls `this` in a function that isn't a method of a class. */
 const NO_CLASS = new Set(['Object', 'Function', 'Module', 'Array', 'Promise', 'AsyncFunction', 'global']);
 
-const IDENTIFIER = /^[\p{ID_Start}$_#][\p{ID_Continue}$#.]*$/u;
+const IDENTIFIER = /^[\p{ID_Start}$_#][\p{ID_Continue}$]*$/u;
 /** Names that Next.js gives to an action without one, and Turbopack to the top level of a module. */
 const MADE_UP = /^(?:\$\$RSC_|__TURBOPACK__)/;
 
 /** `getUser` or `UsersService.findAll`; undefined for a function without a name, and outside of any. */
 function nameOf(site: Site): string | undefined {
-  const name = site.getFunctionName();
+  const method = site.getMethodName();
+  let name = site.getFunctionName();
+  // V8 makes one up of what is around a function without a name: `exports.list.wrap.every`.
+  if (name?.includes('.')) name = /^(?:module\.)?exports\.([^.]+)$/.exec(name)?.[1] ?? method;
   // Bundlers have the top level of a module run as `eval`, `module evaluation`, `1234`, …
   if (!name || name === 'eval' || !IDENTIFIER.test(name) || MADE_UP.test(name)) return undefined;
   // A callback has a `this` too, such as the timer it was given to, but is no method of it.
-  const type = site.getMethodName() === name ? site.getTypeName() : undefined;
+  const type = method === name ? site.getTypeName() : undefined;
   return type && !NO_CLASS.has(type) ? `${type}.${name}` : name;
 }
 
@@ -115,7 +126,7 @@ function scriptOf(file: string): string | undefined {
 }
 
 /** Where the files are that bundlers name, once they were looked for. */
-const found = new Map<string, string>();
+const found = new Map<string, string | undefined>();
 
 /**
  * The file a bundler means by a path from the root of the project. That is
@@ -123,14 +134,15 @@ const found = new Map<string, string>();
  * Turbopack, and Node drops the `../..` of a package next to the app. So it is
  * looked for in the folder of the app and those above it.
  */
-function inProject(name: string): string {
-  let file = found.get(name);
-  if (file) return file;
+function inProject(name: string): string | undefined {
+  if (found.has(name)) return found.get(name);
+  let file: string | undefined;
   let dir = process.cwd();
   while (!fs.existsSync((file = path.join(dir, name)))) {
     const above = path.dirname(dir);
     if (above === dir) {
-      file = path.resolve(name); // built somewhere else
+      // Built somewhere else. But `../../src/x.ts` is what the map of a package has for sources it came without.
+      file = name.startsWith('../') ? undefined : path.resolve(name);
       break;
     }
     dir = above;
@@ -139,15 +151,19 @@ function inProject(name: string): string {
   return file;
 }
 
+/** What Turbopack calls a file up to Next.js 14, `/turbopack/[project]/x.ts`, and what becomes of that when it is taken for a path. */
+const OLD_TURBOPACK = /^(?:file:\/\/\/(?:[A-Za-z]:\/)?|\/)turbopack\/(?:\[|%5B)([\w-]+)(?:\]|%5D)/;
+
 /** The file that the map of a script means by a name. Undefined for what a bundler or a package put there. */
-function sourceOf(name: string, script = ''): string | undefined {
+function sourceOf(given: string, script = ''): string | undefined {
+  const name = given.replace(OLD_TURBOPACK, 'turbopack:///[$1]');
   let file: string;
-  // webpack://<project>/./src/x.ts?<hash>, turbopack:///[project]/src/x.ts
+  // webpack://<project>/./src/x.ts?<hash>, turbopack:///[project]/src/x.ts, and webpack://<project>/?<hash> for what a loader made
   const bundled = /^[\w-]+:\/\/[^/]*\/(?:\[project\]\/|\.\/)?(.*?)(?:\?[^/]*)?$/.exec(name);
   if (name.startsWith('file:')) file = fileURLToPath(name);
   else if (bundled) {
     file = decodeURI(bundled[1]);
-    if (/^(?:webpack\/|external |\[(?:turbopack|next|externals?)\])/.test(file)) return undefined;
+    if (/^(?:$|webpack\/|external |\[(?:turbopack[\w-]*|next|externals?)\])/.test(file)) return undefined;
   }
   // Node leaves the names in a map that is made of sections as they are.
   else file = path.resolve(path.dirname(script), name);
@@ -241,7 +257,10 @@ function codeLine(frame: Frame): CodeLine | undefined {
     const place = locate(frame);
     if (!place) return undefined;
     const file = path.relative(root, place.file).split(path.sep).join('/');
-    return { file, line: place.line, column: place.column, name: nameOf(frame.site) };
+    let name = nameOf(frame.site);
+    // All that a minifier leaves of one.
+    if (name?.length === 1 && place.file !== scriptOf(frame.file)) name = undefined;
+    return { file, line: place.line, column: place.column, name };
   } catch {
     return undefined; // a map or a path that makes no sense
   }

@@ -36,7 +36,7 @@ curl -s -X DELETE $B/api/mocks/m1          # remove one
 - A rule sees the method and the url, not the body: every GraphQL operation sent to one url gets the same answer.
 - A call that Next.js answers from its cache (`source: "cache"`) never gets to the rules. Request the page with `cache-control: no-cache` to have it go out.
 - Calls a rule touched stay in the capture with `mocked: "<rule id>"` and `mockAction`, so you see what the app actually received.
-- Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …). Calls through undici's own API (`undici.request`, `Client`, `Pool`) are captured but not mocked.
+- Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …). Calls through undici's own API (`undici.request`, `Client`, `Pool`) and those of Next.js Edge code are captured but not mocked.
 - `PUT /api/mocks` with a JSON array replaces the whole list. `npx netbridge --mocks mocks.json -- …` loads rules from a file and saves every change back to it, so a mock set can live in the repo. Edits to the file go live in about a second.
 - A malformed rule is refused with the reason (400 from the API; in the file, netbridge doesn't start, or keeps the rules from before the edit).
 - A process that has just started may make its first `http` calls before a rule added over the API reaches it. For calls at startup, use `--mocks`.
@@ -94,7 +94,7 @@ Other clients take the usual config block:
 | Tool | Does |
 |---|---|
 | `list_hosts` | calls, failures, p50/p95/max duration and bytes per backend host: which service is slow or failing |
-| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, or several: `4xx,5xx,error`), `source`, `from` (the code that made the call: part of a file path, a line such as `app/page.tsx:12`, or a function name), `parent`, `sinceSeconds`; newest `limit` (default 50) |
+| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, or several: `4xx,5xx,error`), `source`, `from` (the code that made the call: a file path or part of one, a line such as `app/page.tsx:12`, or a function name), `parent`, `sinceSeconds`; newest `limit` (default 50) |
 | `get_request` | one entry with its source lines, headers and decoded bodies (`maxBodyChars` per body) |
 | `get_call_tree` | one inbound request's calls as a timeline with repeats and sequential steps; the latest one without `id` |
 | `resend_request` | as `POST /api/resend` |

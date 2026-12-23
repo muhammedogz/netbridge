@@ -12,9 +12,10 @@
  */
 import { mockedBody } from '../charset';
 import { mockAction, processEnded, tokensInHeaders } from '../protocol';
-import type { MockResponse, MockRule, NetbridgeEvent } from '../protocol';
+import type { Hop, MockResponse, MockRule, NetbridgeEvent } from '../protocol';
+import { callSite } from './callsite';
 import { cancelLater, later, now } from './clock';
-import { type FetchCall, currentParent, outsideFetch, runInFetch } from './context';
+import { type FetchCall, callsAbove, cameBack, currentParent, outsideFetch, runInFetch } from './context';
 import { mockFor, mocksReady } from './mocks';
 import {
   BodyCollector,
@@ -32,7 +33,7 @@ import {
 } from './shared';
 import { atExit } from './transport';
 
-type Fetch = typeof fetch;
+export type Fetch = typeof fetch;
 /** `dispatcher` is undici's own addition to the options of fetch. */
 type Options = RequestInit & { dispatcher?: unknown; duplex?: 'half' };
 type Bytes = ReadableStream<Uint8Array>;
@@ -261,7 +262,7 @@ function prepare(original: Fetch, Own: typeof Request, input: RequestInfo | URL,
  * app wraps around it. That one gets the arguments as they are, and what is
  * made of them here serves the record only. Undefined when they make no sense.
  */
-function describe(original: Fetch, input: RequestInfo | URL, init: Options | undefined): Outgoing | undefined {
+export function describe(original: Fetch, input: RequestInfo | URL, init: Options | undefined): Outgoing | undefined {
   try {
     const from = (input ?? {}) as Partial<Request>;
     const given: unknown = init?.body;
@@ -302,9 +303,12 @@ function describe(original: Fetch, input: RequestInfo | URL, init: Options | und
 function recordRefused(input: unknown, init: Options | undefined, err: unknown): void {
   try {
     const from = (input ?? {}) as Partial<Request>;
-    const url = withoutCredentials(String(from.url ?? input));
+    const given = String(from.url ?? input);
+    const url = withoutCredentials(given);
     const method = String(init?.method ?? from.method ?? 'GET').toUpperCase();
-    const event = { id: nextId(), ts: now(), pid: process.pid, source: 'fetch' as const, method, url };
+    const [outer] = callsAbove(given);
+    const stack = (outer?.stack ?? callSite())();
+    const event = { id: nextId(), ts: now(), pid: process.pid, source: 'fetch' as const, method, url, stack };
     emit({ ...event, phase: 'error', parentId: currentParent(), durationMs: 0, error: errorText(err) });
   } catch {
     /* never break the host app */
@@ -321,8 +325,11 @@ type Identity = Pick<Response, 'type' | 'url' | 'redirected' | 'status' | 'ok' |
 function identify(response: Response, as: Partial<Identity>): Response {
   for (const [key, value] of Object.entries(as)) Object.defineProperty(response, key, { value, configurable: true });
   const { clone } = response;
+  const { type, headers } = as;
+  // Those of a response that was sent can't be changed. A clone of any other one has its own.
+  const own = () => (type === 'default' && headers ? { headers: new (headers.constructor as typeof Headers)(headers) } : {});
   Object.defineProperty(response, 'clone', {
-    value: () => identify(clone.call(response), as),
+    value: () => identify(clone.call(response), { ...as, ...own() }),
     configurable: true,
     writable: true,
   });
@@ -407,9 +414,12 @@ function passThrough(response: Response, source: Bytes, watcher: Watcher): Respo
       if (controller) pull(controller);
       return;
     }
-    open.onData(piece.value);
-    // Hands the bytes over: `value` is empty after this.
-    controller?.enqueue(piece.value as Uint8Array<ArrayBuffer>);
+    const { value } = piece;
+    open.onData(value);
+    // Handing the bytes over empties `value`. In development React goes through
+    // what a page has waited for, and over emptied bytes it never ends the page.
+    (piece as { value?: Uint8Array }).value = undefined;
+    controller?.enqueue(value as Uint8Array<ArrayBuffer>);
   };
   const pull = (controller: Controller) => {
     if (!whole) {
@@ -504,32 +514,57 @@ async function applyRule(rule: MockRule, call: Outgoing, send: () => Promise<Res
 
 const withoutHash = (url: string) => url.replace(/#.*/, '');
 
-/** Record a call and send it; resolves to the response for the app. */
+/** Send a call and record it; resolves to the response for the app. */
 async function capture(call: Outgoing): Promise<Response> {
-  const { request, body: sent } = call;
+  const { url, method } = call.request;
+  const outer = callsAbove(url);
+  const stack = outer[0]?.stack ?? callSite();
+  let error: unknown;
+  try {
+    // Only the first calls of a process wait here, for the mock rules.
+    const sync = mocksReady();
+    if (sync) await sync;
+
+    const rule = mockFor(method, url);
+    const parentId = currentParent();
+    const marked: FetchCall = { hops: [] };
+    const send = () => runInFetch(marked, call.send);
+    const start = now();
+    const answer = rule ? applyRule(rule, call, send) : send();
+    const facts = { parentId, mocked: rule?.id, mockAction: rule && mockAction(rule), stack: stack() };
+    return await record(call, answer, start, facts, marked.hops);
+  } catch (err) {
+    error = err;
+    throw err;
+  } finally {
+    cameBack(outer, true, error);
+  }
+}
+
+/**
+ * Record a call that is on its way. `facts` are what is known of it besides
+ * the request, `hops` the requests undici makes for it. Resolves to the
+ * response for the app.
+ */
+export async function record(
+  { request, body: sent }: Pick<Outgoing, 'request' | 'body'>,
+  answer: Promise<Response>,
+  start: number,
+  facts: Partial<NetbridgeEvent>,
+  hops: Hop[]
+): Promise<Response> {
   const { url, method } = request;
   const headers = headersToObject(request.headers);
   const sentType = headers['content-type'] ?? '';
-  // Only the first calls of a process wait here, for the mock rules.
-  const sync = mocksReady();
-  if (sync) await sync;
-
-  const rule = mockFor(method, url);
-  const base = { id: nextId(), pid: process.pid, source: 'fetch' as const, method, url };
-  const parentId = currentParent();
-  const marked: FetchCall = { hops: [] };
-  const send = () => runInFetch(marked, call.send);
-  const start = now();
-  const answer = rule ? applyRule(rule, call, send) : send();
+  const { source = 'fetch', ...known } = facts;
+  const base = { id: nextId(), pid: process.pid, source, method, url };
 
   const emitStart = (body: object) =>
     emit({
       ...base,
       phase: 'start',
       ts: start,
-      parentId,
-      mocked: rule?.id,
-      mockAction: rule && mockAction(rule),
+      ...known,
       reqHeaders: sanitizeHeaders(headers),
       reqTokens: tokensInHeaders(headers),
       ...body,
@@ -579,7 +614,6 @@ async function capture(call: Outgoing): Promise<Response> {
     throw err;
   }
   try {
-    const { hops } = marked;
     // What undici reported while the call ran, if it adds up: with a limited
     // number of connections it can report one call in the context of another.
     const redirected =

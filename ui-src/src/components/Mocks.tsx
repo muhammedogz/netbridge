@@ -58,6 +58,7 @@ export function draftFromEntry(r: CapturedRequest): Draft {
   const res = messageOf(r, 'response');
   const notes: string[] = [];
   if (res.truncated) notes.push(`the body was truncated at capture: below is only the ${cutNote(res)}`);
+  if (r.cache) notes.push('Next.js answered this call without sending it: a rule applies once the call goes out again');
   if (r.gql) notes.push('a rule looks at the method and the url: every GraphQL operation sent there gets this answer');
   return {
     ...EMPTY,

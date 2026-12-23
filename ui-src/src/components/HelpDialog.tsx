@@ -10,8 +10,9 @@ const KEYS: [string, string][] = [
 const FILTER: [string, string][] = [
   ['timeout', 'words: every one has to match the url, method, status, error, headers or bodies'],
   ['-health', 'a leading minus hides what the word matches'],
-  ['status:5xx', 'one attribute: url: host: path: method: status: source: op: kind:'],
+  ['status:5xx', 'one attribute: url: host: path: method: status: source: from: op: kind:'],
   ['host:=localhost:80', 'with "=", the whole attribute and not a part of it'],
+  ['from:lib/user.ts:12', 'made from this code: a file, a line of it, or a function'],
   ['op:GetUser', 'a GraphQL operation'],
   ['kind:page', 'what an inbound request was: page, navigation, prefetch, action or api'],
 ];

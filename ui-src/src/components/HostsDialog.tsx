@@ -28,8 +28,8 @@ export function HostsDialog({
     <Modal label="hosts" className="hosts-modal" onClose={onClose}>
         <h3>hosts</h3>
         <div className="modal-label">
-          outbound calls per backend, across everything captured except calls a mock rule answered. p50 and p95 are over
-          finished calls; click a host to filter the list to it.
+          outbound calls per backend, across everything captured except calls answered by a mock rule or a cache. p50 and
+          p95 are over finished calls; click a host to filter the list to it.
         </div>
         {stats.length === 0 ? (
           <div className="modal-label">no outbound calls yet</div>

@@ -7,9 +7,11 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import http from 'http';
+import net from 'net';
 import os from 'os';
 import path from 'path';
-import { CLI, FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+import { spawn } from 'child_process';
+import { CLI, FIXTURES, ROOT, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
 
 let origin;
 /** Takes calls and never answers. */
@@ -74,6 +76,30 @@ describe('last events', () => {
     const { list, output } = await capture("require('http').get('http://127.0.0.1:1/down')");
     assert.match(output, /exit code 1/);
     assert.match(list[0].error, /ECONNREFUSED/);
+  });
+
+  it('arrive at a collector that has no time for them until the process is gone', async () => {
+    let got = '';
+    const busy = net.createServer((socket) => {
+      socket.on('error', () => {});
+      socket.on('data', (data) => {
+        const isKnown = got.includes('/down');
+        got += data;
+        if (isKnown || !got.includes('/down')) return;
+        for (const until = Date.now() + 700; Date.now() < until; );
+      });
+    });
+    await new Promise((r) => busy.listen(0, '127.0.0.1', r));
+    const preload = path.join(ROOT, 'dist', 'preload.js').replace(/\\/g, '\\\\');
+    const env = { ...process.env, NODE_OPTIONS: `--require "${preload}"`, NETBRIDGE_PORT: String(busy.address().port), NETBRIDGE_TOKEN: 'x' };
+    const app = spawn(process.execPath, ['-e', "require('http').get('http://127.0.0.1:1/down')"], { env, stdio: 'ignore' });
+    const code = await new Promise((r) => app.on('exit', r));
+    try {
+      await waitFor(() => got.includes('ECONNREFUSED'), { timeoutMs: 3000, label: `the error of the call in ${got}` });
+      assert.equal(code, 1);
+    } finally {
+      busy.close();
+    }
   });
 
   it('are made up for by the collector when it is killed', { skip: process.platform === 'win32' }, async () => {

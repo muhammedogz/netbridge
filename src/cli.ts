@@ -274,6 +274,8 @@ function captureEnv(options: Options, port: number, token: string): NodeJS.Proce
     ...withLocalBins(process.env),
     NETBRIDGE_PORT: String(port),
     NETBRIDGE_TOKEN: token,
+    // The files a call was made from are shown as seen from here.
+    NETBRIDGE_CWD: process.cwd(),
     // Undefined takes out what a netbridge has set that this one runs under.
     NETBRIDGE_MOCKS_FILE: options.mocksFile,
     NETBRIDGE_OVERLAY: options.overlay ? '1' : undefined,

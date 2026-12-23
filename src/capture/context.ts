@@ -4,7 +4,7 @@
  * handling it can name it as its parent, with no help from the app.
  */
 import { AsyncLocalStorage } from 'async_hooks';
-import type { Hop } from '../protocol';
+import type { CodeLine, Hop } from '../protocol';
 import { now } from './clock';
 
 export interface InboundContext {
@@ -65,4 +65,48 @@ export function outsideFetch<T>(fn: () => T): T {
 
 export function currentFetch(): FetchCall | undefined {
   return inFetch.getStore();
+}
+
+/**
+ * One call of the fetch that Next.js puts over ours (see cached.ts). Ours is
+ * asked only when Next.js has no answer of its own, and by then the app's
+ * lines are gone from the stack.
+ */
+export interface CallAbove {
+  url: string;
+  stack: () => CodeLine[] | undefined;
+  /** Next.js has asked for the answer below, and that call is over. */
+  passed?: boolean;
+  /** What it failed with. */
+  error?: unknown;
+  /** It is in the list: as a call of ours, or as one that Next.js answered. */
+  recorded?: boolean;
+  /** The call this one was made during, such as by a cache that is kept behind an API. */
+  during?: CallAbove;
+}
+
+const above = new AsyncLocalStorage<CallAbove>();
+
+export function newCallAbove(url: string, stack: CallAbove['stack']): CallAbove {
+  return { url, stack, during: above.getStore() };
+}
+
+export function runAbove<T>(call: CallAbove, fn: () => T): T {
+  return above.run(call, fn);
+}
+
+/** The calls above that `url` is asked for by, the closest first: more than one when Next.js is wrapped twice. */
+export function callsAbove(url: string): CallAbove[] {
+  const calls: CallAbove[] = [];
+  for (let call = above.getStore(); call; call = call.during) if (call.url === url) calls.push(call);
+  return calls;
+}
+
+/** What these asked for is over. `recorded`: there is an entry for it in the list. */
+export function cameBack(calls: CallAbove[], recorded: boolean, error?: unknown): void {
+  for (const call of calls) {
+    call.passed = true;
+    call.error = error;
+    call.recorded ||= recorded;
+  }
 }

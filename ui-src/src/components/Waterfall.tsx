@@ -1,9 +1,10 @@
 import { callSteps, startedAt } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
-import { fmtWaited, timingTitle } from '../lib';
-import type { Tree } from '../tree';
+import { fmtWaited, pathOf, stackText, timingTitle } from '../lib';
+import { type Tree, placesOfAll } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
+import { CacheTag } from './CacheTag';
 import { MockTag } from './MockTag';
 import { BAR_CLASS, UrlCell } from './RequestTable';
 
@@ -19,12 +20,29 @@ const NUMBERED = 200;
 
 /**
  * Which step each call ran in: callSteps() over the calls that started up to
- * and including it, so the numbers always agree with the count.
+ * and including it, so the numbers always agree with the count. One that a
+ * cache answered is in none.
  */
 function stepNumbers(calls: readonly CapturedRequest[]): Map<string, number> | null {
   if (calls.length > NUMBERED) return null;
-  const sorted = [...calls].sort((a, b) => startedAt(a) - startedAt(b));
+  const sorted = calls.filter((c) => !c.cache).sort((a, b) => startedAt(a) - startedAt(b));
   return new Map(sorted.map((c, i) => [c.id, callSteps(sorted.slice(0, i + 1))]));
+}
+
+/** Repeated calls to name with the places they are made from; the rows mark the others. */
+const NAMED = 3;
+
+/** Which calls repeat, and where in the code to look for each: `/v1/me from app/layout.tsx:7, app/page.tsx:11`. */
+function Repeated({ calls, tree }: { calls: readonly CapturedRequest[]; tree: Tree }) {
+  const groups = [...new Set(calls.map((c) => tree.repeats.get(c.id)).filter((same) => same !== undefined))];
+  return groups.slice(0, NAMED).map((same) => {
+    const places = placesOfAll(same, tree);
+    return places.length === 0 ? null : (
+      <div key={same[0].id}>
+        <code>{same[0].gql?.[0] ?? pathOf(same[0].url)}</code> from {places.join(', ')}
+      </div>
+    );
+  });
 }
 
 /**
@@ -58,6 +76,7 @@ export function Waterfall({
     const cls = statusClassOf(c);
     return cls === 'error' || cls === '5xx' || cls === '4xx';
   }).length;
+  const cached = calls.filter((c) => c.cache).length;
   const steps = callSteps(calls);
   const stepOf = steps > 1 ? stepNumbers(calls) : null;
 
@@ -67,7 +86,12 @@ export function Waterfall({
         <span>
           {calls.length} call{calls.length === 1 ? '' : 's'}
         </span>
-        {calls.length > 1 && (
+        {cached > 0 && (
+          <span title="answered by Next.js without a request: from its cache, or with the response to an equal call">
+            {cached} cached
+          </span>
+        )}
+        {calls.length - cached > 1 && (
           <span
             className={steps > 1 ? 'warn' : ''}
             title="runs of calls that overlap in time: calls in separate steps waited on each other"
@@ -95,6 +119,7 @@ export function Waterfall({
             <li>
               <b>{repeated} repeated:</b> the same call ran more than once for this request (marked ×). Make it once
               and share the answer, with React's <code>cache()</code> or by passing it down.
+              <Repeated calls={calls} tree={tree} />
             </li>
           )}
         </ul>
@@ -102,23 +127,24 @@ export function Waterfall({
       <div className="wf-rows">
         {calls.map((c) => {
           const cls = statusClassOf(c);
-          const repeats = tree.repeats.get(c.id);
+          const repeats = tree.repeats.get(c.id)?.length;
           return (
             <button
               type="button"
               key={c.id}
-              className={`wf-row${stepOf ? ' stepped' : ''}`}
+              className={`wf-row${stepOf ? ' stepped' : ''}${c.cache ? ' cached' : ''}`}
               onClick={() => onSelect(c.id)}
-              title={c.url}
+              title={c.stack ? `${c.url}\n${stackText(c.stack)}` : c.url}
             >
               {stepOf && (
-                <span className="wf-step" title={`step ${stepOf.get(c.id)}`}>
+                <span className="wf-step" title={stepOf.has(c.id) ? `step ${stepOf.get(c.id)}` : undefined}>
                   {stepOf.get(c.id)}
                 </span>
               )}
               <span className="wf-name">
                 {repeats && <span className="tag dup">×{repeats}</span>}
                 <MockTag r={c} />
+                <CacheTag r={c} />
                 <span className={`method ${c.method}`}>{c.method}</span> <UrlCell url={c.url} gql={c.gql} />
               </span>
               <span className={`wf-status ${cls === 'error' ? 'error' : c.status ? `status-${String(c.status)[0]}` : ''}`}>

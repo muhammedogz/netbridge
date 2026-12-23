@@ -9,38 +9,7 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
-import readline from 'readline';
-import { CLI, FIXTURES, end, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
-
-function startMcp(env = {}, cwd = undefined) {
-  const child = spawn(process.execPath, [CLI, 'mcp'], { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
-  const pending = new Map();
-  const received = [];
-  readline.createInterface({ input: child.stdout }).on('line', (line) => {
-    const msg = JSON.parse(line);
-    received.push(msg);
-    pending.get(msg.id)?.(msg);
-    pending.delete(msg.id);
-  });
-  let next = 1;
-  return {
-    child,
-    received,
-    request(method, params) {
-      const id = next++;
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-      return new Promise((resolve) => pending.set(id, resolve));
-    },
-    async tool(name, args = {}) {
-      const msg = await this.request('tools/call', { name, arguments: args });
-      return { text: msg.result.content[0].text, isError: msg.result.isError === true };
-    },
-    stop() {
-      child.stdin.end();
-      return new Promise((r) => child.on('exit', r));
-    },
-  };
-}
+import { CLI, FIXTURES, end, runCli, settled, sleep, startMcp, startOrigin, waitFor } from './helpers.mjs';
 
 let origin;
 let nb;
@@ -127,8 +96,10 @@ describe('netbridge mcp', () => {
 
   it('keeps quiet about a call the client took back', async () => {
     const id = 'gone';
-    mcp.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'list_requests' } })}\n`);
-    mcp.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } })}\n`);
+    const call = { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'list_requests' } };
+    const takenBack = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } };
+    // In one piece. With two of them the answer can be there before the second one is.
+    mcp.child.stdin.write(`${JSON.stringify(call)}\n${JSON.stringify(takenBack)}\n`);
     await mcp.tool('list_requests');
     assert.equal(mcp.received.some((m) => m.id === id), false);
   });

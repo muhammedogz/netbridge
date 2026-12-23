@@ -29,8 +29,9 @@ const FILTER_HELP = [
   'space-separated terms, all must match (case-insensitive)',
   'text: url, method, status, error, headers, bodies',
   '-term: hide what the term matches',
-  'url: host: path: method: status: source: op: kind: match one attribute',
+  'url: host: path: method: status: source: from: op: kind: match one attribute',
   'host:=localhost:80: with "=", the whole attribute and not a part of it',
+  'from: the code that made the call: a file, a line such as lib/user.ts:12, or a function',
   'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
   'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane; ? shows them all',
   'e.g. -host:localhost:4318 method:post status:5xx',
@@ -81,7 +82,7 @@ export function App({ config }: { config: ViewConfig }) {
   // Defer the expensive scan (bodies can total hundreds of MB) so keystrokes
   // render immediately and the row list catches up a frame later.
   const deferredFilter = useDeferredValue(filterText);
-  const terms = useMemo(() => parseFilter(deferredFilter), [deferredFilter]);
+  const terms = useMemo(() => parseFilter(deferredFilter, config.cwd), [deferredFilter, config]);
 
   // An inverted range (min > max) is flagged in the bar and ignored here.
   let minMs = parseDurationMs(durMin);

@@ -11,10 +11,14 @@ import { prettyJson } from './json';
 import {
   DEFAULT_PORT,
   PORT_RANGE,
+  cacheText,
   callSteps,
   claimTime,
+  codePlace,
   duplicateCounts,
   hostStats,
+  madeFrom,
+  seenFrom,
   noBody,
   responseSize,
   startedAt,
@@ -90,13 +94,14 @@ function distance({ health }: Running): number {
  * To change something (`writes`) it has to be: another project's app may be
  * the only one running.
  */
-async function collector(args: Args, writes = false): Promise<{ base: string; note: string }> {
+async function collector(args: Args, writes = false): Promise<{ base: string; note: string; cwd?: string }> {
   const at = (port: number) => `http://127.0.0.1:${port}`;
   // NETBRIDGE_PORT in the MCP server's env pins the collector.
   const pinned = args.port || process.env.NETBRIDGE_PORT;
   if (pinned) {
     const port = Number(pinned);
-    if (await probe(port)) return { base: at(port), note: '' };
+    const it = await probe(port);
+    if (it) return { base: at(port), note: '', cwd: it.health.cwd };
     const others = await running();
     const from = args.port ? '' : ' (from NETBRIDGE_PORT)';
     const hint = others.length ? `. Running: ${others.map(named).join('; ')}. Pass "port" to use one of them` : '';
@@ -120,7 +125,7 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
   } else if (best.health.cwd && distance(best) === 3) {
     note = `(collector ${named(best)}, which is not this directory)\n`;
   }
-  return { base: at(best.port), note };
+  return { base: at(best.port), note, cwd: best.health.cwd };
 }
 
 async function api<T>(base: string, path: string, init?: RequestInit): Promise<T> {
@@ -171,9 +176,14 @@ function mockTag(e: Pick<Entry, 'mocked' | 'mockAction'>): string {
   return `${e.mockAction === 'delay' ? 'delayed' : e.mockAction === 'fail' ? 'failed' : 'mocked'}-by:${e.mocked}`;
 }
 
+/** Where in the app's code a call was made, the innermost line first: `lib/user.ts:3 < app/page.tsx:12`. */
+function from(e: Pick<Entry, 'stack'>): string {
+  return (e.stack ?? []).map((l) => codePlace(l)).join(' < ');
+}
+
 function line(e: EntrySummary, extra = ''): string {
   const tags = [
-    e.source,
+    e.cache ? `cache:${e.cache}` : e.source,
     e.kind ? `kind:${e.kind}` : '',
     e.serverAction ? `action:${e.serverAction.name ?? e.serverAction.id}${e.serverAction.file ? `@${e.serverAction.file}` : ''}` : '',
     e.gql ? `graphql:${e.gql.join(',')}` : '',
@@ -185,7 +195,7 @@ function line(e: EntrySummary, extra = ''): string {
     .filter(Boolean)
     .join(' ');
   const ms = e.durationMs != null ? `${e.durationMs}ms` : '';
-  return `${e.id}  ${e.method} ${e.url}  ${outcome(e)}  ${ms}  [${tags}]${extra}`;
+  return `${e.id}  ${e.method} ${e.url}  ${outcome(e)}  ${ms}  [${tags}]${extra}${e.stack ? `  from ${from(e)}` : ''}`;
 }
 
 function clip(text: string, max: number): string {
@@ -266,6 +276,8 @@ function describe(e: Entry, max?: number): string {
     e.parentId ? `made while handling inbound request ${e.parentId} (see get_call_tree)` : '',
     e.hops ? `redirects: ${e.hops.map((h) => `${h.method} ${h.url} ${h.status ?? ''}`.trim()).join(' -> ')}` : '',
     mockLine(e),
+    cacheText(e),
+    e.stack ? `called from:\n${e.stack.map((l) => `  ${codePlace(l, true)}${l.name ? `  ${l.name}` : ''}`).join('\n')}` : '',
     e.replayOf ? `replay of ${e.replayOf}` : '',
     timing(e),
     ...tokenLines(e),
@@ -285,13 +297,15 @@ function callTree(parent: EntrySummary | undefined, calls: EntrySummary[]): stri
   const rows = [...calls]
     .sort((a, b) => startedAt(a) - startedAt(b))
     .map((c) => {
-      const n = dups.get(c.key);
+      const n = c.source === 'cache' ? 0 : dups.get(c.key);
       return `  +${Math.max(0, startedAt(c) - origin)}ms  ${line(c, n ? `  DUPLICATE x${n}` : '')}`;
     });
   const dupCalls = [...dups.values()].reduce((a, b) => a + b, 0);
+  const cached = calls.filter((c) => c.source === 'cache').length;
   const summary = [
     `${calls.length} outbound call${calls.length === 1 ? '' : 's'}`,
-    calls.length > 1 ? `${callSteps(calls)} sequential step(s)` : '',
+    cached ? `${cached} of them answered by Next.js without a request (cache)` : '',
+    calls.length - cached > 1 ? `${callSteps(calls)} sequential step(s)` : '',
     dups.size ? `${dupCalls} calls repeat ${dups.size} distinct request(s)` : '',
   ]
     .filter(Boolean)
@@ -342,7 +356,7 @@ const tools: Tool[] = [
   {
     name: 'list_requests',
     description:
-      'List captured server-side HTTP requests, newest last: id, method, url, status, duration, start time, source and the inbound request that made it. Use get_request for headers and bodies.',
+      'List captured server-side HTTP requests, newest last: id, method, url, status, duration, source, the inbound request that made it, start time, and the lines of the app\'s code it was made from ("from", innermost first). Calls that Next.js answered itself are listed too (source cache). Use get_request for headers and bodies.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -350,7 +364,12 @@ const tools: Tool[] = [
         search: { type: 'string', description: 'only requests with this text in the url, headers, bodies or error message' },
         method: { type: 'string' },
         status: { type: 'string', description: STATUS_HELP },
-        source: { type: 'string', enum: ['fetch', 'http', 'undici', 'replay', 'inbound'] },
+        source: {
+          type: 'string',
+          enum: ['fetch', 'http', 'undici', 'cache', 'replay', 'inbound'],
+          description: 'cache: answered by Next.js without a request, from its cache or along with an equal call',
+        },
+        from: { type: 'string', description: 'only calls made from this code: a file path or a part of one, a line such as "app/page.tsx:12", or a function name' },
         parent: { type: 'string', description: 'only calls made while handling this inbound request id' },
         sinceSeconds: { type: 'number', description: 'only requests active in the last N seconds, or still running' },
         limit: { type: 'number', description: 'newest N matches (default 50)' },
@@ -359,7 +378,7 @@ const tools: Tool[] = [
     },
     annotations: READS,
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note, cwd = '' } = await collector(args);
       const q = new URLSearchParams({ summary: '1' });
       if (args.parent) q.set('parent', String(args.parent));
       if (args.source) q.set('source', String(args.source));
@@ -367,6 +386,10 @@ const tools: Tool[] = [
       if (Number(args.sinceSeconds) > 0) q.set('since', String(Math.floor(Date.now() - Number(args.sinceSeconds) * 1000)));
       let list = await api<EntrySummary[]>(base, `/api/requests?${q}`);
       if (args.url) list = list.filter((e) => e.url.toLowerCase().includes(String(args.url).toLowerCase()));
+      if (args.from) {
+        const { text, exact } = seenFrom(cwd, String(args.from));
+        list = list.filter((e) => e.stack?.some((l) => madeFrom(l, text, exact)));
+      }
       if (args.method) list = list.filter((e) => e.method.toUpperCase() === String(args.method).toUpperCase());
       if (args.status) list = list.filter(statusMatcher(String(args.status)));
       const total = list.length;
@@ -404,7 +427,7 @@ const tools: Tool[] = [
   },
   {
     name: 'get_request',
-    description: 'Full detail of one captured request: headers and decoded request/response bodies.',
+    description: 'Full detail of one captured request: the source lines it was made from, headers and decoded request/response bodies.',
     inputSchema: {
       type: 'object',
       properties: {

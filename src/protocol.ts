@@ -7,10 +7,11 @@
 
 /**
  * Where an entry came from: an outbound call through fetch, the http module or
- * undici's own API, a replay sent by the collector, or an inbound request the
- * app's server received (recorded once it makes outbound calls of its own).
+ * undici's own API, one that Next.js answered without sending it, a replay
+ * sent by the collector, or an inbound request the app's server received
+ * (recorded once it makes calls of its own).
  */
-export type Source = 'fetch' | 'http' | 'undici' | 'replay' | 'inbound';
+export type Source = 'fetch' | 'http' | 'undici' | 'cache' | 'replay' | 'inbound';
 export type BodyEncoding = 'utf8' | 'base64';
 export type EntryState = 'pending' | 'done' | 'error';
 
@@ -76,7 +77,80 @@ export interface NetbridgeEvent {
   reqTokens?: DecodedToken[];
   /** For an inbound Next.js server action: which one, from the app's build manifest. */
   serverAction?: ServerAction;
+  /** The lines of the app that made the call, the innermost first (see CodeLine). */
+  stack?: CodeLine[];
+  /**
+   * For a call that Next.js answered without sending it (source `cache`): it
+   * had the answer in its cache (`hit`), or gave this one what came of an equal
+   * call of the same render (`shared`), which can be an error.
+   */
+  cache?: 'hit' | 'shared';
+  /** Why the cache had it, in the words of Next.js: `revalidate: 60`. */
+  cacheReason?: string;
   error?: string;
+}
+
+/**
+ * A line of source code: the app's, or that of a package when none of the
+ * app's was on the stack.
+ */
+export interface CodeLine {
+  /** Path as seen from where netbridge was started, with forward slashes. */
+  file: string;
+  /** Left out when only the file is known. */
+  line?: number;
+  column?: number;
+  /** The function it is in: `getUser`, `UsersService.findAll`. */
+  name?: string;
+}
+
+/** A line of code the way editors and terminals take it: `lib/user.ts:3`, or `lib/user.ts:3:27` with the column. */
+export function codePlace({ file, line, column }: CodeLine, withColumn = false): string {
+  return [file, line, withColumn && line ? column : undefined].filter((part) => part !== undefined).join(':');
+}
+
+/**
+ * Whether `text` names a line of code: part of its path or of its function's
+ * name, or with a number at the end that very line. `user.ts`, `app/page.tsx:12`
+ * and `getUser` all do, and so does the absolute path that an editor copies.
+ * `exact` asks for the whole path or name, or for all in a folder: `lib/`.
+ */
+export function madeFrom({ file, line, name = '' }: CodeLine, text: string, exact = false): boolean {
+  // A number that is still to come, `user.ts:`, asks for nothing.
+  const [, given, number] = /^(.*?)(?::(\d*))?(?::\d*)?$/s.exec(text.toLowerCase().replace(/\\/g, '/')) as RegExpExecArray;
+  if (number && line !== Number(number)) return false;
+  const wanted = given.replace(/^\.\//, '');
+  const path = file.toLowerCase();
+  // Files are known by their path from where netbridge was started.
+  if (/^(?:[a-z]:)?\//.test(wanted) && wanted.endsWith(`/${path.replace(/^(?:\.\.\/)+/, '')}`)) return true;
+  const isFolder = wanted.endsWith('/');
+  const has = (value: string) => (exact ? value === wanted || (isFolder && value.startsWith(wanted)) : value.includes(wanted));
+  return has(path) || (!number && has(name.toLowerCase()));
+}
+
+/**
+ * Text for madeFrom(), given the full path of a file in or next to `cwd`, the
+ * folder netbridge was started in: the path its lines have, which is to be
+ * that very file. Anything else stays as it is. A full path from elsewhere,
+ * such as from outside of the container, still finds a file by its end.
+ */
+export function seenFrom(cwd: string, asked: string): { text: string; exact: boolean } {
+  // Stack traces have the files of ES modules as `file:///repo/lib/user.ts`.
+  const text = asked.replace(/^file:\/\/(?:\/(?=[a-z]:))?/i, '');
+  const [here, given] = [cwd, text].map((path) => path.replace(/\\/g, '/'));
+  const folder = here.slice(here.lastIndexOf('/') + 1);
+  const above = here.slice(0, -folder.length);
+  if (!folder || above === '/' || !given.toLowerCase().startsWith(above.toLowerCase())) return { text, exact: false };
+  const path = given.slice(above.length);
+  const inside = path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
+  return { text: inside ? path.slice(folder.length + 1) : `../${path}`, exact: true };
+}
+
+/** Why no request went out for a call that a cache answered; empty for one that did go out. */
+export function cacheText({ cache, cacheReason }: Pick<NetbridgeEvent, 'cache' | 'cacheReason'>): string {
+  if (!cache) return '';
+  if (cache === 'shared') return 'answered along with an equal call of the same render: no request of its own went out';
+  return `answered by Next.js from its cache${cacheReason ? ` (${cacheReason})` : ''}: no request went out`;
 }
 
 /** One request of a redirect chain. */
@@ -128,6 +202,8 @@ export interface ViewConfig {
   bufferLimit?: number;
   /** The netbridge version serving the UI. */
   version?: string;
+  /** Where netbridge was started. */
+  cwd?: string;
 }
 
 /** GET /api/health. */
@@ -214,6 +290,9 @@ const EVENT_FIELDS: readonly (keyof Entry)[] = [
   'resPieces',
   'reqTokens',
   'serverAction',
+  'stack',
+  'cache',
+  'cacheReason',
   'error',
 ];
 
@@ -312,6 +391,9 @@ export type EntrySummary = Pick<
   | 'replayOf'
   | 'serverAction'
   | 'cancelled'
+  | 'stack'
+  | 'cache'
+  | 'cacheReason'
 > & {
   /** Bytes the response body had, see responseSize(). */
   resBodySize?: number;
@@ -346,6 +428,9 @@ export function summarize(e: Entry): EntrySummary {
     cancelled: e.cancelled,
     kind: inboundKind(e),
     serverAction: e.serverAction,
+    stack: e.stack,
+    cache: e.cache,
+    cacheReason: e.cacheReason,
     resBodySize: e.resBody == null && e.resBodySize == null ? undefined : responseSize(e),
     key: callKey(e),
     ...graphqlFields(e),
@@ -367,6 +452,7 @@ export function entrySize(e: Partial<Entry>): number {
     if (!headers) continue;
     for (const k in headers) n += k.length + String(headers[k]).length;
   }
+  for (const line of e.stack ?? []) n += line.file.length + 50;
   return n + 200; // fixed fields and bookkeeping
 }
 
@@ -582,10 +668,13 @@ export function callKey(e: Pick<Entry, 'method' | 'url'> & { reqBody?: string; r
   return `${e.method} ${e.url}${e.reqBody ? ` #${fingerprint(e.reqBody)}${e.reqBodySize ? `/${e.reqBodySize}` : ''}` : ''}`;
 }
 
-/** How many times each call key occurs, for keys that occur more than once. */
-export function duplicateCounts(calls: readonly { key: string }[]): Map<string, number> {
+/**
+ * How many times each call key occurs, for keys that occur more than once.
+ * Those a cache answered did not go out again.
+ */
+export function duplicateCounts(calls: readonly { key: string; source?: Source }[]): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const c of calls) counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
+  for (const c of calls) if (c.source !== 'cache') counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
   for (const [k, n] of counts) if (n < 2) counts.delete(k);
   return counts;
 }
@@ -611,10 +700,12 @@ function stepSlack(durationMs: number): number {
 /**
  * Sequential steps: runs of calls that overlap in time. Five calls in five
  * steps waited on each other; five in one step ran in parallel. A pending
- * call counts as still running.
+ * call counts as still running. One answered from a cache is no step: it
+ * takes no time worth saving.
  */
-export function callSteps(calls: readonly Pick<Entry, 'ts' | 'durationMs' | 'state'>[]): number {
+export function callSteps(calls: readonly (Pick<Entry, 'ts' | 'durationMs' | 'state'> & { source?: Source })[]): number {
   const spans = calls
+    .filter((c) => c.source !== 'cache')
     .map((c) => {
       const start = startedAt(c);
       return { start, end: c.state === 'pending' ? Number.POSITIVE_INFINITY : start + (c.durationMs ?? 0) };
@@ -876,12 +967,13 @@ function rank(sorted: number[], p: number): number | undefined {
 
 /**
  * Outbound calls grouped by host, busiest first. Inbound requests, replays
- * and calls a mock rule answered are left out: they say nothing about a host.
+ * and calls answered by a mock rule or a cache are left out: they say nothing
+ * about a host.
  */
 export function hostStats<T extends StatsInput>(entries: readonly T[], sizeOf: (e: T) => number = responseSize): HostStats[] {
   const groups = new Map<string, { stats: HostStats; durations: number[] }>();
   for (const e of entries) {
-    if (e.source === 'inbound' || e.source === 'replay') continue;
+    if (e.source === 'inbound' || e.source === 'replay' || e.source === 'cache') continue;
     if (e.mockAction === 'response' || e.mockAction === 'fail') continue;
     const host = hostOf(e.url);
     let g = groups.get(host);

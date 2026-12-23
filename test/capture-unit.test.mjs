@@ -21,6 +21,10 @@ const {
   normalizeMockRule,
   normalizeMockRules,
   callSteps,
+  codePlace,
+  duplicateCounts,
+  madeFrom,
+  seenFrom,
   startedAt,
   tokensInHeaders,
   claimTime,
@@ -414,11 +418,17 @@ describe('hostStats', () => {
   });
 });
 
-describe('hostStats and mocks', () => {
+describe('hostStats and calls that did not go out', () => {
+  const call = (extra) => ({ source: 'http', url: 'http://a.test/', state: 'done', status: 200, durationMs: 1, resBodySize: 10, ...extra });
+
   it('leaves out calls a rule answered, and counts those it only delayed', () => {
-    const call = (mockAction) => ({ source: 'http', url: 'http://a.test/', state: 'done', status: 200, durationMs: 1, resBodySize: 10, mockAction });
-    const [stats] = hostStats([call(), call('delay'), call('response'), call('fail')]);
+    const [stats] = hostStats([call(), ...['delay', 'response', 'fail'].map((mockAction) => call({ mockAction }))]);
     assert.deepEqual([stats.calls, stats.bytes], [2, 20]);
+  });
+
+  it('leaves out calls a cache answered', () => {
+    const [stats] = hostStats([call(), call({ source: 'cache', cache: 'hit' })]);
+    assert.deepEqual([stats.calls, stats.bytes], [1, 10]);
   });
 });
 
@@ -601,6 +611,14 @@ describe('call trees', () => {
     assert.equal(callSteps([{ ts: 0, state: 'pending' }, call(50, 1)]), 1);
   });
 
+  it('takes no notice of what a cache answered: it cost no time, and went out only once', () => {
+    const cached = { ...call(10, 1), source: 'cache' };
+    assert.equal(callSteps([call(0, 10), cached, call(20, 10)]), 2);
+    const keyed = (source) => ({ key: 'GET https://x/', source });
+    assert.deepEqual([...duplicateCounts([keyed('fetch'), keyed('cache')])], []);
+    assert.deepEqual([...duplicateCounts([keyed('fetch'), keyed('cache'), keyed('http')])], [['GET https://x/', 2]]);
+  });
+
   it('keys calls by method, url and body', () => {
     const a = callKey({ method: 'POST', url: 'https://x/graphql', reqBody: '{"q":1}' });
     const b = callKey({ method: 'POST', url: 'https://x/graphql', reqBody: '{"q":2}' });
@@ -609,5 +627,57 @@ describe('call trees', () => {
     // Of a long body only the first part is kept.
     const cut = (reqBodySize) => callKey({ method: 'POST', url: 'https://x/', reqBody: 'same', reqBodySize });
     assert.notEqual(cut(5000), cut(5001));
+  });
+});
+
+describe('lines of code', () => {
+  const line = { file: 'lib/User.ts', line: 3, column: 27, name: 'getUser' };
+
+  it('are written the way editors take them', () => {
+    assert.equal(codePlace(line), 'lib/User.ts:3');
+    assert.equal(codePlace(line, true), 'lib/User.ts:3:27');
+    assert.equal(codePlace({ file: 'lib/User.ts' }, true), 'lib/User.ts');
+  });
+
+  it('are found by a part of the path, the function, or the line itself', () => {
+    for (const text of ['user.ts', 'lib/', 'LIB\\user', 'getuser', 'User.ts:3', 'lib/User.ts:3:27', ':3', 'user.ts:']) {
+      assert.ok(madeFrom(line, text), text);
+    }
+    for (const text of ['user.ts:4', 'user.ts:33', 'getUser:3', 'app/', 'user.tsx']) assert.ok(!madeFrom(line, text), text);
+    assert.ok(!madeFrom({ file: 'lib/User.ts' }, 'user.ts:3'), 'the line is not known');
+  });
+
+  it('are found by the path an editor copies', () => {
+    for (const text of ['/home/me/app/lib/User.ts', '/home/me/app/lib/User.ts:3:27', 'C:\\me\\app\\lib\\User.ts:3', './lib/User.ts:3', './lib']) {
+      assert.ok(madeFrom(line, text), text);
+    }
+    for (const text of ['/home/me/app/lib/User.ts:4', '/home/me/app/mylib/User.ts', './app/lib/User.ts']) assert.ok(!madeFrom(line, text), text);
+    assert.ok(madeFrom({ file: '../packages/api/index.ts', line: 1 }, '/repo/packages/api/index.ts:1'), 'above the folder it was started in');
+  });
+
+  it('are not taken for those of a file with the same end in the app next to it', () => {
+    const found = (file, text, cwd = '/repo/apps/web') => {
+      const wanted = seenFrom(cwd, text);
+      return madeFrom({ file, line: 3 }, wanted.text, wanted.exact);
+    };
+    assert.ok(found('lib/api.ts', '/repo/apps/web/lib/api.ts'));
+    assert.ok(found('lib/api.ts', '/Repo/apps/web/lib/api.ts:3:27'));
+    assert.ok(!found('lib/api.ts', '/repo/apps/admin/lib/api.ts'));
+    assert.ok(!found('src/lib/api.ts', '/repo/apps/web/lib/api.ts'));
+    assert.ok(!found('lib/api.ts', '/repo/apps/web-2/lib/api.ts'));
+    assert.ok(found('../admin/lib/api.ts', '/repo/apps/admin/lib/api.ts:3'));
+    assert.ok(found('../../packages/api/index.ts', '/repo/packages/api/index.ts'));
+    assert.ok(found('lib/api.ts', 'c:\\repo\\web\\lib\\api.ts:3', 'C:\\repo\\web'));
+    assert.ok(!found('lib/api.ts', 'C:\\repo\\admin\\lib\\api.ts', 'C:\\repo\\web'));
+    // The editor sees other folders than a container does, and than Linux on Windows.
+    assert.ok(found('lib/api.ts', '/home/me/shop/lib/api.ts', '/app'));
+    assert.ok(found('lib/api.ts', '\\\\wsl.localhost\\Ubuntu\\repo\\apps\\web\\lib\\api.ts'));
+    for (const text of ['api.ts', './lib/api.ts', 'lib/']) assert.ok(found('lib/api.ts', text), text);
+    // As in the stack trace of an ES module, and a whole folder.
+    assert.ok(found('lib/api.ts', 'file:///repo/apps/web/lib/api.ts:3:27'));
+    assert.ok(found('lib/api.ts', 'file:///C:/repo/web/lib/api.ts:3', 'C:\\repo\\web'));
+    assert.ok(!found('lib/api.ts', 'file:///repo/apps/admin/lib/api.ts'));
+    assert.ok(found('lib/api.ts', '/repo/apps/web/lib/'));
+    assert.ok(!found('src/lib/api.ts', '/repo/apps/web/lib/'));
   });
 });

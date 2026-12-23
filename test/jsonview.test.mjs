@@ -88,7 +88,7 @@ describe('lineTokens', () => {
 });
 
 describe('a large body', () => {
-  it('is read in well under a second', () => {
+  it('is read in one pass', () => {
     const big = JSON.stringify({ rows: Array.from({ length: 60_000 }, (_, i) => ({ id: i, text: 'a row of a long export' })) });
     assert.ok(big.length > 2_000_000);
     const started = performance.now();
@@ -97,6 +97,8 @@ describe('a large body', () => {
     const shown = visibleLines(j, folded);
     const ms = performance.now() - started;
     assert.equal(shown.length, 60_000 + 4);
-    assert.ok(ms < 1500, `took ${ms} ms`);
+    // Half a second, and a loop over every line for every line would take half
+    // a minute. The room in between is for a busy machine.
+    assert.ok(ms < 6000, `took ${ms} ms`);
   });
 });

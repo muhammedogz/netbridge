@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
+import readline from 'readline';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
@@ -48,6 +49,7 @@ export async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 100, label 
  *   /slow   headers now, body trickles over ~1s
  *   /slow-ish  answers after 50 ms
  *   /big?kb=N  N KiB of text
+ *   /terse  JSON without a status text
  */
 export async function startOrigin() {
   const server = http.createServer((req, res) => {
@@ -55,6 +57,9 @@ export async function startOrigin() {
     if (route === '/json') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'json', ok: true }));
+    } else if (route === '/terse') {
+      res.writeHead(200, '', { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ route: 'terse' }));
     } else if (route === '/gzip') {
       const payload = zlib.gzipSync(JSON.stringify({ route: 'gzip', compressed: true }));
       res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
@@ -167,6 +172,37 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
     handle.base = `http://127.0.0.1:${handle.port}`;
   }
   return handle;
+}
+
+/** Start `netbridge mcp` and talk to it. */
+export function startMcp(env = {}, cwd = undefined) {
+  const child = spawn(process.execPath, [CLI, 'mcp'], { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const pending = new Map();
+  const received = [];
+  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+    const msg = JSON.parse(line);
+    received.push(msg);
+    pending.get(msg.id)?.(msg);
+    pending.delete(msg.id);
+  });
+  let next = 1;
+  return {
+    child,
+    received,
+    request(method, params) {
+      const id = next++;
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      return new Promise((resolve) => pending.set(id, resolve));
+    },
+    async tool(name, args = {}) {
+      const msg = await this.request('tools/call', { name, arguments: args });
+      return { text: msg.result.content[0].text, isError: msg.result.isError === true };
+    },
+    stop() {
+      child.stdin.end();
+      return new Promise((r) => child.on('exit', r));
+    },
+  };
 }
 
 /** Settled = no longer pending. */

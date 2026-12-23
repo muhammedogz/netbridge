@@ -122,6 +122,7 @@ function Overlay() {
   const calls = inbound.slice(from).flatMap((e) => tree.children.get(e.id) ?? []);
   const failed = calls.filter((c) => ['error', '4xx', '5xx'].includes(statusClassOf(c) ?? '')).length;
   const repeated = calls.filter((c) => tree.repeats.has(c.id)).length;
+  const cached = calls.filter((c) => c.cache).length;
   const tone = offline ? 'off' : failed ? 'bad' : repeated ? 'warn' : 'ok';
 
   useEffect(() => {
@@ -152,6 +153,7 @@ function Overlay() {
           ) : (
             <span>
               {calls.length} call{calls.length === 1 ? '' : 's'}
+              {cached ? ` · ${cached} cached` : ''}
               {repeated ? ` · ${repeated} repeated` : ''}
               {failed ? ` · ${failed} failed` : ''}
             </span>

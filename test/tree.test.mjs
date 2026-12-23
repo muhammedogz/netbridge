@@ -65,6 +65,12 @@ describe('the line a call is shown with', () => {
     assert.deepEqual(shown(calls), ['lib/user.ts:7', 'app/page.tsx:13', 'lib/user.ts:7', 'lib/user.ts:7']);
   });
 
+  it('stays the same when a job that runs outside of requests is edited, and started again', () => {
+    const job = (line, pid) => call('/me', ['lib/user.ts:7 getUser', `jobs/sync.ts:${line} sync`], { parentId: undefined, pid });
+    assert.deepEqual(shown([job(12, 100), job(15, 200)]), ['lib/user.ts:7', 'lib/user.ts:7']);
+    assert.deepEqual(shown([job(12, 100), job(15, 100)]), ['jobs/sync.ts:12', 'jobs/sync.ts:15']);
+  });
+
   it('is left out when nothing is known', () => {
     assert.deepEqual(shown([call('/a')]), [undefined]);
   });

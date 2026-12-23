@@ -51,21 +51,23 @@ function levelsOf(stack: CodeLine[]): Level[] {
 
 function findHelpers(requests: readonly CapturedRequest[]): Set<string> {
   /** Function → the one that calls it, and the line that does so in each inbound request. */
-  const callers = new Map<string, { fn: string; places: Map<string, string> }>();
+  const callers = new Map<string, { fn: string; places: Map<string | number, string> }>();
   const helpers = new Set<string>();
-  for (const { stack, parentId = '' } of requests) {
+  for (const { stack, parentId, pid } of requests) {
     if (!stack) continue;
+    // Outside of any request, those of one process go together. After an edit it is another one.
+    const run = parentId ?? pid;
     const at = levelsOf(stack);
     for (let i = 0; i < at.length - 1; i++) {
       const { fn } = at[i];
       if (helpers.has(fn)) continue;
       const by = at[i + 1];
       const known = callers.get(fn);
-      const place = known?.places.get(parentId);
-      if (!known) callers.set(fn, { fn: by.fn, places: new Map([[parentId, by.place]]) });
+      const place = known?.places.get(run);
+      if (!known) callers.set(fn, { fn: by.fn, places: new Map([[run, by.place]]) });
       // Another line of the same function is the same one after an edit, unless both ran in one request.
       else if (known.fn !== by.fn || (place !== undefined && place !== by.place)) helpers.add(fn);
-      else known.places.set(parentId, by.place);
+      else known.places.set(run, by.place);
     }
   }
   return helpers;

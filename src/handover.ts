@@ -5,6 +5,7 @@
  * among them, the others are not. The path leads through a folder that
  * doesn't exist and back out of it: `dist/<settings>/../preload.js`.
  */
+import * as fs from 'fs';
 import * as path from 'path';
 
 const ours = (name: string) => name.startsWith('NETBRIDGE_');
@@ -23,5 +24,15 @@ export function settingsIn(file: string): Record<string, string> {
     return JSON.parse(Buffer.from(folder, 'base64url').toString());
   } catch {
     return {}; // a path without
+  }
+}
+
+/** Whether a file is the preload of a netbridge, of any version. */
+export function isPreload(file: string): boolean {
+  if (path.basename(file) !== 'preload.js') return false;
+  try {
+    return JSON.parse(fs.readFileSync(path.join(path.dirname(file), '..', 'package.json'), 'utf8')).name === 'netbridge';
+  } catch {
+    return false;
   }
 }

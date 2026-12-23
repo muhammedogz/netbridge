@@ -19,10 +19,11 @@ import { constants as osConstants } from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
 import * as tty from 'tty';
+import { keepInChildren } from './children';
 import { startCollector } from './collector';
 import { parseAllowedHosts } from './collector/guard';
 import { MockStore } from './collector/mocks';
-import { preloadPath } from './handover';
+import { isPreload, preloadPath } from './handover';
 import { detectProject, runInit, runScriptCommand } from './init';
 import { parseBytes } from './limits';
 import { runMcp } from './mcp';
@@ -258,20 +259,10 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** Whether a file is the preload of a netbridge, of any version. */
-function isPreload(file: string): boolean {
-  if (path.basename(file) !== 'preload.js') return false;
-  try {
-    return JSON.parse(fs.readFileSync(path.join(path.dirname(file), '..', 'package.json'), 'utf8')).name === 'netbridge';
-  } catch {
-    return false;
-  }
-}
-
-/** The environment that loads the preload into every Node, Deno and Bun process the command starts. */
-function captureEnv(options: Options, port: number, token: string): NodeJS.ProcessEnv {
+/** The preload, and the environment that loads it into every Node, Deno and Bun process the command starts. */
+function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
-  const env = {
+  const settings = {
     ...withLocalBins(process.env),
     NETBRIDGE_PORT: String(port),
     NETBRIDGE_TOKEN: token,
@@ -285,9 +276,9 @@ function captureEnv(options: Options, port: number, token: string): NodeJS.Proce
     NETBRIDGE_BUN_PRELOAD: !bunPreload || isPreload(bunPreload) ? process.env.NETBRIDGE_BUN_PRELOAD : JSON.stringify([bunPreload]),
   };
   const { rest } = takeRequires(NODE_OPTIONS, isPreload);
-  const preload = preloadPath(path.join(__dirname, 'preload.js'), env);
-  return {
-    ...env,
+  const preload = preloadPath(path.join(__dirname, 'preload.js'), settings);
+  const env = {
+    ...settings,
     // After the app's own: only behind Yarn's .pnp.cjs can Node read packages
     // that are still zipped.
     NODE_OPTIONS: `${rest} --require ${quoteNodeOption(preload)}`.trim(),
@@ -295,6 +286,7 @@ function captureEnv(options: Options, port: number, token: string): NodeJS.Proce
     // programs built with `bun build --compile --aot` refuse to start with it.
     BUN_INSPECT_PRELOAD: preload,
   };
+  return { preload, env };
 }
 
 /** Whether a terminal controls this process, whatever its stdin is. */
@@ -371,7 +363,9 @@ async function main(): Promise<void> {
     command: shellCommand ?? command.join(' '),
     cwd: process.cwd(),
   });
-  const env = captureEnv(options, collector.port, token);
+  const { preload, env } = captureEnv(options, collector.port, token);
+  // For a command that is a script and sets NODE_OPTIONS in there.
+  keepInChildren(preload);
 
   // On stderr: what the command prints may be piped into something else.
   if (shellCommand) say(`\n  running: ${shellCommand}`);

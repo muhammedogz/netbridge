@@ -172,21 +172,21 @@ describe('preload path', () => {
   // unescaped Windows path (C:\Users\...) never loads. Linux can hold the same
   // characters in a directory name, so install a copy of the package there.
   it('loads from a path with backslashes, spaces and quotes', { skip: process.platform === 'win32' }, async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb \\ "quoted" '));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `nb \\ "quoted" it's `));
     try {
       for (const part of ['dist', 'ui', 'package.json']) {
         fs.cpSync(path.join(ROOT, part), path.join(dir, part), { recursive: true });
       }
-      const nb = await runCli({
-        cli: path.join(dir, 'dist', 'cli.js'),
-        command: [process.execPath, path.join(FIXTURES, 'basic.mjs')],
-        env: { TARGET_ORIGIN: origin.url },
-      });
-      try {
-        const list = await nb.waitForRequests((l) => l.length >= 5 && l.every(settled));
-        assert.ok(list.length >= 5);
-      } finally {
-        await nb.stop();
+      const app = path.join(FIXTURES, 'basic.mjs');
+      // The second one has it in a script too, next to an option of its own.
+      for (const command of [[process.execPath, app], ['sh', '-c', `NODE_OPTIONS=--no-warnings "${process.execPath}" "${app}"`]]) {
+        const nb = await runCli({ cli: path.join(dir, 'dist', 'cli.js'), command, env: { TARGET_ORIGIN: origin.url } });
+        try {
+          const list = await nb.waitForRequests((l) => l.length >= 5 && l.every(settled), `calls of ${command[0]}\n${nb.output}`);
+          assert.ok(list.length >= 5);
+        } finally {
+          await nb.stop();
+        }
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

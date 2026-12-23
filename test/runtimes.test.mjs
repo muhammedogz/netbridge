@@ -50,8 +50,8 @@ function project(files) {
 }
 
 /** Start a command without netbridge. */
-function start(command, env) {
-  const child = spawn(command[0], command.slice(1), { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+function start(command, env, cwd) {
+  const child = spawn(command[0], command.slice(1), { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   const run = { child, output: '', ended: new Promise((resolve) => child.on('close', resolve)) };
   child.stdout.on('data', (c) => (run.output += c));
   child.stderr.on('data', (c) => (run.output += c));
@@ -357,6 +357,49 @@ export async function load(name: string): Promise<Stock> {
         } finally {
           registry.close();
         }
+      });
+
+      it('can have workers, which see what they see without netbridge', async () => {
+        const dir = project({
+          'own.cjs': 'globalThis.loaded = (globalThis.loaded ?? 0) + 1;',
+          'job.mjs': `
+            const [name, inner] = process.argv.slice(2);
+            await (await fetch(process.env.TARGET_ORIGIN + '/plain?case=' + name)).text();
+            console.log('[app]', name, 'loaded', globalThis.loaded ?? 0, Worker.name, Bun.isMainThread);
+            if (inner) new Worker(new URL(import.meta.url), { argv: [inner] });`,
+          'main.mjs': `
+            import threads, { Worker as Thread } from 'node:worker_threads';
+            const job = new URL('./job.mjs', import.meta.url);
+            const ended = (worker) => new Promise((resolve) => (worker.on ? worker.on('exit', resolve) : worker.addEventListener('close', resolve)));
+            class Mine extends Thread {}
+            const options = Object.freeze({ argv: ['thread'] });
+            await ended(new Worker(job, { argv: ['web', 'inner'] }));
+            await ended(new Thread(job, options));
+            await ended(new Worker(job, { argv: ['own'], preload: './own.cjs' }));
+            const mine = new Mine(job, { argv: ['mine'], preload: ['./own.cjs'] });
+            console.log('[app]', mine instanceof Mine, mine instanceof Thread, mine.constructor === Mine, threads.Worker === Thread);
+            await ended(mine);
+            for (const Any of [Worker, Thread]) {
+              console.log('[app]', Any.name, Any.length, Any.prototype.constructor === Any, Object.keys(Any.prototype).includes('constructor'));
+              for (const args of [[], [undefined], [5]]) {
+                try {
+                  new Any(...args);
+                } catch (err) {
+                  console.log('[app]', err.name, err.message);
+                }
+              }
+            }`,
+        });
+        const alone = start(['bun', 'main.mjs'], { TARGET_ORIGIN: origin.url }, dir);
+        const under = await callsOf(['bun', 'main.mjs'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 5);
+        await alone.ended;
+        // The one in a worker may be done before or after the next one.
+        const said = (output) => output.match(/^\[app\] .*$/gm).sort();
+        assert.deepEqual(said(under.output), said(alone.output));
+        assert.equal(said(under.output).length, 14, under.output);
+        const names = ['inner', 'mine', 'own', 'thread', 'web'];
+        assert.deepEqual(Object.keys(under.calls).sort(), names);
+        assert.deepEqual(names.map((call) => places(under.calls[call])[0]), names.map(() => 'job.mjs:3'));
       });
 
       it('can be a server that is the default export, with a list of routes of its own', async () => {

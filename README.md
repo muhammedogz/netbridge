@@ -56,7 +56,7 @@ netbridge --overlay -- next dev     # a netbridge bubble on your app's pages
 netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
 ```
 
-netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node also worker threads. Their calls all go to one list.
+netbridge covers every Node, Bun and Deno process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list.
 
 netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does. That works when npm, pnpm, Yarn, cross-env or another program on Node runs the script, because netbridge then adds its option to the new value. It can't do that in a shell file or a Makefile, nor under `bun run` and `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
@@ -156,8 +156,9 @@ A few things are different there:
 
 - `deno serve` loads no preload, so netbridge doesn't see it. Start the same file with `DENO_AUTO_SERVE=1 deno run`, or call `Deno.serve()` yourself.
 - Deno needs `--allow-net`. If you allow only some hosts, netbridge prints the one to add, such as `--allow-net=127.0.0.1:4499`.
-- Calls made in a `Worker` don't show up. Those of child processes do.
-- Nor do the calls of a program that `bun build --compile` made.
+- On Deno, calls made in a `Worker` don't show up. Those of child processes do.
+- Calls of a program that `bun build --compile` made don't show up.
+- Up to version 1.4, Bun runs code of its own in place of the packages node-fetch and undici. Calls through these two and through `Bun.fetch()` show up from Bun 1.5 on.
 - On Bun, calls through ky have no line. A request counts as done once your handler has answered it, also when the body is still on its way out.
 - For compiled code, netbridge reads source maps from Bun 1.3 and Deno 2.8 on. Code that Vite runs on the server shows its file without a line.
 - Turborepo hides variables it doesn't know from your scripts. For an app on Bun, add `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]` to `turbo.json`.

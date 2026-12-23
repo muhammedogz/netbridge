@@ -76,7 +76,8 @@ Check these before suspecting netbridge:
 - The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: in a shell file or a Makefile, or under `bun run` or `deno task`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
 - It came from a process on something other than Node, Bun or Deno.
 - On Deno: the server runs with `deno serve`, which loads no preload. Use `DENO_AUTO_SERVE=1 deno run -A <file>`.
-- On Bun or Deno: it was made in a `Worker`, or by a program that `bun build --compile` made.
+- On Deno: it was made in a `Worker`.
+- On Bun: it was made by a program that `bun build --compile` made, or before Bun 1.5 through node-fetch, undici or `Bun.fetch()`.
 - On Bun in a Turborepo: `turbo.json` needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]`.
 - It's browser traffic: that's the browser's own Network tab.
 

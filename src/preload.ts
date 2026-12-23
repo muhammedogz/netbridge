@@ -134,7 +134,9 @@ try {
     patchInbound();
     patchServe();
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    if (self && !bun && !deno) require('./children').keepInChildren(self);
+    if (bun) require('./children').keepInWorkers(__filename);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    else if (self && !deno) require('./children').keepInChildren(self);
     // For a person at a terminal only: a program that runs this one may read
     // what it prints.
     if (setting('NETBRIDGE_QUIET') !== '1' && isatty(2)) {

@@ -113,7 +113,7 @@ export function codePlace({ file, line, column }: CodeLine, withColumn = false):
  * Whether `text` names a line of code: part of its path or of its function's
  * name, or with a number at the end that very line. `user.ts`, `app/page.tsx:12`
  * and `getUser` all do, and so does the absolute path that an editor copies.
- * `exact` asks for the whole path or name.
+ * `exact` asks for the whole path or name, or for all in a folder: `lib/`.
  */
 export function madeFrom({ file, line, name = '' }: CodeLine, text: string, exact = false): boolean {
   // A number that is still to come, `user.ts:`, asks for nothing.
@@ -123,8 +123,27 @@ export function madeFrom({ file, line, name = '' }: CodeLine, text: string, exac
   const path = file.toLowerCase();
   // Files are known by their path from where netbridge was started.
   if (/^(?:[a-z]:)?\//.test(wanted) && wanted.endsWith(`/${path.replace(/^(?:\.\.\/)+/, '')}`)) return true;
-  const has = (value: string) => (exact ? value === wanted : value.includes(wanted));
+  const isFolder = wanted.endsWith('/');
+  const has = (value: string) => (exact ? value === wanted || (isFolder && value.startsWith(wanted)) : value.includes(wanted));
   return has(path) || (!number && has(name.toLowerCase()));
+}
+
+/**
+ * Text for madeFrom(), given the full path of a file in or next to `cwd`, the
+ * folder netbridge was started in: the path its lines have, which is to be
+ * that very file. Anything else stays as it is. A full path from elsewhere,
+ * such as from outside of the container, still finds a file by its end.
+ */
+export function seenFrom(cwd: string, asked: string): { text: string; exact: boolean } {
+  // Stack traces have the files of ES modules as `file:///repo/lib/user.ts`.
+  const text = asked.replace(/^file:\/\/(?:\/(?=[a-z]:))?/i, '');
+  const [here, given] = [cwd, text].map((path) => path.replace(/\\/g, '/'));
+  const folder = here.slice(here.lastIndexOf('/') + 1);
+  const above = here.slice(0, -folder.length);
+  if (!folder || above === '/' || !given.toLowerCase().startsWith(above.toLowerCase())) return { text, exact: false };
+  const path = given.slice(above.length);
+  const inside = path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
+  return { text: inside ? path.slice(folder.length + 1) : `../${path}`, exact: true };
 }
 
 /** Why no request went out for a call that a cache answered; empty for one that did go out. */
@@ -183,6 +202,8 @@ export interface ViewConfig {
   bufferLimit?: number;
   /** The netbridge version serving the UI. */
   version?: string;
+  /** Where netbridge was started. */
+  cwd?: string;
 }
 
 /** GET /api/health. */

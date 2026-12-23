@@ -62,7 +62,7 @@ The filter input SHALL treat the entered text as whitespace-separated terms wher
 
 ### Requirement: Exclusions and keyed terms
 
-A leading `-` SHALL invert any term, hiding the rows it matches. A term of the form `key:value`, where the key is `url`, `host` (alias `domain`), `path`, `method`, `status` (alias `status-code`), `source` or `from`, SHALL match only that attribute: `url`, `host` (including the port) and `path` (including the query string) by case-insensitive substring; `method` and `source` by case-insensitive equality; `status` by response code, where `x` matches any digit and a shorter value matches as a prefix, or by the row state `error` or `pending`; `from` by any line of code on the way to the call, as a case-insensitive substring of its path or of its function's name, by an absolute path that ends with its path, or with `:<number>` at the end by that very line. A term with any other key SHALL be treated as free text. Incomplete terms (a lone `-`, a key with no value) SHALL be ignored, and no input SHALL throw.
+A leading `-` SHALL invert any term, hiding the rows it matches. A term of the form `key:value`, where the key is `url`, `host` (alias `domain`), `path`, `method`, `status` (alias `status-code`), `source` or `from`, SHALL match only that attribute: `url`, `host` (including the port) and `path` (including the query string) by case-insensitive substring; `method` and `source` by case-insensitive equality; `status` by response code, where `x` matches any digit and a shorter value matches as a prefix, or by the row state `error` or `pending`; `from` by any line of code on the way to the call, as a case-insensitive substring of its path or of its function's name, by its absolute path, or with `:<number>` at the end by that very line. An absolute path from outside the parent of the folder netbridge was started in, as another container has it, SHALL match any line whose path it ends with. A term with any other key SHALL be treated as free text. Incomplete terms (a lone `-`, a key with no value) SHALL be ignored, and no input SHALL throw.
 
 #### Scenario: Hide a telemetry collector
 
@@ -83,6 +83,11 @@ A leading `-` SHALL invert any term, hiding the rows it matches. A term of the f
 
 - **WHEN** the filter is `from:app/page.tsx:12`
 - **THEN** only calls with line 12 of `app/page.tsx` on their stack remain, also those made through a helper in another file
+
+#### Scenario: The full path of a file
+
+- **WHEN** netbridge was started in `/repo/apps/web` and the filter is `from:/repo/apps/admin/lib/api.ts`
+- **THEN** calls made from `../admin/lib/api.ts` remain, and those made from `lib/api.ts` are hidden
 
 #### Scenario: Incomplete input
 

@@ -31,6 +31,7 @@ export async function loadViewConfig(): Promise<ViewConfig> {
       startedAt: Number(c.startedAt) || 0,
       bufferLimit: Number(c.bufferLimit) || undefined,
       version: typeof c.version === 'string' ? c.version : undefined,
+      cwd: typeof c.cwd === 'string' ? c.cwd : undefined,
     };
   } catch {
     return { exclude: [], startedAt: 0 };

@@ -15,7 +15,7 @@
  * `localhost:4318` needs no escaping. No input can throw, and terms still
  * being typed ("-", "host:") are ignored rather than blanking the table.
  */
-import { madeFrom } from '../../src/protocol';
+import { madeFrom, seenFrom } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export type FilterKey = 'url' | 'host' | 'path' | 'method' | 'status' | 'source' | 'from' | 'op' | 'kind';
@@ -48,17 +48,24 @@ const KEYS = new Map<string, FilterKey>([
   ['kind', 'kind'],
 ]);
 
-export function parseFilter(query: string): FilterTerm[] {
+/** The terms of a query. `cwd` is where netbridge was started, for the full paths of files. */
+export function parseFilter(query: string, cwd = ''): FilterTerm[] {
   const terms: FilterTerm[] = [];
   for (const raw of query.toLowerCase().split(/\s+/)) {
     const negate = raw.startsWith('-');
     const token = negate ? raw.slice(1) : raw;
     const colon = token.indexOf(':');
     const key = colon > 0 ? KEYS.get(token.slice(0, colon)) : undefined;
-    const value = key ? token.slice(colon + 1) : token;
-    const exact = key && value.startsWith('=');
-    if (exact && value.length > 1) terms.push({ key, value: value.slice(1), negate, exact: true });
-    else if (value && !exact) terms.push({ key: key ?? null, value, negate });
+    let value = key ? token.slice(colon + 1) : token;
+    let exact = key !== undefined && value.startsWith('=');
+    if (exact) value = value.slice(1);
+    if (!value) continue;
+    if (key === 'from') {
+      const file = seenFrom(cwd, value);
+      value = file.text;
+      exact ||= file.exact;
+    }
+    terms.push({ key: key ?? null, value, negate, ...(exact && { exact }) });
   }
   // Free text last: it scans headers and bodies, so the cheap keyed terms get
   // the chance to reject a row first.

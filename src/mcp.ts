@@ -18,6 +18,7 @@ import {
   duplicateCounts,
   hostStats,
   madeFrom,
+  seenFrom,
   noBody,
   responseSize,
   startedAt,
@@ -93,13 +94,14 @@ function distance({ health }: Running): number {
  * To change something (`writes`) it has to be: another project's app may be
  * the only one running.
  */
-async function collector(args: Args, writes = false): Promise<{ base: string; note: string }> {
+async function collector(args: Args, writes = false): Promise<{ base: string; note: string; cwd?: string }> {
   const at = (port: number) => `http://127.0.0.1:${port}`;
   // NETBRIDGE_PORT in the MCP server's env pins the collector.
   const pinned = args.port || process.env.NETBRIDGE_PORT;
   if (pinned) {
     const port = Number(pinned);
-    if (await probe(port)) return { base: at(port), note: '' };
+    const it = await probe(port);
+    if (it) return { base: at(port), note: '', cwd: it.health.cwd };
     const others = await running();
     const from = args.port ? '' : ' (from NETBRIDGE_PORT)';
     const hint = others.length ? `. Running: ${others.map(named).join('; ')}. Pass "port" to use one of them` : '';
@@ -123,7 +125,7 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
   } else if (best.health.cwd && distance(best) === 3) {
     note = `(collector ${named(best)}, which is not this directory)\n`;
   }
-  return { base: at(best.port), note };
+  return { base: at(best.port), note, cwd: best.health.cwd };
 }
 
 async function api<T>(base: string, path: string, init?: RequestInit): Promise<T> {
@@ -376,7 +378,7 @@ const tools: Tool[] = [
     },
     annotations: READS,
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note, cwd = '' } = await collector(args);
       const q = new URLSearchParams({ summary: '1' });
       if (args.parent) q.set('parent', String(args.parent));
       if (args.source) q.set('source', String(args.source));
@@ -384,7 +386,10 @@ const tools: Tool[] = [
       if (Number(args.sinceSeconds) > 0) q.set('since', String(Math.floor(Date.now() - Number(args.sinceSeconds) * 1000)));
       let list = await api<EntrySummary[]>(base, `/api/requests?${q}`);
       if (args.url) list = list.filter((e) => e.url.toLowerCase().includes(String(args.url).toLowerCase()));
-      if (args.from) list = list.filter((e) => e.stack?.some((l) => madeFrom(l, String(args.from))));
+      if (args.from) {
+        const { text, exact } = seenFrom(cwd, String(args.from));
+        list = list.filter((e) => e.stack?.some((l) => madeFrom(l, text, exact)));
+      }
       if (args.method) list = list.filter((e) => e.method.toUpperCase() === String(args.method).toUpperCase());
       if (args.status) list = list.filter(statusMatcher(String(args.status)));
       const total = list.length;

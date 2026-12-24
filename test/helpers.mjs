@@ -68,13 +68,19 @@ export async function startOrigin() {
     } else if (route === '/moved') {
       res.writeHead(302, { location: req.url.replace(route, '/json') });
       res.end('it is somewhere else');
+    } else if (route === '/method/moved') {
+      res.writeHead(302, { location: req.url.replace(route, '/method') }).end();
+    } else if (route === '/method') {
+      res.end(req.method);
     } else if (route === '/terse') {
       res.writeHead(200, '', { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'terse' }));
     } else if (route === '/reset') {
       const { socket } = req;
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ route: 'reset' }), () => setTimeout(() => socket.resetAndDestroy(), 20));
+      // On Windows the client loses with the connection what it hasn't read yet.
+      const isLast = /close/i.test(req.headers.connection);
+      res.end(JSON.stringify({ route: 'reset' }), () => isLast || setTimeout(() => socket.resetAndDestroy(), 20));
     } else if (route === '/private') {
       const isKnown = req.headers.authorization !== undefined;
       res.writeHead(isKnown ? 200 : 401, { 'content-type': 'application/json', ...(!isKnown && { 'www-authenticate': 'Basic realm="shop"' }) });

@@ -284,12 +284,40 @@ describe('what to run', () => {
     assert.deepEqual(of('library', { 'Shop.csproj': '<Project Sdk="Microsoft.NET.Sdk">' }), []);
     assert.deepEqual(of('flutter', { 'pubspec.yaml': 'dependencies:\n  flutter:\n    sdk: flutter\n' }), ['flutter run']);
     assert.deepEqual(of('dart', { 'pubspec.yaml': 'name: x\n', 'bin/server.dart': '' }), ['dart run bin/server.dart']);
+    assert.deepEqual(of('fastapi', { 'pyproject.toml': 'dependencies = ["httpx", "fastapi[standard]>=0.115"]', 'uv.lock': '', 'app/main.py': '' }), ['uv run fastapi dev']);
+    assert.deepEqual(of('uvicorn', { 'requirements.txt': 'httpx\nfastapi==0.115\nuvicorn\n', 'app/main.py': '' }, ['.venv/bin/uvicorn']), ['.venv/bin/uvicorn app.main:app --reload']);
+    assert.deepEqual(of('flask', { 'requirements.txt': 'Flask>=3\n', 'app.py': '' }), ['flask run --debug']);
+    assert.deepEqual(of('factory', { 'pyproject.toml': 'flask = "^3"\n', 'poetry.lock': '', 'app/__init__.py': '' }), ['poetry run flask --app app run --debug']);
+    assert.deepEqual(of('rack', { 'config.ru': '', Gemfile: "gem 'sinatra'\ngem 'puma'\n" }), ['bundle exec puma']);
+    assert.deepEqual(of('quarkus', { 'pom.xml': '<artifactId>quarkus-maven-plugin</artifactId>' }), ['mvn quarkus:dev']);
+    assert.deepEqual(of('go', { 'go.mod': 'module x\n', 'main.go': '' }), ['go run .']);
+    assert.deepEqual(of('go-cmd', { 'go.mod': 'module x\n', 'cmd/api/main.go': '', 'cmd/worker/main.go': '' }), ['go run ./cmd/api', 'go run ./cmd/worker']);
+    assert.deepEqual(of('air', { 'go.mod': 'module x\n', 'main.go': '', '.air.toml': '' }), ['air']);
+    assert.deepEqual(of('rust', { 'Cargo.toml': '', 'src/main.rs': '' }), ['cargo run']);
+    assert.deepEqual(of('laravel', { ...scripts({ dev: 'vite' }), artisan: '', 'composer.json': '{"scripts":{"dev":["x"]}}' }), ['composer run dev']);
+    assert.deepEqual(of('laravel-old', { artisan: '', 'composer.json': '{}' }), ['php artisan serve']);
+    assert.deepEqual(of('symfony', { 'bin/console': '', 'public/index.php': '', 'composer.json': '{}' }), ['php -S localhost:8000 -t public']);
+  });
+
+  it('is looked for in a Makefile, and then by the names of files', { skip: process.platform === 'win32' }, () => {
+    const { devCommands } = createRequire(import.meta.url)('../dist/project.js');
+    const of = (name, files, programs) => devCommands(project(name, files, programs), '').map(({ command }) => command.join(' '));
+    assert.deepEqual(of('make', { Makefile: 'run := x\nbuild:\n\tx\ndev: build\n\tx\n', 'main.py': '' }), ['make dev']);
+    assert.deepEqual(of('make-build', { Makefile: 'run := x\nserve = a:b\nstart ?= c:d\nbuild:\n\tx\n', 'main.py': '' }), ['python main.py']);
+    assert.deepEqual(of('just', { justfile: "serve port='80':\n  x\n" }), ['just serve']);
+    assert.deepEqual(of('framework-first', { Makefile: 'dev:\n\tx\n', 'manage.py': '' }), ['python manage.py runserver']);
+    assert.deepEqual(of('file-js', { 'package.json': '{}', 'server.js': '', 'index.js': '' }), ['node server.js']);
+    assert.deepEqual(of('file-ts', { 'index.ts': '', 'bun.lock': '' }), ['bun index.ts']);
+    assert.deepEqual(of('file-php', { 'index.php': '' }), ['php -S localhost:8000']);
   });
 
   it('has to be said if there is nothing, or more than one', () => {
     const none = run(project('none', { 'readme.txt': '' }));
     assert.equal(none.status, 1);
     assert.match(none.stderr, /Say what to run: {2}netbridge <command>/);
+    const below = run(project('below', { 'backend/manage.py': '', 'docs/manage.py': '', 'web/package.json': '{"scripts":{"dev":"x"}}' }));
+    assert.equal(below.status, 1);
+    assert.match(below.stderr, /But there is in backend\/, web\/\. Try: {2}cd backend && netbridge\n/);
     const two = run(project('two', { ...scripts({ dev: 'x' }), 'manage.py': '' }));
     assert.equal(two.status, 1);
     assert.match(two.stderr, /netbridge npm run dev\n {2}netbridge \S+ manage\.py runserver/);

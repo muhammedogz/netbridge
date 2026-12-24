@@ -45,6 +45,12 @@ final class Apache5 {
         return seen(request);
     }
 
+    static Object hc5Proxied() throws IOException {
+        HttpGet request = new HttpGet(url("/json"));
+        request.setConfig(org.apache.hc.client5.http.config.RequestConfig.custom().setProxy(new org.apache.hc.core5.http.HttpHost("127.0.0.1", Forwarder.port())).build());
+        return seen(request);
+    }
+
     static Object hc5Post() throws IOException {
         HttpPost request = new HttpPost(url("/echo"));
         request.setEntity(new StringEntity("one ü", StandardCharsets.UTF_8));

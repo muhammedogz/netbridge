@@ -135,7 +135,7 @@ final class Call {
         for (Throwable inner = error.getCause(); inner != null && inner != reason; inner = inner.getCause()) {
             boolean isNew = inner.getMessage() != null && (reason.getMessage() == null || !reason.getMessage().contains(inner.getMessage()));
             // An error of the network says more than what a client makes of it. But if time was up, it is what came of that.
-            if (isNew && !(reason instanceof InterruptedIOException) && inner instanceof IOException) reason = inner;
+            if ((isNew && !(reason instanceof InterruptedIOException) || !(reason instanceof IOException)) && inner instanceof IOException) reason = inner;
         }
         String name = reason.getClass().getSimpleName();
         return reason.getMessage() == null ? name : name + ": " + reason.getMessage();

@@ -2,7 +2,7 @@
  * Gets the libraries of the fixture from Maven Central, and compiles it. There
  * are several versions of some of them, which no single project could have.
  *
- * `node build.mjs` prints the class path of each app.
+ * `node build.mjs` prints the arguments that `java` needs for each app.
  */
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -99,8 +99,10 @@ async function protoc(to) {
   await run(compiler, [`--plugin=protoc-gen-grpc-java=${plugin}`, `--java_out=${to}`, `--grpc-java_out=${to}`, '-I', path.join(here, '..'), 'shop.proto']);
 }
 
-/** Resolves with the class path of each app. */
-export async function build({ javac = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'javac') : 'javac' } = {}) {
+const jdk = (program) => (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', program) : program);
+
+/** Resolves with the arguments of `java` for each app. */
+export async function build() {
   fs.mkdirSync(cache, { recursive: true });
   const all = [...new Set(Object.values(APPS).flatMap((app) => app.jars))];
   const files = new Map(await Promise.all(all.map(async (jar) => [jar, await fetched(jar)])));
@@ -109,7 +111,7 @@ export async function build({ javac = process.env.JAVA_HOME ? path.join(process.
   fs.rmSync(bin, { recursive: true, force: true });
   const classes = (name) => path.join(bin, name);
   const compile = (name, release, sources, list, ...others) =>
-    run(javac, ['--release', String(release), '-Xlint:-options', '-g', '-encoding', 'UTF-8', '-d', classes(name), '-cp', [pathOf(list), ...others.map(classes)].join(path.delimiter), ...sources.flatMap(filesIn)]);
+    run(jdk('javac'), ['--release', String(release), '-Xlint:-options', '-g', '-encoding', 'UTF-8', '-d', classes(name), '-cp', [pathOf(list), ...others.map(classes)].join(path.delimiter), ...sources.flatMap(filesIn)]);
   const source = (name) => path.join(here, 'src', name, 'java');
   // The same app for the new names of the packages.
   const jakarta = path.join(bin, 'sources', 'jakarta');
@@ -119,14 +121,17 @@ export async function build({ javac = process.env.JAVA_HOME ? path.join(process.
     fs.writeFileSync(path.join(jakarta, `${to}.java`), text.replaceAll('javax.servlet', 'jakarta.servlet').replaceAll(from, to));
   }
   const generated = path.join(bin, 'sources', 'grpc');
-  await Promise.all([protoc(generated), compile('main', 8, [source('main')], [...OKHTTP_4, ...APACHE_4, ...APACHE_5])]);
+  // For a server with TLS.
+  const keys = path.join(bin, 'keys.p12');
+  const certificate = run(jdk('keytool'), ['-genkeypair', '-alias', 'app', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=localhost', '-ext', 'san=dns:localhost', '-storetype', 'PKCS12', '-keystore', keys, '-storepass', 'netbridge']);
+  await Promise.all([protoc(generated), certificate, compile('main', 8, [source('main')], [...OKHTTP_4, ...APACHE_4, ...APACHE_5])]);
   await Promise.all([
     compile('java11', 11, [source('java11')], [], 'main'),
-    compile('javax', 8, [source('javax')], [...TOMCAT_9, ...JETTY_9], 'main'),
+    compile('javax', 8, [source('javax')], APPS.javax.jars, 'main'),
     compile('jakarta', 17, [source('jakarta'), jakarta], [...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], 'main'),
     compile('grpc', 8, [source('grpc'), generated], GRPC, 'main'),
   ]);
-  return Object.fromEntries(Object.entries(APPS).map(([name, app]) => [name, [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]));
+  return Object.fromEntries(Object.entries(APPS).map(([name, app]) => [name, [`-Dshop.keys=${keys}`, '-cp', [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]]));
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) console.log(JSON.stringify(await build(), null, 2));

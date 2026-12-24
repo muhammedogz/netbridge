@@ -49,6 +49,12 @@ final class Apache4 {
         return seen(request);
     }
 
+    static Object hc4Proxied() throws IOException {
+        HttpGet request = new HttpGet(url("/json"));
+        request.setConfig(org.apache.http.client.config.RequestConfig.custom().setProxy(new org.apache.http.HttpHost("127.0.0.1", Forwarder.port())).build());
+        return seen(request);
+    }
+
     static Object hc4Handler() throws IOException {
         return CLIENT.execute(new HttpGet(url("/json")), new BasicResponseHandler());
     }

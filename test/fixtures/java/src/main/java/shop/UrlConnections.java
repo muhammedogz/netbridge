@@ -61,6 +61,11 @@ final class UrlConnections {
         return new Object[] {headers, connection.getResponseCode(), connection.getResponseMessage(), connection.getHeaderField(0), connection.getContentType(), connection.getURL(), body};
     }
 
+    static Object urlProxied() throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url("/json")).openConnection(Forwarder.proxy());
+        return new Object[] {connection.getResponseCode(), connection.usingProxy(), read(connection.getInputStream())};
+    }
+
     static Object urlPost() throws IOException {
         HttpURLConnection connection = post(url("/echo"), "one ü");
         return new Object[] {connection.getResponseCode(), read(connection.getInputStream())};

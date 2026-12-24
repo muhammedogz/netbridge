@@ -37,6 +37,11 @@ final class JdkClient {
         return new Object[] {response.statusCode(), response.version(), response.uri(), response.request().equals(request), response.headers().firstValue("Content-Type"), response.previousResponse(), response.body(), response.sslSession()};
     }
 
+    static Object jdkProxied() throws Exception {
+        HttpClient client = HttpClient.newBuilder().proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress("127.0.0.1", Forwarder.port()))).build();
+        return client.send(to(url("/json")).build(), BodyHandlers.ofString()).body();
+    }
+
     static Object jdkAsync() throws Exception {
         return CLIENT.sendAsync(to(url("/json")).build(), BodyHandlers.ofString()).thenApply(HttpResponse::body).join();
     }

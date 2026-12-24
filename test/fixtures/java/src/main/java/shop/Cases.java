@@ -21,7 +21,7 @@ public final class Cases {
     static final String NOBODY = "http://127.0.0.1:9/";
 
     /** The first ones are only there from Java 11 on. */
-    private static final String[] CLASSES = {"Apache4", "Apache5", "JdkClient", "OkHttp", "Shops", "UrlConnections"};
+    private static final String[] CLASSES = {"Apache4", "Apache5", "JdkClient", "JdkSecure", "OkHttp", "Secure", "Shops", "UrlConnections"};
     /** Servers of the app, each a `Site`. */
     private static final String[] SITES = {"HttpServers", "Jetty12", "Jetty9", "Tomcat11", "Tomcat9", "Undertow2"};
 

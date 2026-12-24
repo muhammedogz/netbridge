@@ -46,6 +46,7 @@ final class UrlConnections {
         String secure = "sun/net/www/protocol/https/AbstractDelegateHttpsURLConnection";
         weaver.add(connection, "getNewHttpClient", "", CONNECT)
             .add(secure, "getNewHttpClient", "", CONNECT)
+            .add(connection, "connect", "()V", new Connect())
             .add(secure, "connect", "()V", CONNECT_SECURELY)
             .add(client, "writeRequests", "Lsun/net/www/http/PosterOutputStream;Z)", WRITE)
             .add(client, "parseHTTP", "", READ)
@@ -78,6 +79,7 @@ final class UrlConnections {
                 java.net.ConnectException refused = exchange.rule.refused();
                 Headers headers = new Headers();
                 new Call(connection.getRequestMethod(), exchange.url.toString(), headers, Context.inbound(), told(exchange.rule)).fail(refused);
+                TOLD.put(refused, true);
                 throw new Hook.Thrown(refused);
             }
             Class<?> client = Class.forName("sun.net.www.http.HttpClient");
@@ -94,8 +96,23 @@ final class UrlConnections {
         }
     };
 
+    /** Errors of calls that the collector knows of already. */
+    private static final Attached<Boolean> TOLD = new Attached<Boolean>();
+
+    /** It could not connect, so there is no request that could be seen. */
+    private static class Connect extends Hook {
+        @Override
+        void failed(Object state, Object self, Object[] args, Throwable error) throws Throwable {
+            HttpURLConnection connection = (HttpURLConnection) self;
+            URL url = connection.getURL();
+            if (TOLD.get(error) != null || Link.isOwn(url.getHost(), url.getPort())) return;
+            Headers headers = headersIn(Its.get(self, "userHeaders"), 0);
+            new Call(connection.getRequestMethod(), withoutFragment(url), headers, Context.inbound(), told(null)).fail(error);
+        }
+    }
+
     /** What a mock rule answers comes without TLS. The rest of what https does after it has connected is left out then. */
-    private static final Hook CONNECT_SECURELY = new Hook() {
+    private static final Hook CONNECT_SECURELY = new Connect() {
         @Override
         Object before(Object self, Object[] args) throws Throwable {
             if ((Boolean) Its.get(self, "connected")) return null;
@@ -127,10 +144,12 @@ final class UrlConnections {
         Object before(Object self, Object[] args) throws Throwable {
             Object head = args[0];
             String[] line = ((String) Its.call(head, "getKey", 0)).split(" ");
+            // That one is for a proxy, and the real one comes after it.
+            if (line[0].equals("CONNECT")) return null;
             Exchange exchange = EXCHANGES.get(self);
             URL url = exchange != null ? exchange.url : new URL((URL) Its.get(self, "url"), line[1]);
             if (Link.isOwn(url.getHost(), url.getPort())) return null;
-            Headers headers = headersIn(head);
+            Headers headers = headersIn(head, 1);
             // It is the same client if the server only wants a password.
             Call before = CALLS.get(self);
             if (before != null && before.isAnswered()) before.end();
@@ -153,10 +172,10 @@ final class UrlConnections {
         return url.getRef() == null ? url.toString() : new URL(url.getProtocol(), url.getHost(), url.getPort(), url.getFile()).toString();
     }
 
-    /** What is in a MessageHeader, but for its first line. */
-    private static Headers headersIn(Object head) throws Exception {
+    /** What is in a MessageHeader. The first line is that of the request or the status, if it has one. */
+    private static Headers headersIn(Object head, int from) throws Exception {
         Headers headers = new Headers();
-        for (int i = 1; ; i++) {
+        for (int i = from; ; i++) {
             Object name = Its.call(head, "getKey", i), value = Its.call(head, "getValue", i);
             if (name == null && value == null) return headers;
             headers.add((String) name, value);
@@ -176,7 +195,7 @@ final class UrlConnections {
                 throw new Hook.Thrown(late);
             }
             // It can start over in there, if the server has closed a connection that was used before.
-            if (exchange != null) exchange.isHeld = true;
+            if (exchange != null && call != null) exchange.isHeld = true;
             return call;
         }
 
@@ -190,7 +209,7 @@ final class UrlConnections {
             int status = Integer.parseInt(parts[1]);
             // More comes after that one.
             if (status == 100) return result;
-            Headers headers = headersIn(args[0]);
+            Headers headers = headersIn(args[0], 1);
             call.response(status, parts.length > 2 ? parts[2] : "", headers, false);
             HttpURLConnection connection = (HttpURLConnection) args[args.length - 1];
             boolean isEmpty = "0".equals(headers.get("content-length")) || status == 204 || status == 304 || connection.getRequestMethod().equals("HEAD");

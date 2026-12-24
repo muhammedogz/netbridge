@@ -40,6 +40,10 @@ final class OkHttp {
         return seen(CLIENT.newCall(to(url("/json")).header("X-Of", "the app").build()).execute());
     }
 
+    static Object okProxied() throws IOException {
+        return seen(CLIENT.newBuilder().proxy(Forwarder.proxy()).build().newCall(to(url("/json")).build()).execute());
+    }
+
     private static CompletableFuture<Object> enqueue(OkHttpClient client, Request request) {
         CompletableFuture<Object> result = new CompletableFuture<>();
         client.newCall(request).enqueue(new Callback() {

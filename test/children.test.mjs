@@ -145,6 +145,25 @@ describe('DOTNET_STARTUP_HOOKS in the script of a shell', () => {
   });
 });
 
+describe('JAVA_TOOL_OPTIONS in the script of a shell', () => {
+  // With quotes of its own if there is a space in there.
+  const OURS = '"-javaagent:/net bridge/dist/agents/java/netbridge-agent.jar" ';
+  const inSh = (script, front = OURS) => keepInScript(script, { name: 'JAVA_TOOL_OPTIONS', front }, 'sh');
+  const inCmd = (script, front = '-javaagent:C:\\nb\\dist\\agents\\java\\netbridge-agent.jar ') => keepInScript(script, { name: 'JAVA_TOOL_OPTIONS', front }, 'cmd');
+
+  it('gets our option in front of its own', () => {
+    assert.equal(inSh('cd api && JAVA_TOOL_OPTIONS="-Xmx1g -Da=b" ./gradlew bootRun'), `cd api && JAVA_TOOL_OPTIONS='${OURS}'"-Xmx1g -Da=b" ./gradlew bootRun`);
+    assert.equal(inCmd('set JAVA_TOOL_OPTIONS=-Xmx1g&& gradlew bootRun'), 'set JAVA_TOOL_OPTIONS=-javaagent:C:\\nb\\dist\\agents\\java\\netbridge-agent.jar -Xmx1g&& gradlew bootRun');
+  });
+
+  it('is left alone where it is emptied, read or has a netbridge in it', () => {
+    const scripts = ['JAVA_TOOL_OPTIONS= java -jar app.jar', 'JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS -Xmx1g" java -jar app.jar', inSh('JAVA_TOOL_OPTIONS=-Xmx1g java -jar app.jar')];
+    for (const script of scripts) assert.equal(inSh(script, '-javaagent:/other/dist/agents/java/netbridge-agent.jar '), script);
+    const script = inCmd('set JAVA_TOOL_OPTIONS=-Xmx1g&& java -jar app.jar');
+    assert.equal(inCmd(script, '-javaagent:C:\\other\\dist\\agents\\java\\netbridge-agent.jar '), script);
+  });
+});
+
 describe('the script in front of node and bun', { skip: windows && 'not there on Windows' }, () => {
   const real = path.dirname(process.execPath);
   let dir;
@@ -303,7 +322,7 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

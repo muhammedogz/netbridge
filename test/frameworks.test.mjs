@@ -47,6 +47,7 @@ const APPS = {
     { name: 'SvelteKit, an endpoint', folder: 'sveltekit', command: ['vite', 'dev', ...PORT], url: '/checkout', file: 'src/routes/checkout/+server.ts', needs: ['@sveltejs/kit'] },
     { name: 'SvelteKit, a page', folder: 'sveltekit', command: ['vite', 'dev', ...PORT], url: '/shop', file: 'src/routes/shop/+page.server.ts', needs: ['@sveltejs/kit', 'axios'] },
     { name: 'React Router', folder: 'react-router', command: ['react-router', 'dev', ...PORT], url: '/shop', file: 'app/routes/shop.tsx', needs: ['@react-router/dev', 'axios'] },
+    { name: 'TanStack Start', folder: 'tanstack', command: ['vite', 'dev', ...PORT], url: '/shop', file: 'src/routes/shop.tsx', needs: ['@tanstack/react-start'] },
     { name: 'Astro, an endpoint', folder: 'astro', command: ['astro', 'dev', ...PORT], url: '/checkout', file: 'src/pages/checkout.ts', needs: ['astro'] },
     { name: 'Astro, a page', folder: 'astro', command: ['astro', 'dev', ...PORT], url: '/shop', file: 'src/pages/shop.astro', needs: ['astro', 'axios'] },
   ],

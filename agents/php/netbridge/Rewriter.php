@@ -20,8 +20,10 @@ final class Rewriter
         'file_get_contents', 'fopen', 'file', 'readfile', 'copy', 'get_headers',
         'fread', 'fgets', 'fgetc', 'stream_get_contents', 'stream_get_line', 'stream_copy_to_stream', 'fpassthru', 'fclose',
     ];
-    /** Those that take a reference, or no arguments. We only see what they return. */
-    private const RESULTS = ['curl_multi_info_read', 'get_included_files', 'get_required_files'];
+    /** Those that take a reference, or no arguments of interest. We only see what they return. */
+    private const RESULTS = ['curl_multi_info_read', 'get_included_files', 'get_required_files', 'get_defined_functions', 'get_declared_classes'];
+    /** Without them the app may have options set that we don't know of. */
+    private const SETS = ['curl_init', 'curl_setopt', 'curl_setopt_array', 'curl_copy_handle', 'curl_reset'];
     /** After these PHP has the headers in a variable, up to version 8.3. */
     private const STREAMS = ['file_get_contents', 'fopen', 'file', 'readfile', 'copy', 'get_headers'];
     private const INCLUDES = [\T_INCLUDE => 'path', \T_REQUIRE => 'path', \T_INCLUDE_ONCE => 'path_once', \T_REQUIRE_ONCE => 'path_once'];
@@ -45,6 +47,7 @@ final class Rewriter
         if ($code === false) {
             return null;
         }
+        Agent::$hasEnv = \str_contains($code, '$_ENV');
         $changed = self::code($code);
         if ($isMain && $changed !== null && \str_starts_with($changed, '#!')) {
             // PHP leaves out such a line of the script it starts with, but not of an included one.
@@ -63,14 +66,25 @@ final class Rewriter
         }
         $tokens = [];
         foreach (\PhpToken::tokenize($code) as $token) {
-            // Text in a string can look like a bracket.
-            if (!$token->isIgnorable() && $token->id !== \T_ENCAPSED_AND_WHITESPACE) {
+            // Text in a string or around the code can look like a bracket.
+            if (!$token->isIgnorable() && $token->id !== \T_ENCAPSED_AND_WHITESPACE && $token->id !== \T_INLINE_HTML) {
                 $tokens[] = $token;
             }
         }
         /** @var array<int, string> $added what goes in, by its position */
         $added = [];
+        [$own, $isInNamespace] = self::ownFunctions($tokens);
+        $open = [];
         foreach ($tokens as $i => $token) {
+            if (isset(self::OPENING[$token->text])) {
+                $open[] = $token->text;
+            } elseif (isset(self::CLOSING[$token->text])) {
+                \array_pop($open);
+            }
+            // What looks like a call there is the name of an attribute: `#[File('1M')]`.
+            if (\end($open) === '#[') {
+                continue;
+            }
             if (isset(self::INCLUDES[$token->id])) {
                 // Methods, constants and arguments may have such a name too.
                 if (!self::isCall($tokens, $i) || \in_array($tokens[$i + 1]->text ?? ';', [';', '=', ',', ')', ':', '}'], true)) {
@@ -88,6 +102,10 @@ final class Rewriter
                 Agent::$isWary = Agent::$isWary || !$asks;
             } elseif (($token->id === \T_STRING || $token->id === \T_NAME_FULLY_QUALIFIED) && ($tokens[$i + 1]->text ?? '') === '(') {
                 $name = \strtolower(\ltrim($token->text, '\\'));
+                $isGlobal = $token->id !== \T_STRING;
+                if (!$isGlobal && isset($own[$name])) {
+                    continue;
+                }
                 if ($name === 'proc_open' && self::isCall($tokens, $i)) {
                     self::addToProcess($added, $tokens, $i + 1);
                     continue;
@@ -100,13 +118,12 @@ final class Rewriter
                 if ($last === null) {
                     return null;
                 }
-                // `curl_exec(...)` makes a closure of it.
-                if ($tokens[$i + 2]->id === \T_ELLIPSIS && $i + 3 === $last) {
-                    Agent::$isWary = Agent::$isWary || \in_array($name, ['curl_init', 'curl_setopt', 'curl_setopt_array', 'curl_copy_handle', 'curl_reset'], true);
+                if (self::isPartial($tokens, $i + 1, $last)) {
+                    Agent::$isWary = Agent::$isWary || \in_array($name, self::SETS, true);
                     continue;
                 }
                 $headers = \PHP_VERSION_ID < 80400 && \in_array($name, self::STREAMS, true) ? ', $http_response_header ?? null' : '';
-                self::add($added, $token->pos, $hasArgs ? '\_NetBridge\done(\_NetBridge\mark(), ' : "\\_NetBridge\\$name(");
+                self::add($added, $token->pos, $hasArgs ? '\_NetBridge\done(\_NetBridge\mark(' . ($isInNamespace && !$isGlobal ? "__NAMESPACE__ . '\\$name'" : '') . '), ' : "\\_NetBridge\\$name(");
                 if ($hasArgs) {
                     self::add($added, $tokens[$i + 1]->pos + 1, "...\\_NetBridge\\args\\$name(");
                 }
@@ -133,12 +150,64 @@ final class Rewriter
         }
     }
 
+    /**
+     * Functions that the file has for itself, by their names in lower case: to
+     * call one of these without a namespace isn't to call PHP's. And whether
+     * the file is in a namespace, where another file may have more of them.
+     */
+    private static function ownFunctions(array $tokens): array
+    {
+        $own = [];
+        $isInNamespace = false;
+        foreach ($tokens as $i => $token) {
+            if ($token->id === \T_NAMESPACE) {
+                $isInNamespace = true;
+            } elseif ($token->id === \T_FUNCTION && !($tokens[$i - 1] ?? $token)->is([\T_PUBLIC, \T_PROTECTED, \T_PRIVATE, \T_STATIC, \T_FINAL, \T_ABSTRACT, \T_USE])) {
+                $name = $tokens[$i + 1]->text === '&' ? $tokens[$i + 2] : $tokens[$i + 1];
+                $own[\strtolower($name->text)] = true;
+            } elseif ($token->id === \T_USE) {
+                // `use function A\b, c as d;`, `use function A\{b, c as d};` and `use A\{function b, C};`
+                $names = [];
+                $isFunction = $isGroup = false;
+                for ($j = $i + 1; isset($tokens[$j]) && !\in_array($tokens[$j]->text, [';', '('], true); $j++) {
+                    $isFunction = $isFunction || $tokens[$j]->id === \T_FUNCTION;
+                    $isGroup = $isGroup || $tokens[$j]->text === '{';
+                    if ($tokens[$j]->is([\T_STRING, \T_NAME_QUALIFIED, \T_NAME_FULLY_QUALIFIED])) {
+                        $name = \strtolower(\ltrim($tokens[$j]->text, '\\'));
+                        // `use function curl_exec;` is PHP's own.
+                        if ($isGroup || \str_contains($name, '\\') || $tokens[$j - 1]->id === \T_AS) {
+                            $names[] = \substr($name, (int) \strrpos("\\$name", '\\'));
+                        }
+                    }
+                }
+                $own += $isFunction ? \array_fill_keys($names, true) : [];
+            }
+        }
+        return [$own, $isInNamespace];
+    }
+
+    /** Whether that makes a closure instead of a call: `f(...)`, or `f(?, 1)` since PHP 8.6. */
+    private static function isPartial(array $tokens, int $open, int $last): bool
+    {
+        for ($i = $open + 1, $depth = 0; $i < $last; $i++) {
+            $text = $tokens[$i]->text;
+            if ($depth === 0 && ($text === '?' || $text === '...') && \in_array($tokens[$i + 1]->text, [',', ')'], true)) {
+                return true;
+            }
+            $depth += isset(self::OPENING[$text]) ? 1 : (isset(self::CLOSING[$text]) ? -1 : 0);
+        }
+        return false;
+    }
+
     /** proc_open() fills a variable, so its command and its environment are changed where they stand. */
     private static function addToProcess(array &$added, array $tokens, int $open): void
     {
         $last = self::endOfBrackets($tokens, $open);
+        if ($last === null || self::isPartial($tokens, $open, $last)) {
+            return;
+        }
         $starts = [$open + 1];
-        for ($i = $open + 1, $depth = 0; $i < ($last ?? 0); $i++) {
+        for ($i = $open + 1, $depth = 0; $i < $last; $i++) {
             $text = $tokens[$i]->text;
             if ($depth === 0 && ($tokens[$i]->id === \T_ELLIPSIS || ($text === ':' && \in_array($i - 1, $starts, true)))) {
                 return;

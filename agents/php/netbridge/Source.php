@@ -40,6 +40,10 @@ final class Source
             if ($once && isset(self::$known[$file])) {
                 return $file;
             }
+            // A tool such as php-vcr has its own way to read files, and changes what is in them.
+            if (!self::isPlain($file)) {
+                return $path;
+            }
             $code = Cache::code($file);
             if ($code === null) {
                 // By its own path, as PHP would look next to our file for `require 'config.php'`.
@@ -55,6 +59,15 @@ final class Source
         self::$known[$file] = true;
         self::$ready[$file] = $code;
         return self::SCHEME . '://' . $file;
+    }
+
+    /** Whether PHP itself opens files, and nothing that the app has put in its place. */
+    public static function isPlain(string $file): bool
+    {
+        $stream = \fopen($file, 'r');
+        $is = $stream && \stream_get_meta_data($stream)['wrapper_type'] === 'plainfile';
+        $stream && \fclose($stream);
+        return $is;
     }
 
     /** The file that PHP would include. */

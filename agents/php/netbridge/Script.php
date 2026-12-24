@@ -37,6 +37,10 @@ final class Script
     public static function take(): bool
     {
         return Agent::$isOn && Agent::quiet(static function () {
+            // The auto_prepend_file of the app may have seen to that. Ours would end it.
+            if (!Source::isPlain(__FILE__)) {
+                return false;
+            }
             if (\PHP_SAPI === 'cli-server') {
                 self::holdCache() && self::cover();
                 return false;
@@ -72,7 +76,7 @@ final class Script
     /** The router script that router.php stands in for. */
     public static function router(): string
     {
-        $file = (string) \getenv('NETBRIDGE_PHP_ROUTER');
+        $file = Agent::setting('php_router');
         return Agent::$isOn ? Source::path($file, '', false) : $file;
     }
 
@@ -166,7 +170,7 @@ final class Script
             }
             $file = \realpath($path);
             if ($file === \dirname(__DIR__) . \DIRECTORY_SEPARATOR . 'router.php') {
-                $file = \realpath((string) \getenv('NETBRIDGE_PHP_ROUTER'));
+                $file = \realpath(Agent::setting('php_router'));
                 // This one can't stay as it is.
                 return [$file, Cache::code($file, true) ?? \file_get_contents($file)];
             }

@@ -19,7 +19,8 @@ final class Pending
     /** The one that this one is among the arguments of, or was made by. */
     private ?\WeakReference $outer;
 
-    public function __construct()
+    /** `$isOwn`: the app has a function of that name in the namespace of the call, so PHP calls that one. */
+    public function __construct(public bool $isOwn = false)
     {
         $this->outer = Hooks::$pending;
         Hooks::$pending = \WeakReference::create($this);
@@ -50,7 +51,7 @@ final class Hooks
     public static function isUrl(array $args): bool
     {
         $url = $args[0] ?? $args['filename'] ?? $args['from'] ?? $args['url'] ?? null;
-        return \is_string($url) && \preg_match('~^https?://~i', $url) === 1;
+        return \is_string($url) && (\strncasecmp($url, 'http://', 7) === 0 || \strncasecmp($url, 'https://', 8) === 0);
     }
 
     /** The same arguments. PHP 8.0 can't pass on those with a name. */
@@ -62,7 +63,7 @@ final class Hooks
     public static function args(string $class, string $function, array $args): array
     {
         $call = self::$pending?->get();
-        $changed = $call ? Agent::quiet(static function () use ($class, $function, $args, $call) {
+        $changed = $call && !$call->isOwn ? Agent::quiet(static function () use ($class, $function, $args, $call) {
             Agent::load('Link', 'Mocks', 'Stack', 'Call', 'Curl', 'Streams');
             return (__NAMESPACE__ . "\\$class")::before($function, self::inOrder($function, $args), $call);
         }) : null;
@@ -93,9 +94,10 @@ final class Hooks
     }
 }
 
-function mark(): Pending
+/** `$name`: that of the function in the namespace of the call, if it is in one. */
+function mark(string $name = ''): Pending
 {
-    return new Pending();
+    return new Pending($name !== '' && $name[0] !== '\\' && \function_exists($name));
 }
 
 function done(Pending $call, mixed $result, ?array $headers = null): mixed
@@ -127,6 +129,19 @@ function curl_multi_info_read(mixed $result): mixed
 }
 
 /** Without those of ours. */
+function get_defined_functions(mixed $names): mixed
+{
+    if (\is_array($names['user'] ?? null)) {
+        $names['user'] = \array_values(\array_filter($names['user'], static fn (string $name) => \strncasecmp($name, '_netbridge', 10) !== 0));
+    }
+    return $names;
+}
+
+function get_declared_classes(mixed $names): mixed
+{
+    return \is_array($names) ? \array_values(\array_filter($names, static fn (string $name) => !\str_starts_with($name, '_NetBridge\\'))) : $names;
+}
+
 function get_included_files(array $files): array
 {
     $ours = \dirname(__DIR__) . \DIRECTORY_SEPARATOR;

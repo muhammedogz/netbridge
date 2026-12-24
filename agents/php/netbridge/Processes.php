@@ -51,6 +51,10 @@ final class Processes
 
     public static function environment(mixed $env): mixed
     {
+        // The app may have it from $_SERVER, see Agent::hide().
+        if (\is_array($env) && ($env['NETBRIDGE_TOKEN'] ?? null) === '') {
+            $env['NETBRIDGE_TOKEN'] = Agent::setting('token');
+        }
         if (!self::$isPhp || !\is_array($env)) {
             return $env;
         }

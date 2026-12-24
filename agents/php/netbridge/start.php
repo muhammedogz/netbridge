@@ -17,22 +17,46 @@ final class Agent
      * see that, so there may be options that we don't know of.
      */
     public static bool $isWary = false;
+    /** Whether a file of the app that is about to be loaded has `$_ENV` in it. See hide(). */
+    public static bool $hasEnv = false;
     private static bool $hasSignals = false;
     private static ?\Closure $mute = null;
+    /** What fails with each error that preg_last_error() has: a pattern and a text. */
+    private const PATTERNS = [
+        \PREG_BACKTRACK_LIMIT_ERROR => ['/(*NO_JIT)(*NO_START_OPT)(*LIMIT_MATCH=1)a*b/', 'aaa'], \PREG_RECURSION_LIMIT_ERROR => ['/(*NO_JIT)(*NO_START_OPT)(*LIMIT_DEPTH=1)a*b/', 'aaa'],
+        \PREG_BAD_UTF8_ERROR => ['/a/u', "\xff"], \PREG_BAD_UTF8_OFFSET_ERROR => ['/a/u', "\xc3\xbc", 1], \PREG_INTERNAL_ERROR => ['/', ''],
+    ];
 
     public static function start(): void
     {
         self::$hasSignals = \function_exists('pcntl_async_signals') && \function_exists('pcntl_signal_dispatch');
-        // An app may have turned some of them off.
-        $needs = ['stream_socket_client', 'stream_select', 'stream_wrapper_register', 'set_error_handler', 'register_shutdown_function', 'debug_backtrace'];
-        self::$isOn = (int) self::setting('port') > 0 && \class_exists('PhpToken') && \array_filter($needs, 'function_exists') === $needs;
-        if (!self::$isOn) {
+        if ((int) self::setting('port') <= 0 || !\class_exists('PhpToken')) {
             return;
+        }
+        if (isset($_SERVER['NETBRIDGE_TOKEN'])) {
+            // A library that starts programs may take the names from here, with the values of getenv().
+            $_SERVER['NETBRIDGE_TOKEN'] = '';
+            $_SERVER = self::hide($_SERVER);
         }
         require __DIR__ . '/hooks.php';
         require __DIR__ . '/Cache.php';
         self::$isOn = \stream_wrapper_register(Source::SCHEME, Source::class);
         \register_shutdown_function([self::class, 'atEnd']);
+    }
+
+    /**
+     * The variables without the token, as error pages show them all. It is in the
+     * path of a file for Node and Bun too, which is as good without: see
+     * handover.ts. getenv() still has it, or no program that the app starts would.
+     */
+    public static function hide(array $variables): array
+    {
+        foreach (['NODE_OPTIONS', 'BUN_INSPECT_PRELOAD'] as $name) {
+            if (\is_string($variables[$name] ?? null)) {
+                $variables[$name] = \preg_replace('~[\\\\/]+eyJ[\w-]+[\\\\/]+\.\.(?=[\\\\/])~', '', $variables[$name]);
+            }
+        }
+        return $variables;
     }
 
     /** One of the settings in ini/netbridge.ini. */
@@ -58,6 +82,7 @@ final class Agent
     public static function quiet(\Closure $do, mixed $otherwise = null): mixed
     {
         $signals = self::$hasSignals && \pcntl_async_signals(false);
+        $preg = \preg_last_error();
         \set_error_handler(self::$mute ??= static fn () => true);
         try {
             return $do();
@@ -65,12 +90,26 @@ final class Agent
             self::trouble($error);
             return $otherwise;
         } finally {
+            if ($preg !== \preg_last_error()) {
+                self::failLike($preg);
+            }
             \restore_error_handler();
             if ($signals) {
                 \pcntl_async_signals(true);
                 \pcntl_signal_dispatch();
             }
         }
+    }
+
+    /** Our patterns have had PHP forget how the app's last one went. There is no other way to tell it. */
+    private static function failLike(int $error): void
+    {
+        if ($error === \PREG_JIT_STACKLIMIT_ERROR) {
+            \preg_match('/^(?:(a)|b)+$/', \str_repeat('ab', 1 << 16));
+            return;
+        }
+        [$pattern, $text, $from] = (self::PATTERNS[$error] ?? ['/a/', 'a']) + [2 => 0];
+        \preg_match($pattern, $text, $parts, 0, $from);
     }
 
     private static function trouble(\Throwable $error): void

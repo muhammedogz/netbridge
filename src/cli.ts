@@ -29,6 +29,7 @@ import { detectProject, runInit, runScriptCommand } from './init';
 import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
+import { dotnetAgent, dotnetHooks } from './dotnet';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
 import { packageVersion } from './version';
@@ -66,6 +67,7 @@ Examples:
   netbridge --keep-open -- node scripts/import.js
   netbridge -- python manage.py runserver
   netbridge -- bin/rails server
+  netbridge -- dotnet watch
   netbridge --port 5000 -- node server.js
   netbridge --exclude localhost:4318 -- pnpm dev
 
@@ -264,7 +266,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python or Ruby, into every process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby or .NET, into every process the command starts. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const settings = {
@@ -294,6 +296,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     BUN_INSPECT_PRELOAD: preload,
     PYTHONPATH: pythonPath(pythonAgent(__dirname), process.env.PYTHONPATH),
     ...rubyEnv(__dirname, process.env),
+    DOTNET_STARTUP_HOOKS: dotnetHooks(dotnetAgent(__dirname), process.env.DOTNET_STARTUP_HOOKS),
   };
   return { preload, env };
 }

@@ -1,13 +1,14 @@
 /**
  * Keeps netbridge in what this process starts. Node loads it by an option in
- * NODE_OPTIONS, Python by a folder in PYTHONPATH and Ruby by an option in
- * RUBYOPT. So a script that gives the variable a value of its own leaves it
+ * NODE_OPTIONS, Python by a folder in PYTHONPATH, Ruby by an option in RUBYOPT
+ * and .NET by a file in DOTNET_STARTUP_HOOKS. So a script that gives the variable a value of its own leaves it
  * out: `NODE_OPTIONS=--inspect next dev`. What runs such a script is mostly on
  * Node itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and adds what
  * is missing to the new value.
  */
 import * as childProcess from 'child_process';
 import { delimiter, dirname, win32 } from 'path';
+import { dotnetAgent, dotnetHooks, hasDotnetAgent } from './dotnet';
 import { isPreload } from './handover';
 import { hasAgent, pythonAgent } from './python';
 import { quoteNodeOption, takeRequires } from './quote';
@@ -30,7 +31,7 @@ const BEFORE_COMMAND = /^(?:\w+=|(?:env|exec|export|command|time|if|elif|then|el
 
 /** A variable that loads netbridge into the programs that get it. */
 interface Loader {
-  name: 'NODE_OPTIONS' | 'PYTHONPATH' | 'RUBYOPT' | 'RUBYLIB';
+  name: 'NODE_OPTIONS' | 'PYTHONPATH' | 'RUBYOPT' | 'RUBYLIB' | 'DOTNET_STARTUP_HOOKS';
   /** What does so at the front of any value. */
   front: string;
   /** A value with netbridge in it. It stays as it is if there is one already, of any version. */
@@ -43,6 +44,7 @@ const PATHS = {
   PYTHONPATH: String.raw`[\\/]dist[\\/]+agents[\\/]+python\b`,
   RUBYOPT: String.raw`[\\/]dist[\\/]+agents[\\/]+ruby\b`,
   RUBYLIB: String.raw`[\\/]dist[\\/]+agents[\\/]+ruby\b`,
+  DOTNET_STARTUP_HOOKS: String.raw`[\\/]dist[\\/]+agents[\\/]+dotnet\b`,
 };
 
 /**
@@ -96,7 +98,7 @@ function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined
 }
 
 /**
- * Have the children of this process load `preload`, or the agent for Python or Ruby.
+ * Have the children of this process load `preload`, or the agent for Python, Ruby or .NET.
  * Not the ones of spawnSync() and the like, which go another way.
  */
 export function keepInChildren(preload: string): void {
@@ -113,6 +115,10 @@ export function keepInChildren(preload: string): void {
   ];
   for (const { name, front } of rubyAgent(dirname(preload))) {
     loaders.push({ name, front, add: (value) => (hasRubyAgent(name, value) ? value : front + value) });
+  }
+  const hook = dotnetAgent(dirname(preload));
+  if (hook) {
+    loaders.push({ name: 'DOTNET_STARTUP_HOOKS', front: `${hook}${delimiter}`, add: (value) => (hasDotnetAgent(value) ? value : dotnetHooks(hook, value)!) });
   }
   const proto = childProcess.ChildProcess.prototype as unknown as { spawnargs: string[]; spawn(start: Start): unknown };
   const { spawn } = proto;

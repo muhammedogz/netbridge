@@ -74,7 +74,7 @@ interface AgentMessage {
 }
 
 const isPair = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every((part) => typeof part === 'string');
-const isLine = (value: any) => typeof value?.file === 'string' && typeof value.line === 'number' && typeof (value.name ?? '') === 'string';
+const isLine = (value: any) => typeof value?.file === 'string' && typeof (value.line ?? 0) === 'number' && typeof (value.name ?? '') === 'string';
 const isOutcome = (value: any) => Number.isInteger(value?.code) && typeof (value.message ?? '') === 'string';
 const listOf = (isOne: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(isOne);
 

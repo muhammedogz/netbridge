@@ -1,5 +1,5 @@
 /**
- * Scripts and programs that give NODE_OPTIONS, PYTHONPATH or RUBYOPT a value of
+ * Scripts and programs that give NODE_OPTIONS and the like a value of
  * their own. What they start would be without netbridge, which is loaded by an
  * option or a folder in there.
  */
@@ -124,6 +124,24 @@ describe('RUBYOPT in the script of a shell', () => {
     for (const script of scripts) assert.equal(inSh(script, '-r/other/dist/agents/ruby/_netbridge.rb '), script);
     const script = inCmd('set RUBYOPT=-W0&& ruby app.rb');
     assert.equal(inCmd(script, '-rC:/other/dist/agents/ruby/_netbridge.rb '), script);
+  });
+});
+
+describe('DOTNET_STARTUP_HOOKS in the script of a shell', () => {
+  const OURS = '/netbridge/dist/agents/dotnet/netbridge-hook.dll:';
+  const inSh = (script, front = OURS) => keepInScript(script, { name: 'DOTNET_STARTUP_HOOKS', front }, 'sh');
+  const inCmd = (script, front = 'C:\\nb\\dist\\agents\\dotnet\\netbridge-hook.dll;') => keepInScript(script, { name: 'DOTNET_STARTUP_HOOKS', front }, 'cmd');
+
+  it('gets our file in front of its own', () => {
+    assert.equal(inSh('cd api && DOTNET_STARTUP_HOOKS=/own/hook.dll dotnet run'), `cd api && DOTNET_STARTUP_HOOKS='${OURS}'/own/hook.dll dotnet run`);
+    assert.equal(inCmd('set DOTNET_STARTUP_HOOKS=C:\\own\\hook.dll&& dotnet run'), 'set DOTNET_STARTUP_HOOKS=C:\\nb\\dist\\agents\\dotnet\\netbridge-hook.dll;C:\\own\\hook.dll&& dotnet run');
+  });
+
+  it('is left alone where it is emptied, read or has a netbridge in it', () => {
+    const scripts = ['DOTNET_STARTUP_HOOKS= dotnet run', 'DOTNET_STARTUP_HOOKS="/own.dll:$DOTNET_STARTUP_HOOKS" dotnet run', inSh('DOTNET_STARTUP_HOOKS=/own.dll dotnet run')];
+    for (const script of scripts) assert.equal(inSh(script, '/other/dist/agents/dotnet/netbridge-hook.dll:'), script);
+    const script = inCmd('set DOTNET_STARTUP_HOOKS=C:\\own.dll&& dotnet run');
+    assert.equal(inCmd(script, 'C:\\other\\dist\\agents\\dotnet\\netbridge-hook.dll;'), script);
   });
 });
 
@@ -285,7 +303,7 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

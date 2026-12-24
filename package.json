@@ -1,7 +1,7 @@
 {
   "name": "netbridge",
   "version": "0.9.0",
-  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP and gRPC traffic (fetch, axios, ky, got, grpc-js) in Next.js and any Node.js, Bun, Deno, Python or Ruby app, bodies included.",
+  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP and gRPC traffic (fetch, axios, ky, got, grpc-js) in Next.js and any Node.js, Bun, Deno, Python, Ruby or .NET app, bodies included.",
   "keywords": [
     "debug",
     "devtools",
@@ -17,6 +17,9 @@
     "python",
     "ruby",
     "rails",
+    "dotnet",
+    "aspnetcore",
+    "csharp",
     "fetch",
     "axios",
     "server-side",
@@ -47,7 +50,7 @@
   "packageManager": "pnpm@10.34.1",
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:cli && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\" && tsc -p ui-src/tsconfig.json && vite build --config ui-src/vite.config.ts",
-    "build:cli": "tsc && esbuild src/preload.ts --bundle --platform=node --target=node18 --outfile=dist/preload.js && node -e \"const fs=require('fs');for(const n of ['node','bun']){const to='dist/bin/'+n+'/'+n;fs.cpSync('src/front.sh',to);fs.chmodSync(to,0o755)}fs.cpSync('agents','dist/agents',{recursive:true,filter:(f)=>!f.includes('__pycache__')})\"",
+    "build:cli": "tsc && esbuild src/preload.ts --bundle --platform=node --target=node18 --outfile=dist/preload.js && node -e \"const fs=require('fs');for(const n of ['node','bun']){const to='dist/bin/'+n+'/'+n;fs.cpSync('src/front.sh',to);fs.chmodSync(to,0o755)}fs.cpSync('agents','dist/agents',{recursive:true,filter:(f)=>!/__pycache__|^agents.dotnet/.test(f)})\" && node agents/dotnet/build.mjs",
     "build:ui": "vite build --config ui-src/vite.config.ts",
     "typecheck:ui": "tsc -p ui-src/tsconfig.json",
     "dev:ui": "vite --config ui-src/vite.config.ts",

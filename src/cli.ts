@@ -31,7 +31,7 @@ import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
 import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
-import { phpCommand, phpEnv, removePhpCache } from './php';
+import { isPhpClosed, phpCommand, phpEnv, removePhpCache, withoutPhp } from './php';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
 import { packageVersion } from './version';
@@ -385,13 +385,15 @@ async function main(): Promise<void> {
   const { preload, env } = captureEnv(options, collector.port, token);
   // For a command that is a script and sets NODE_OPTIONS in there, and for one that runs such scripts.
   keepInChildren(preload);
-  const php = phpCommand(command, __dirname);
+  const isClosed = isPhpClosed(command, __dirname);
+  const php = isClosed ? { command, env: withoutPhp(process.env) } : phpCommand(command, __dirname);
   Object.assign(env, php.env);
   if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
 
   // On stderr: what the command prints may be piped into something else.
   if (shellCommand) say(`\n  running: ${shellCommand}`);
   say(`\n  netbridge v${packageVersion()}  UI  →  http://localhost:${collector.port}\n`);
+  if (isClosed) say('  PHP may only open files in the folders of its setting open_basedir, so calls made in PHP will not show up.\n');
   const rules = mocks.list();
   if (rules.length) {
     const on = rules.filter((r) => r.enabled).length;

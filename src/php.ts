@@ -4,6 +4,7 @@
  * the path of that from a variable, so where only one of the two gets through,
  * PHP runs nothing of ours.
  */
+import { spawnSync } from 'child_process';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -46,6 +47,29 @@ export function phpEnv(dist: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
     NETBRIDGE_PHP_APPEND: path.join(folder, '..', 'append.php'),
   };
 }
+
+/**
+ * Whether the PHP of a command may only open files in some folders, and ours is
+ * in none of them. It would end with an error then instead of running the app.
+ * Asking takes as long as PHP does to start, so only commands that are sure to
+ * need one do.
+ */
+export function isPhpClosed([program = '', ...args]: string[], dist: string): boolean {
+  const name = path.basename(program).replace(/\.(?:exe|bat|phar)$/i, '');
+  const isPhp = /^php[\d.]*$/i.test(name);
+  if (!isPhp && !/^(?:artisan|composer|symfony)$/i.test(name)) return false;
+  const option = args.map((arg) => /^(?:-d)?open_basedir=(.*)$/.exec(arg)?.[1]).find((value) => value !== undefined);
+  const folders = option ?? spawnSync(isPhp ? program : 'php', ['-r', 'echo ini_get("open_basedir");'], { encoding: 'utf8', timeout: 3000 }).stdout ?? '';
+  const ours = path.join(phpAgent(dist), '..') + path.sep;
+  return folders !== '' && !folders.split(path.delimiter).some((folder) => ours.startsWith(path.join(folder, path.sep)));
+}
+
+/** The variables that leave the agent out. The ini file names nothing to run without them, should something add its folder again. */
+export const withoutPhp = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  PHP_INI_SCAN_DIR: env.PHP_INI_SCAN_DIR,
+  NETBRIDGE_PHP_PREPEND: undefined,
+  NETBRIDGE_PHP_APPEND: undefined,
+});
 
 /** Options of `php` that have their value in the next argument. */
 const WITH_VALUE = /^-[StcdzfBRFE]$/;

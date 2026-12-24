@@ -86,6 +86,9 @@ jobs:
           grep -q "dist/agents/dotnet/netbridge-agent.dll" pack.txt
           grep -q "dist/agents/java/netbridge-agent.jar" pack.txt
           grep -q "dist/agents/java/netbridge-core.jar" pack.txt
+          grep -q "dist/agents/php/prepend.php" pack.txt
+          grep -q "dist/agents/php/ini/netbridge.ini" pack.txt
+          grep -q "dist/agents/php/netbridge/Link.php" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
 
@@ -326,3 +329,61 @@ jobs:
         run: |
           home=JAVA_HOME_${{ matrix.java }}_${{ runner.arch }}
           NETBRIDGE_TEST_JAVA="${!home}/bin/java" node test/run.mjs java
+
+  # Apps on PHP: the oldest version that works and the newest, and those between
+  # them that need code of their own.
+  php:
+    name: PHP ${{ matrix.php }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        php: ['8.6']
+        include:
+          - os: ubuntu-latest
+            php: '8.0'
+          - os: ubuntu-latest
+            php: '8.3'
+          - os: ubuntu-latest
+            php: '8.5'
+    env:
+      NETBRIDGE_TEST_PHP: php
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, tokenizer, opcache
+          coverage: none
+          tools: composer
+
+      - name: Install
+        run: pnpm install --frozen-lockfile && composer install --no-interaction --working-dir=test/fixtures/php
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on PHP
+        run: node test/run.mjs php
+
+      # Apps as the guides of the frameworks have one make them.
+      - name: Test apps on frameworks for PHP
+        if: runner.os == 'Linux' && matrix.php == '8.5'
+        env:
+          NETBRIDGE_TEST_PHP_APPS: ${{ runner.temp }}/apps
+          COMPOSER_NO_INTERACTION: 1
+        run: |
+          mkdir "$NETBRIDGE_TEST_PHP_APPS"
+          composer create-project laravel/laravel "$NETBRIDGE_TEST_PHP_APPS/laravel"
+          composer create-project symfony/skeleton "$NETBRIDGE_TEST_PHP_APPS/symfony"
+          composer require --working-dir="$NETBRIDGE_TEST_PHP_APPS/symfony" symfony/http-client
+          cp -r test/fixtures/frameworks/php/slim "$NETBRIDGE_TEST_PHP_APPS"
+          composer install --working-dir="$NETBRIDGE_TEST_PHP_APPS/slim"
+          node test/run.mjs php-frameworks

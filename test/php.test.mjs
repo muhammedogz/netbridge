@@ -431,6 +431,21 @@ foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?
     }
   });
 
+  it('runs without netbridge where PHP may not open its files', async () => {
+    const file = write('closed/index.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json");');
+    const folder = path.dirname(file);
+    for (const [folders, count] of [[folder, 0], [[folder, ROOT].join(path.delimiter), 1]]) {
+      const args = ['-d', `open_basedir=${folders}`, file];
+      const [plain, { calls, stderr, ...run }] = await Promise.all([alone(args), under(args)]);
+      assert.deepEqual([run.stdout, run.ended, calls.length], ['{"route":"json","ok":true}', plain.ended, count]);
+      assert.equal(/open_basedir, so calls/.test(stderr), count === 0);
+    }
+    write('closed-ini/a.ini', `open_basedir=${folder}`);
+    const env = { PHP_INI_SCAN_DIR: scan(path.join(dir, 'closed-ini')) };
+    const { stdout, calls } = await under([file], { env });
+    assert.deepEqual([stdout, calls], ['{"route":"json","ok":true}', []]);
+  });
+
   it('can be written in any way that PHP takes', async () => {
     const ways = {
       names: `namespace A; class file { const INCLUDE = 1; function include($x) { return $x; } static function fopen($x) { return $x; } function &file($x) { return $x; } }

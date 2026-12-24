@@ -22,3 +22,16 @@ A few things don't work, or work differently:
 - Calls that a Sidekiq job makes stand on their own, without the request that asked for it. Under Falcon that also goes for those of an `Async` block, up to Ruby 3.1.
 - `--overlay` doesn't add its bubble to the pages of a Ruby server.
 - Up to Ruby 3.4 a backtrace can have a few more lines, from files named `<internal:netbridge/…>`.
+
+## With your framework
+
+Put `netbridge --` in front of the command that starts your app for development. Each of these was tested with the version named here, on Puma.
+
+| Framework | Command |
+|---|---|
+| Rails 8.1 | `netbridge -- bin/rails server` |
+| Sinatra 4.2 | `netbridge -- ruby app.rb` |
+| Sinatra 4.2, Grape and other Rack apps | `netbridge -- rackup` |
+| Sinatra 4.2 with a restart after each change | `netbridge -- rerun --background 'ruby app.rb'` |
+
+Rails loads changed code itself, and the calls of the new code show up with their new lines. On Ruby 4.0 rerun 0.14 crashes in a terminal without `--background`, with or without netbridge.

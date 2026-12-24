@@ -26,3 +26,16 @@ A few things don't work, or work differently:
 - Calls that a process pool or a Celery worker makes stand on their own, without the request that asked for them.
 - `--overlay` doesn't add its bubble to the pages of a Python server.
 - The traceback of a call that failed has a few more lines, from files in a folder named `_netbridge`.
+
+## With your framework
+
+Put `netbridge --` in front of the command that starts your app for development. Each of these was tested with the version named here. After a change to your code the reloaded app stays in the list.
+
+| Framework | Command |
+|---|---|
+| Django 6.1, sync and async views | `netbridge -- python manage.py runserver` |
+| FastAPI 0.168 | `netbridge -- fastapi dev` |
+| FastAPI under uvicorn | `netbridge -- uvicorn main:app --reload` |
+| Flask 3.1 | `netbridge -- flask run --debug` |
+
+None of them needs a setting. With uv, start its command: `netbridge -- uv run python manage.py runserver`.

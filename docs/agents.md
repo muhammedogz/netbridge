@@ -34,7 +34,7 @@ connection: close
 
 When the process ends, send the last chunk and read until the collector closes the connection. Then nothing is lost, and it takes a millisecond. Do that after everything else that runs at the end of a process, since the app may still make calls there.
 
-The answer has status 200 and a body that never ends. Its first line is the list of mock rules, a JSON array. Whenever the rules change, the whole list comes again as another line.
+The answer has status 200 and a body that never ends. Its first line is the list of mock rules, a JSON array. Whenever the rules change, the whole list comes again as another line. Of a `response` it has the `status` only, the collector keeps the headers and the body.
 
 The answer takes a few milliseconds, or longer on a busy machine. Until it comes, an agent can't know that it is the collector that listens there, so it holds its messages back. The first call waits for the rules, or one with a mock rule would reach the real backend. The agents for Python and Ruby have it wait for two seconds at most, and only once in a process. After that a thread waits for the answer and writes what has come up in the meantime. The end of the process waits for that too, again for two seconds at most.
 

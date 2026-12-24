@@ -76,7 +76,7 @@ export class Ingest {
     };
     // Agents get by with one connection: they read the mock rules from the answer.
     const agent = req.headers['x-netbridge-agent'] ? new AgentReader(take, cwd) : undefined;
-    if (agent) mocks.subscribe(req, res);
+    if (agent) mocks.subscribe(req, res, true);
     const lines = new LineReader(MAX_EVENT_BYTES, (line) => {
       let message: unknown;
       try {

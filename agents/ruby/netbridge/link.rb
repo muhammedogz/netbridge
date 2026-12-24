@@ -121,6 +121,13 @@ class Link
       nil
     end
 
+    # The same as a client of the app would have it.
+    def hand_over
+      socket = dial or return
+      socket.autoclose = false # that is up to the other one
+      ::TCPSocket.for_fd(socket.fileno)
+    end
+
     # Has a fiber wait in the block, along with its thread. A scheduler would have
     # others go on, which may want to tell something as well.
     def unscheduled(&block)

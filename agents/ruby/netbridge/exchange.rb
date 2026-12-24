@@ -42,6 +42,11 @@ class Exchange
     @at == OVER
   end
 
+  # Whether there is no response yet.
+  def waiting?
+    @at == WAITING
+  end
+
   # Whether a rule keeps the request from the real backend.
   def diverted?
     mocked? || refused?
@@ -72,6 +77,7 @@ class Exchange
 
   # Look at bytes of the request. Returns what to send in their place, if anything.
   quietly def sent(data)
+    data = data.b unless data.encoding == Encoding::BINARY
     unless @request_head
       sent_body(data)
       return
@@ -93,6 +99,7 @@ class Exchange
   # Look at bytes that came in. Returns `:too_early` if a rule wants the response
   # to come later. After that, go_on looks at them.
   quietly def received(data)
+    data = data.b unless data.encoding == Encoding::BINARY
     case @at
     when BODY then received_body(data)
     when WAITING
@@ -119,6 +126,16 @@ class Exchange
   # The end
   # -------------------------------------------------------------------------
 
+  # What raises an error in the block is why there is no response.
+  def during
+    done = false
+    result = yield
+    done = true
+    result
+  ensure
+    failed(AGENT.reason) unless done
+  end
+
   # The app gets this error. Without one it is a timeout.
   quietly def failed(error = nil)
     return if over?
@@ -135,7 +152,9 @@ class Exchange
 
   # The app has no more use for the connection.
   quietly def dropped(error)
-    if @at == BODY then finish(@has_body)
+    if @at == BODY
+      # Time can also be up while the client does something with what has come.
+      late?(error) ? failed(error) : finish(@has_body)
     elsif @at == WAITING
       error = nil if error.equal?(@earlier)
       failed(@error || error || 'closed before a response came')
@@ -143,6 +162,11 @@ class Exchange
   end
 
   private
+
+  # Clients have classes of their own for that.
+  def late?(error)
+    error.is_a?(Exception) && !error.equal?(@earlier) && error.class.name.to_s.include?('Timeout')
+  end
 
   def sent_body(data)
     @call&.request_body(@request_chunks ? @request_chunks.feed(data.b) : data)

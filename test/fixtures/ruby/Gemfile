@@ -2,10 +2,13 @@
 source 'https://rubygems.org'
 
 gem 'concurrent-ruby'
+gem 'excon'
 gem 'faraday'
 # The newest that is there as a binary. To compile it takes a quarter of an hour.
 gem 'grpc', *('~> 1.62.0' if RUBY_VERSION < '3.0'), *('~> 1.84.0' if Gem.win_platform?)
+gem 'http'
 gem 'httparty'
+gem 'httpclient'
 gem 'net-http-persistent'
 gem 'puma'
 gem 'rackup'

@@ -10,7 +10,7 @@ Minimal NestJS app showing netbridge capturing **both** HTTP stacks:
 
 ```bash
 pnpm install
-netbridge -- ts-node src/main.ts     # or: pnpm dev:netbridge
+netbridge ts-node src/main.ts     # or: pnpm dev:netbridge
 ```
 
 Open the printed netbridge UI (default http://localhost:4499), then:

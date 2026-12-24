@@ -1,0 +1,9 @@
+name: shop
+publish_to: none
+environment:
+  sdk: '>=2.19.0 <4.0.0'
+dependencies:
+  dio: any
+  http: any
+  shelf: any
+  shelf_router: any

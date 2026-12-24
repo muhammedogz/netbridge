@@ -157,7 +157,7 @@ function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls
       <div id="empty" role="status">
         <p className="empty-lead">not connected to netbridge</p>
         <p>
-          start your app through it, e.g. <code>npx netbridge -- next dev</code>, and this page picks it up
+          start your app through it, e.g. <code>npx netbridge next dev</code>, and this page picks it up
         </p>
       </div>
     );
@@ -173,7 +173,7 @@ function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls
       <p className="empty-head">nothing after a page load?</p>
       <ul className="empty-checks">
         <li>
-          the app has to run under netbridge: <code>npx netbridge -- &lt;your dev command&gt;</code>
+          the app has to run under netbridge: <code>npx netbridge &lt;your dev command&gt;</code>
         </li>
         <li>only the server's calls show here; the browser's own are in its DevTools</li>
         <li>

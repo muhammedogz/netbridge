@@ -114,11 +114,11 @@ The filter text SHALL be saved to `localStorage` on every change and restored on
 
 ### Requirement: CLI exclusions seed the filter
 
-`netbridge --exclude <pattern>` (repeatable) SHALL make the UI start with one exclusion term per pattern in the filter: a pattern that parses as a keyed term is negated as given, any other pattern becomes `-url:<pattern>`. The collector SHALL expose the patterns and its start time at `GET /api/config`, and the UI SHALL read them before its first render and merge missing terms into the saved filter once per collector run. Exclusion is view-only: capture, export and the API are unaffected.
+`netbridge --hide <pattern>` (repeatable) SHALL make the UI start with one exclusion term per pattern in the filter: a pattern that parses as a keyed term is negated as given, any other pattern becomes `-url:<pattern>`. The collector SHALL expose the patterns and its start time at `GET /api/config`, and the UI SHALL read them before its first render and merge missing terms into the saved filter once per collector run. Exclusion is view-only: capture, export and the API are unaffected.
 
 #### Scenario: Seeded from the command line
 
-- **WHEN** netbridge starts with `--exclude localhost:4318` and the saved filter is `method:post`
+- **WHEN** netbridge starts with `--hide localhost:4318` and the saved filter is `method:post`
 - **THEN** the UI opens with the filter `-url:localhost:4318 method:post` and requests to that url never appear in the list
 
 #### Scenario: User edits win within a run

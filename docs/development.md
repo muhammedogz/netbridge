@@ -1,0 +1,52 @@
+# Development
+
+```bash
+pnpm install
+pnpm build      # tsc → dist/, vite → ui/
+pnpm test       # node:test suites against the built CLI (no network needed)
+pnpm lint       # Biome
+```
+
+The agent for .NET needs the .NET SDK, version 10 or later, and the one for Java a JDK, version 11 or later. `pnpm build` leaves out an agent that it has no SDK for and builds the rest.
+
+`node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, http2, gRPC, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
+
+`node test/run.mjs runtimes` tests apps on Bun and Deno, and skips the one that isn't installed. `NETBRIDGE_TEST_RUNTIME=bun node test/run.mjs capture` runs the apps of another suite on Bun. For Deno, use `NETBRIDGE_TEST_RUNTIME="deno run -A"`.
+
+`node test/run.mjs python` tests apps on Python. It takes the `python3` it finds and leaves out what needs a package you don't have. `test/fixtures/python/requirements.txt` lists the packages, and `NETBRIDGE_TEST_PYTHON=path/to/python` picks another Python, one that has to have them all.
+
+`node test/run.mjs ruby` does the same for Ruby, with `ruby`, `test/fixtures/ruby/Gemfile` and `NETBRIDGE_TEST_RUBY`.
+
+`node test/run.mjs dotnet` builds an app with the .NET SDK, which gets a few packages from NuGet the first time, and tests that. It runs on the newest .NET you have. `NETBRIDGE_TEST_DOTNET_FRAMEWORK=net8.0` picks another one, and `NETBRIDGE_TEST_DOTNET` another `dotnet`.
+
+`node test/run.mjs java` compiles an app with the JDK in `JAVA_HOME` or on the `PATH`, which has to be version 17 or later, and tests that. It gets the libraries from Maven Central the first time. `NETBRIDGE_TEST_JAVA=path/to/java` runs the app on another Java, from version 8 on.
+
+## How it works
+
+```
+netbridge next dev
+   │
+   ├─ starts a local collector + web UI (127.0.0.1, your machine only)
+   └─ spawns your command with NODE_OPTIONS="--require netbridge/preload"
+        │  (Deno reads that too, for Bun it's BUN_INSPECT_PRELOAD,
+        │  for Python a folder in PYTHONPATH, for Ruby RUBYOPT,
+        │  for .NET DOTNET_STARTUP_HOOKS and for Java JAVA_TOOL_OPTIONS)
+        │
+        └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
+           (Next.js workers included; env vars propagate where CLI flags can't)
+             ├─ wraps globalThis.fetch       → fetch, ky, …
+             ├─ wraps http/https.request     → axios, got, …
+             ├─ wraps http2 and grpc-js      → gRPC, axios over HTTP/2, …
+             ├─ listens on undici's channels → undici.request, Pool, …
+             ├─ tracks the app's own server  → which request made each call
+             ├─ reads the call stack         → which line of your code did
+             ├─ watches the fetch of Next.js → calls its cache answers
+             ├─ applies mock rules (kept in sync with the collector)
+             └─ streams events to the collector (fire-and-forget)
+```
+
+- The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
+- If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
+- In Python, Ruby, .NET and Java an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. In Java it adds a few instructions to the classes of the clients and servers as the JVM loads them. [docs/agents.md](agents.md) describes what an agent has to do, for anyone who'd like to add a language.
+- netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
+- The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.

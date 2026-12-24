@@ -1,0 +1,57 @@
+# Configuration, security and limits
+
+## What it runs
+
+```bash
+netbridge                    # the dev command of the project in this folder
+netbridge dev                # a script of package.json
+netbridge next dev -p 3001   # any command
+netbridge "npm run api & npm run web"   # a line for the shell, in quotes
+```
+
+Without a command netbridge looks for a `dev` or `start` script in package.json, `bin/dev`, `bin/rails`, `manage.py`, Spring Boot or a Gradle application, an ASP.NET Core project, Flutter, and `bin/server.dart`. If there are several, it asks which one.
+
+## Flags
+
+Flags of netbridge go before the command, those of the command after it.
+
+
+- `--open`, `-o` opens the UI in your browser. `BROWSER` names another program for that.
+- `--port <n>`, `-p` picks the UI port. A busy port moves to the next free one; `0` takes any free one.
+- `--hide <pattern>` opens the UI with matching requests hidden, and is repeatable (see [Filtering](ui.md#filtering)).
+- `--mocks <file>` loads and saves mock rules (see [Mocking backends](mocks.md)).
+- `--overlay` adds the in-page bubble (see [The bubble](ui.md#the-bubble---overlay)).
+- `--keep-open` keeps the UI up after the command ends, until Ctrl+C. In a terminal that happens by itself for a script that made calls. `--no-keep-open` turns that off.
+- `--version` prints the installed version. The UI header and the start banner show it too.
+
+## Variables
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `NETBRIDGE_BODY_LIMIT` | `256KB` | how much to keep of each request and response body, at most `32MB`. Takes a unit (`512KB`, `2MB`) or plain bytes |
+| `NETBRIDGE_BUFFER_LIMIT` | `256MB` | total body and header size kept (collector and UI) before the oldest requests are dropped |
+| `NETBRIDGE_REDACT` | `1` | redact sensitive header values |
+| `NETBRIDGE_QUIET` | `0` | `1` leaves out what netbridge prints in a terminal after its start: the first call, and what became of the calls at the end |
+| `NETBRIDGE_ALLOWED_HOSTS` | | extra host names the UI may be opened under, comma-separated, for remote dev proxies (Codespaces, Gitpod). `localhost`, `127.0.0.1` and `[::1]` always work |
+
+## Security and privacy
+
+- The collector binds to `127.0.0.1` only.
+- Web pages you have open can't reach it. It answers only requests addressed to a loopback host name, which blocks DNS rebinding, and refuses writes from any origin but its own UI. It accepts captures only from processes it started, which carry a token made for that run.
+- netbridge redacts header values that hold a credential: any header whose name ends in `authorization`, `cookie`, `token`, `secret`, `password` or `key` (`x-api-key`, `private-token`, but not the likes of `idempotency-key`), any value that reads `Bearer …` or `Basic …`, and a JWT inside any other value. A secret in a header with another name, such as `x-session`, stays readable. `NETBRIDGE_REDACT=0` turns redaction off.
+- netbridge keeps query strings and bodies as they are. A token or password in one is readable in the UI, in an export, and by an agent that uses the API or the MCP server.
+- Any program on your machine can read the captures. There is no password.
+- netbridge keeps the first 256 KB of each body (`NETBRIDGE_BODY_LIMIT` changes that).
+- Captures live in memory, up to 4000 requests and 256 MB of bodies and headers (`NETBRIDGE_BUFFER_LIMIT`). The oldest go first. Nothing goes to disk, and nothing leaves your machine.
+- This is a development tool. Keep it out of production processes.
+
+## What it can't do
+
+- netbridge shows HTTP calls. How long a page took to render or a route to resolve are spans inside the framework. Use tracing for those.
+- Inbound requests (browser to your server) appear only as the parent of the calls they made. One that calls nothing doesn't show up. The browser's own DevTools covers that side.
+- Next.js runs Edge middleware and Edge functions in a sandbox. netbridge lists the calls they send, but not the lines they came from, nor the calls that the cache answered. Mock rules don't apply to them, and up to Next.js 14 their bodies are missing.
+- A `fetch` that MSW or nock answers inside your app never gets to netbridge.
+- Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
+- [gRPC](grpc.md) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
+- A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
+- netbridge can't see processes that run on something other than Node, Bun, Deno, Python, Ruby, .NET or Java, such as curl or a Go server. [Bun and Deno](bun-and-deno.md), [Python](python.md), [Ruby](ruby.md), [.NET](dotnet.md) and [Java](java.md) have a few limits of their own.

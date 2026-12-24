@@ -57,7 +57,7 @@ public static class Ends
                 break;
             case "WithACallNobodyWaitsFor":
                 _ = Client.GetStringAsync($"{Cases.Origin}/slow?forgotten");
-                await Task.Delay(200);
+                await Task.Delay(1000);
                 break;
         }
         return 0;

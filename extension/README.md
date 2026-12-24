@@ -17,7 +17,7 @@ ports), and switches when you navigate to another app.
 1. `chrome://extensions` → enable **Developer mode** (top right)
 2. **Load unpacked** → select this `extension/` folder
 3. Open DevTools on any page → **netbridge** tab
-4. Start your app: `npx netbridge -- next dev` — the panel connects by itself
+4. Start your app: `npx netbridge next dev` — the panel connects by itself
 
 Works in Chrome, Edge, Brave, and other Chromium browsers.
 

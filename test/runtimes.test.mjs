@@ -407,9 +407,23 @@ export async function load(name: string): Promise<Stock> {
               }
             }`,
         });
-        const alone = start(['bun', 'main.mjs'], { TARGET_ORIGIN: origin.url }, dir);
-        const under = await callsOf(['bun', 'main.mjs'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 5);
-        await alone.ended;
+        const both = async () => {
+          const alone = start(['bun', 'main.mjs'], { TARGET_ORIGIN: origin.url }, dir);
+          try {
+            let ended = false;
+            alone.ended.then(() => (ended = true));
+            const under = await callsOf(['bun', 'main.mjs'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 5);
+            await waitFor(() => ended, { timeoutMs: 20_000, label: `the end of the one without netbridge\n${alone.output}` });
+            return { alone, under };
+          } finally {
+            alone.child.kill('SIGKILL');
+          }
+        };
+        // Bun 1.3 can come to a halt when a worker ends that has started another one, without netbridge as well.
+        const { alone, under } = await both().catch((err) => {
+          if (!isOlder(version, '1.4.0') || !err.message.includes('waiting for the end of')) throw err;
+          return both();
+        });
         // The one in a worker may be done before or after the next one.
         const said = (output) => output.match(/^\[app\] .*$/gm).sort();
         assert.deepEqual(said(under.output), said(alone.output));

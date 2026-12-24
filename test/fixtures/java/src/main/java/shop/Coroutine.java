@@ -30,6 +30,11 @@ final class Coroutine extends SuspendLambda implements Function2<CoroutineScope,
         return FutureKt.future(GlobalScope.INSTANCE, Dispatchers.getDefault(), CoroutineStart.DEFAULT, new Coroutine(work, null)).get();
     }
 
+    /** Runs it here, and then on whatever thread it goes on. */
+    static String anywhere(Supplier<String> work) throws Exception {
+        return FutureKt.future(GlobalScope.INSTANCE, Dispatchers.getUnconfined(), CoroutineStart.DEFAULT, new Coroutine(work, null)).get();
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     public Continuation<Unit> create(Object value, Continuation<?> completion) {

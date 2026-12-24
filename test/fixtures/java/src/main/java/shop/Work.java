@@ -23,7 +23,7 @@ import org.apache.hc.core5.concurrent.DefaultThreadFactory;
  * for all requests, and their threads were made by some other one.
  */
 final class Work {
-    static final String[] ALL = {"Here", "Thread", "Pool", "Scheduled", "Timer", "ForkJoin", "Fork", "Common", "Chain", "Both", "Streams", "Virtual", "Coroutine", "Library", "Worker", "None"};
+    static final String[] ALL = {"Here", "Thread", "Pool", "Scheduled", "Timer", "ForkJoin", "Fork", "Common", "Chain", "Both", "Streams", "Virtual", "Coroutine", "Unconfined", "Library", "Worker", "None"};
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2);
     private static final ScheduledExecutorService SCHEDULED = Executors.newScheduledThreadPool(1);
@@ -88,6 +88,8 @@ final class Work {
                 return virtual().submit(call).get();
             case "Coroutine":
                 return Coroutine.of(() -> quietly(call));
+            case "Unconfined":
+                return Coroutine.anywhere(() -> quietly(call));
             case "Library":
                 CompletableFuture<String> soon = new CompletableFuture<>();
                 new DefaultThreadFactory("library", true).newThread(() -> soon.complete(quietly(call))).start();

@@ -1,0 +1,67 @@
+# frozen_string_literal: true
+
+# Calls that mock rules apply to, by each client. Prints what the app gets.
+require_relative 'cases'
+
+def by_net_http(url, body, timeout)
+  Net::HTTP.start(url.host, url.port, use_ssl: url.scheme == 'https', read_timeout: timeout) do |http|
+    response = http.post(url.request_uri, body, 'Origin' => 'http://app.test')
+    [response.code, response['x-mock'], response.body]
+  end
+end
+
+def by_persistent(url, body, timeout)
+  http = Net::HTTP::Persistent.new
+  http.read_timeout = timeout
+  response = http.request(url, Net::HTTP::Post.new(url).tap { |request| request.body = body })
+  [response.code, response['x-mock'], response.body]
+ensure
+  http&.shutdown
+end
+
+def by_faraday(url, body, timeout)
+  response = Faraday.new(request: { read_timeout: timeout }).post(url, body)
+  [response.status, response.headers['x-mock'], response.body]
+end
+
+def by_httparty(url, body, timeout)
+  response = HTTParty.post(url, body: body, read_timeout: timeout, format: :plain)
+  [response.code, response.headers['x-mock'], response.body]
+end
+
+def by_rest_client(url, body, timeout)
+  request = { method: :post, url: url.to_s, payload: body, read_timeout: timeout }
+  response = RestClient::Request.execute(request) { |any| any } # without a block it raises an error for a status
+  [response.code, response.headers[:x_mock], response.body]
+end
+
+CLIENTS = {
+  net_http: true,
+  persistent: defined?(Net::HTTP::Persistent),
+  faraday: defined?(Faraday),
+  httparty: defined?(HTTParty),
+  rest_client: defined?(RestClient),
+}.select { |_, there| there }.keys
+
+CLIENTS.each do |name|
+  [
+    ['answer', "#{ORIGIN}/answer?", 5],
+    ['nowhere', 'https://nowhere.test/items?', 5],
+    ['refuse', "#{ORIGIN}/refuse?", 5],
+    ['late', "#{ORIGIN}/echo?a=late&", 5],
+    ['too-late', "#{ORIGIN}/echo?a=late&", 0.1],
+    ['real', "#{ORIGIN}/echo?", 5],
+  ].each do |what, url, timeout|
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    seen = begin
+      __send__("by_#{name}", URI("#{url}by=#{name}"), 'sent', timeout).map { |value| value || 'none' }.join(' ')
+    rescue StandardError => error
+      error.class.name
+    end
+    late = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start > 0.9
+    puts "#{name} #{what} #{late ? 'late' : 'in time'} #{seen}"
+  end
+end
+
+# An app can use the connection for something else as well. With rules it isn't there yet.
+puts "socket #{session { |http| http.instance_variable_get(:@socket).io.remote_address.ip_port == ORIGIN.port }}"

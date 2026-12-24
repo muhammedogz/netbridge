@@ -1,0 +1,19 @@
+# What the tests in ruby.test.mjs need, in the newest version there is for the Ruby in use.
+source 'https://rubygems.org'
+
+gem 'concurrent-ruby'
+gem 'faraday'
+gem 'httparty'
+gem 'net-http-persistent'
+gem 'puma'
+gem 'rackup'
+gem 'railties'
+gem 'rest-client'
+gem 'sinatra'
+gem 'webrick'
+
+unless Gem.win_platform?
+  gem 'falcon' if RUBY_VERSION >= '3.3'
+  # It crashes on Ruby 4.0.
+  gem 'unicorn' if RUBY_VERSION < '4.0'
+end

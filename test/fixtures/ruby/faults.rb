@@ -110,6 +110,9 @@ jobs.each_slice(parts).map { |some| some[part] }.compact.each_with_index do |(ow
   seen.each { |one, what| puts "#{shown} fails: #{one} is #{what[0, 200]}, not #{expected[one][0, 200]}" if what != expected[one] }
 end
 start_over(false)
-again = names.map { |name| [name, seen_in(name)] }.to_h
-puts "tried #{tried} methods, #{idle.size} of them are not called in the cases#{', and left something broken' if again != expected}"
+names.each do |name|
+  seen = seen_in(name)
+  puts "after all of that #{name} is #{seen[0, 200]}, not #{expected[name][0, 200]}" if seen != expected[name]
+end
+puts "tried #{tried} methods, #{idle.size} of them are not called in the cases"
 $stderr.puts(idle.join(' ')) if ENV['SHOW']

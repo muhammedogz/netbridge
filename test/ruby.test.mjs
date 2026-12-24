@@ -37,12 +37,18 @@ const AGENT = path.join(ROOT, 'dist', 'agents', 'ruby', '_netbridge.rb');
 const same = (text) =>
   text.replaceAll('\r\n', '\n').replace(/^.*<internal:netbridge\/.*\n/gm, '').replace(/0x[0-9a-f]+/gi, '0x').replace(/\bpid=\d+/g, 'pid=');
 
+/**
+ * A port for a server that is started next. The system gives none of these to
+ * anyone who asks for any port, which other tests do hundreds of times. And as
+ * the server needs a while to take it, no port is given out twice, nor by two
+ * runs of these tests that are started together.
+ */
+let nextPort = 20_000 + (process.pid % 1000) * 10;
 const freePort = () =>
   new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
+    const port = nextPort++;
+    const server = net.createServer().on('error', () => resolve(freePort()));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)));
   });
 
 describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurrency: 3 }, () => {
@@ -426,8 +432,8 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
         // In a handler for a signal some versions of Ruby can't have a timeout, and so no connection.
         const works = !plain.stderr.includes("can't be called from trap context");
         for (const { url, status, cancelled } of calls) {
-          // Windows drops what such a process has just sent.
-          if (windows && way === 'by_force' && !status) continue;
+          // Windows drops what a process has just sent when it ends like that.
+          if (windows && ['by_force', 'at_once'].includes(way) && !status) continue;
           const isCancelled = /goes-on|open$/.test(url) ? true : undefined;
           assert.deepEqual({ url, status, cancelled }, { url, status: works || url.endsWith('before') ? 200 : undefined, cancelled: isCancelled }, way);
         }

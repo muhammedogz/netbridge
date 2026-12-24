@@ -310,7 +310,7 @@ if HAS_GRPC
       case request.id
       when 'none' then raise GRPC::NotFound.new('no such product: ü', { 'x-reason' => 'unknown' })
       when 'oops' then raise 'a bug of the server'
-      when 'late' then sleep(0.01) until call.deadline.to_time < Time.now - 0.1
+      when 'late' then sleep([call.deadline.to_time - Time.now, 0].max + 0.1) # which goes on if the clock is set
       end
       call.output_metadata['x-took'] = '3ms'
       call.send_initial_metadata('x-server' => 'one', 'x-bin' => "\x00\xff".b)

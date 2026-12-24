@@ -240,7 +240,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
   }
 
   /** Undefined for a call that isn't the app's. */
-  function newCall(method: string, url: string, headers: Header[], body: unknown): Call | undefined {
+  function newCall(method: string, url: string, headers: Header[], body: unknown, frames?: PhoneFrame[]): Call | undefined {
     const [, , host, path = ''] = /^(https?):\/\/(?:[^/?#]*@)?([^/?#]+)([^?#]*)/i.exec(url) ?? [];
     if (!host || (host === server && METRO.test(path))) return undefined;
     if (new RegExp(`^(?:localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2|${server.replace(/:\d+$/, '').replace(/[^\w-]/g, '\\$&')}):${port}$`).test(host)) return undefined;
@@ -254,7 +254,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
         if (call.isOver) return;
         if (phase === 'response') call.hasAnswer = true;
         if (phase === 'end' || phase === 'error') call.isOver = true;
-        tell({ n, phase, ts: now(), ...more });
+        tell({ n, phase, ...more, ts: more?.ts ?? now() });
       },
     };
     let piece: Piece = {};
@@ -272,7 +272,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
       method,
       url,
       headers,
-      frames: takeFrames(),
+      frames: [...(frames ?? takeFrames()), ...framesOfAxios(method, url)],
       mocked: rule?.id,
       mockAction: rule && mockAction(rule),
       ...piece,
@@ -470,6 +470,41 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
   }
 
   // -------------------------------------------------------------------------
+  // axios: it makes the call a moment later, when the app's lines are gone from the stack
+  // -------------------------------------------------------------------------
+
+  /** What the app has asked axios for, and no call was seen of yet. */
+  let asked: { path: string; method: string; frames: PhoneFrame[]; until: number }[] = [];
+  const pathOf = (url: string) => url.replace(/[?#].*$/, '');
+
+  function watchAxios(axios: any): void {
+    const { prototype } = axios.Axios;
+    if (typeof prototype.request !== 'function') return;
+    wrap(prototype, 'request', (request) => function (this: any, ...args: any[]) {
+      quietly(() => {
+        const config = typeof args[0] === 'string' ? { ...args[1], url: args[0] } : (args[0] ?? {});
+        if (asked.length >= 50) asked.shift();
+        asked.push({
+          path: pathOf(String(config.url ?? '')).replace(/^\.?\//, ''),
+          method: String(config.method ?? 'get').toUpperCase(),
+          frames: takeFrames(),
+          until: now() + 5000,
+        });
+      });
+      return request.apply(this, args);
+    });
+  }
+
+  /** Those of the oldest request that this call can be. An interceptor may have changed it, then there are none. */
+  function framesOfAxios(method: string, url: string): PhoneFrame[] {
+    if (asked.length === 0) return [];
+    const at = now();
+    asked = asked.filter(({ until }) => until > at);
+    const i = asked.findIndex((one) => one.method === method.toUpperCase() && pathOf(url).endsWith(one.path));
+    return i < 0 ? [] : asked.splice(i, 1)[0].frames;
+  }
+
+  // -------------------------------------------------------------------------
   // expo/fetch, which is the global fetch since SDK 56. It has native code of its own
   // -------------------------------------------------------------------------
 
@@ -488,14 +523,14 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
     const { prototype: request } = Native;
     const { prototype: response } = NativeResponse;
     const calls = new WeakMap<object, Fetch>();
-    /** The response that belongs to a request. */
-    const responses = new WeakMap<object, any>();
+    /** The response that belongs to a request, and the lines that made it: they are gone by the time it starts. */
+    const made = new WeakMap<object, { response: any; frames: PhoneFrame[] }>();
 
     // A request is made with the response that it is going to fill, and has no way to ask for that later.
     function NativeRequest(answer: any) {
-      const made = new Native(answer);
-      quietly(() => responses.set(made, answer));
-      return made;
+      const one = new Native(answer);
+      quietly(() => made.set(one, { response: answer, frames: takeFrames() }));
+      return one;
     }
     NativeRequest.prototype = request;
     module.NativeRequest = NativeRequest;
@@ -504,12 +539,21 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
     wrap(request, 'start', (start) => function (this: any, ...args: any[]) {
       const [url, init, body] = args;
       const method = init?.method ?? 'GET';
-      const call = quietly(() => newCall(method, String(url), (init?.headers ?? []).map(([name, value]: Header) => [String(name), String(value)]), body)) as Fetch | undefined;
+      const { response: answer, frames } = made.get(this) ?? {};
+      const headers = quietly(() => (init?.headers ?? []).map(([name, value]: Header) => [String(name), String(value)])) ?? [];
+      const call = quietly(() => newCall(method, String(url), headers, body, frames)) as Fetch | undefined;
       if (!call) return start.apply(this, args);
-      const answer = responses.get(this);
       quietly(() => {
         calls.set(this, call);
-        if (answer) calls.set(answer, call);
+        if (!answer) return;
+        calls.set(answer, call);
+        // When the last byte is in. The app may ask for the body after that, or never.
+        answer.addListener('readyForJSFinalization', () => {
+          call.doneAt = now();
+          later(() => {
+            if (!call.isRead) call.tell('end', { ts: call.doneAt });
+          }, 1000);
+        });
       });
       call.response = answer;
       const { rule } = call;
@@ -564,13 +608,6 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
         return;
       }
       call.tell('response', { status: answer.status, statusText: answer.statusText, headers: (answer._rawHeaders ?? []).map(([name, value]: Header) => [String(name), String(value)]) });
-      // When the last byte is in. The app may ask for the body after that, or never.
-      answer.addListener('readyForJSFinalization', () => {
-        call.doneAt = now();
-        later(() => {
-          if (!call.isRead) call.tell('end', { ts: call.doneAt });
-        }, 1000);
-      });
     }
 
     /** The app has its body in one piece. */
@@ -644,6 +681,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
   if (typeof WebSocket !== 'function' || typeof globals.XMLHttpRequest !== 'function') return;
   connect();
   watchRequests(globals.XMLHttpRequest);
+  whenLoaded(/[\\/]axios[\\/](?:index\.js|(?:dist|lib)[\\/].*axios\.c?js)$/, (exports) => watchAxios(exports.Axios ? exports : exports.default));
   whenLoaded(/[\\/]expo[\\/](?:src|build)[\\/]winter[\\/]fetch[\\/]ExpoFetchModule\.[jt]s$/, ({ ExpoFetchModule }) => watchExpoFetch(ExpoFetchModule));
 }
 

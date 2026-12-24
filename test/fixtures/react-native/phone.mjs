@@ -11,6 +11,8 @@ import http from 'http';
 import vm from 'vm';
 import zlib from 'zlib';
 
+// The app gets this process for itself, and puts its own in place of these.
+const { setTimeout, clearTimeout, process, console, Buffer, URL } = globalThis;
 const [, , bundleUrl, ORIGIN, isMultipart] = process.argv;
 const later = (fn, ms = 0) => setTimeout(fn, ms);
 
@@ -319,7 +321,7 @@ const modules = {
   ExceptionsManager: { reportException: ({ message, stack }) => console.error(message, stack?.slice(0, 4)), updateExceptionMessage: noop, dismissRedbox: noop },
   DeviceInfo: { getConstants: () => ({ Dimensions: { windowPhysicalPixels: { width: 1, height: 1, scale: 1, fontScale: 1, densityDpi: 1 }, screenPhysicalPixels: { width: 1, height: 1, scale: 1, fontScale: 1, densityDpi: 1 } } }) },
   DevSettings: { addMenuItem: noop, reload: noop, addListener: noop, removeListeners: noop },
-  NativeMicrotasksCxx: { queueMicrotask },
+  NativeMicrotasksCxx: { queueMicrotask: globalThis.queueMicrotask },
   LogBox: { show: noop, hide: noop },
 };
 
@@ -327,22 +329,14 @@ const modules = {
 // The app
 // ---------------------------------------------------------------------------
 
-const quiet = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug', 'trace'].map((name) => [name, (...args) => process.env.PHONE_DEBUG && console.error(...args)]));
+const { env } = process;
+const quiet = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug', 'trace'].map((name) => [name, (...args) => env.PHONE_DEBUG && console.error(...args)]));
 const app = {
   ORIGIN,
   STEPS: process.env.PHONE_STEPS?.split(","),
-  useAxios: process.env.PHONE_AXIOS === "1",
   report: (name, value) => process.stdout.write(`${JSON.stringify([name, value])}\n`),
   done: () => later(() => process.exit(0), Number(process.env.PHONE_STAYS ?? 300)),
   console: quiet,
-  performance,
-  setTimeout,
-  clearTimeout,
-  setInterval,
-  clearInterval,
-  setImmediate,
-  clearImmediate,
-  queueMicrotask,
   requestAnimationFrame: later,
   cancelAnimationFrame: clearTimeout,
   HermesInternal: { hasPromise: () => true, getRuntimeProperties: () => ({}), enablePromiseRejectionTracker: noop },
@@ -353,17 +347,20 @@ const app = {
   // Any other is one that does nothing: React Native has a long list of them.
   __turboModuleProxy: (name) => (modules[name] ??= new Proxy({}, { get: (_, key) => (key === 'getConstants' ? () => ({}) : noop) })),
   nativeModuleProxy: {},
+  // It draws nothing.
+  nativeFabricUIManager: new Proxy({}, { get: () => noop }),
   nativeModules: modules,
   nativePerformanceNow: () => performance.now(),
-  TextDecoder,
-  TextEncoder,
   expo: { modules: { ExpoFetchModule: { NativeRequest, NativeResponse } }, EventEmitter: Emitter, SharedObject, SharedRef: SharedObject, NativeModule, expoModulesCoreVersion: { version: '58.0.0', major: 58, minor: 0, patch: 0 }, uuidv4: () => randomBytes(16).toString('hex'), uuidv5: () => '', getViewConfig: () => null, reloadAppAsync: noop },
 };
-app.global = app.globalThis = app.self = app;
-vm.createContext(app);
+// What no engine of a phone brings along.
+for (const name of ['fetch', 'Headers', 'Request', 'Response', 'FormData', 'WebSocket', 'EventSource', 'Blob', 'File', 'navigator', 'AbortController', 'AbortSignal', 'process', 'Buffer']) delete globalThis[name];
+for (const [name, value] of Object.entries(app)) Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true });
+// Hermes has them all.
+Error.stackTraceLimit = 100;
 process.on('uncaughtException', (err) => {
   console.error('the app failed:', err);
   process.exit(1);
 });
 // What the native side passes on for the name of the code.
-vm.runInContext(bundle, app, { filename: bundleUrl.replace('?', '//&') });
+vm.runInThisContext(bundle, { filename: bundleUrl.replace('?', '//&') });

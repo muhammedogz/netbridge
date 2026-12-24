@@ -3,7 +3,6 @@
  * bundle of the real Metro and in the one of the stand-in (see metro.js).
  */
 const { ORIGIN, report, done } = globalThis;
-const axios = globalThis.useAxios ? require('axios') : undefined;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -100,12 +99,8 @@ const steps = {
     Object.keys(globalThis).filter((name) => /bridge/i.test(name) && !/^(RN\$|__fb)/.test(name)),
   ],
 };
-if (axios) {
-  steps.axios = async function withAxios() {
-    const res = await axios.post(`${ORIGIN}/echo?n=10`, { a: 1 });
-    return [res.status, res.data, res.config.url.replace(ORIGIN, '')];
-  };
-}
+// Those with libraries, which only a bundle of Metro's has (see libraries.js).
+Object.assign(steps, globalThis.moreSteps);
 
 function Aborter() {
   const controller = new AbortController();

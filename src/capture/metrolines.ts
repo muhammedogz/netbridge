@@ -28,8 +28,12 @@ const IDENTIFIER = /^[\p{ID_Start}$_#][\p{ID_Continue}$]*(?:\.[\p{ID_Start}$_#][
 /** The name of a function, without what Babel adds for an async one. */
 function nameOf(given: unknown): string | undefined {
   const name = String(given ?? '').replace(/^\?anon_\d+_/, '');
-  return name !== 'anonymous' && name !== 'global' && IDENTIFIER.test(name) ? name : undefined;
+  // The last are callbacks as Metro calls them, and what Babel makes of a loop.
+  return IDENTIFIER.test(name) && !/^(?:anonymous|global)$|\$argument_\d|^_loop\d*$/.test(name) ? name : undefined;
 }
+
+/** `load` for `Shop.load` and `_load`. */
+const last = (name = '') => name.replace(/^.*\./, '').replace(/^_/, '');
 
 export class MetroLines {
   private readonly known = new Map<string, Place>();
@@ -57,16 +61,24 @@ export class MetroLines {
     await this.last;
     const lines: CodeLine[] = [];
     let guest: CodeLine | undefined;
+    /** The async function that Babel's helper runs: next come what it made of that one and the function that calls it. */
+    let inHelper: string | undefined;
     frames.forEach(([name], i) => {
       const place = this.known.get(keys[i]);
-      if (!place || PLUMBING.test(place.file)) return;
+      if (!place) return;
+      if (PLUMBING.test(place.file)) {
+        if (/asyncToGenerator\.js$/.test(place.file)) inHelper = lines[lines.length - 1]?.name;
+        return;
+      }
       const line = { ...place, name: nameOf(name) ?? place.name };
+      if (inHelper && last(line.name) === last(inHelper)) return;
+      inHelper = undefined;
       if (PACKAGE.test(place.file)) {
         if (!HTTP_CLIENT.test(place.file)) guest ??= line;
         return;
       }
-      const before = lines[lines.length - 1];
-      if (before?.file === line.file && before.line === line.line) before.name ??= line.name;
+      const same = lines.find((one) => one.file === line.file && one.line === line.line);
+      if (same) same.name ??= line.name;
       else if (lines.length < MAX_LINES) lines.push(line);
     });
     return lines.length > 0 ? lines : guest && [guest];

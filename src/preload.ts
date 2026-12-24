@@ -148,6 +148,8 @@ try {
     // Tools such as ts-node load the app's server into their own process.
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     if (nextVersions.length > 0) require('./capture/cached').watchNextFetch(Math.min(...nextVersions));
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    if (!bun && !deno) require('./capture/evaluated').watchEvaluated();
     patchUndici();
     patchInbound();
     patchServe();

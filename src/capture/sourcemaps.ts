@@ -1,8 +1,8 @@
 /**
  * Finds the source map of a script that runs in this process. Node keeps track
  * of them only under --enable-source-maps. The dev servers of Next.js 15 and
- * later, tsx and Vite run with it; for the rest the map is read here, from
- * where the build left it.
+ * later, tsx and Vite 8 run with it; for the rest the map is read here, from
+ * where the build left it, or from the code that Vite evaluates.
  *
  * A map takes about 25 ms per MB to read, once per script.
  */
@@ -12,6 +12,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { bun, deno, mayUse } from '../runtime';
 import { now } from './clock';
+import { evaluated, mapIn } from './evaluated';
 
 type SourceMap = nodeModule.SourceMap;
 
@@ -186,6 +187,9 @@ function mapOfModule(module: string): SourceMap | undefined {
 
 // ---------------------------------------------------------------------------
 
+/** By the version of a module that Vite has evaluated. */
+const ofModules = new WeakMap<object, { map?: SourceMap }>();
+
 /** Has Node read the map, the first time it is asked for. Node 21 throws for one it can't make sense of. */
 function mapOfNode(name: string): SourceMap | undefined {
   // These two tell the lines of what they compile as they are in the source.
@@ -212,11 +216,14 @@ function isLeftOut(script: string): boolean {
 /**
  * The map of the code that calls itself `name`, which is a url or a path.
  * `script` is the file it is in; code that was made with eval() is in none.
+ * `hash` is what V8 tells evaluated code by.
  */
-export function sourceMapOf(name: string, script?: string): SourceMap | undefined {
+export function sourceMapOf(name: string, script?: string, hash?: string): SourceMap | undefined {
   if (script && isLeftOut(script)) return undefined;
   const nodes = mapOfNode(name);
   if (nodes) return nodes;
+  const module = hash && evaluated(name, hash);
+  if (module) return remembered(ofModules, module, () => parse(mapIn(module), script ?? name));
   if (script) return mapOfFile(name, script);
   return name.startsWith('webpack-internal:') ? mapOfModule(name) : undefined;
 }

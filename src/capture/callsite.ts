@@ -296,7 +296,8 @@ function locate({ site, file }: Frame): Place | undefined {
   const script = scriptOf(file);
   // As it is, not as its map has it.
   if (PACKAGE.test(file)) return script ? { file: script, line, column } : undefined;
-  const map = sourceMapOf(file, script);
+  // Node 18 has no hash.
+  const map = sourceMapOf(file, script, !bun && site.isEval() ? site.getScriptHash?.() : undefined);
   if (map) {
     const entry = map.findEntry(line - 1, column - 1) as Partial<SourceMapping>;
     // The closest entry before that place. For code the bundler added that is

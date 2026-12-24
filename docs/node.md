@@ -29,7 +29,6 @@ Put `netbridge` in front of the command that starts your app for development. Ea
 
 - The list has the calls that the server makes, in route handlers, loaders, server functions and pages that it renders. Calls that the browser makes are in its DevTools.
 - Next.js also asks the npm registry about newer versions of itself, and that call is in the list too. `--hide registry.npmjs.org` hides it.
-- With SvelteKit 2 and React Router 7 a call shows its file without a line, as Vite keeps the source maps to itself there. `NODE_OPTIONS=--enable-source-maps npx netbridge vite dev` brings the lines back.
 - When a coding agent runs `astro dev`, Astro moves the server to the background and the command ends, and netbridge with it. The agent has to run `netbridge astro dev --ignore-lock`.
 
 ## Your own NODE_OPTIONS

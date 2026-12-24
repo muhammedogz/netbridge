@@ -165,9 +165,11 @@ class _Link(object):
 
     def write_all(self, patience):
         self.socket.settimeout(patience)
-        while self.take():
-            self.wrote(self.socket.send(self.unsent[:65536], _NO_SIGPIPE))
-        self.socket.settimeout(0)
+        try:
+            while self.take():
+                self.wrote(self.socket.send(self.unsent[:65536], _NO_SIGPIPE))
+        finally:
+            self.socket.settimeout(0)  # or the next one that looks for new rules waits forever
 
     def take(self):
         while self.queue:

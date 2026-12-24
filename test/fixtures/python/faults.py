@@ -3,12 +3,18 @@ the app sees in the cases of cases.py with what it sees otherwise.
 
     python faults.py [part] [of parts]
 """
+import _socket
+import faulthandler
 import importlib
 import sys
 import types
 
 import _netbridge
 import cases
+from _netbridge import link
+
+# If something hangs, say where. The test waits for longer than that.
+faulthandler.dump_traceback_later(90, exit=True)
 
 MODULES = (
     'calls', 'context', 'exchange', 'link', 'mocks', 'wire', 'inbound', 'on_http_client', 'on_urllib3', 'on_httpcore',
@@ -31,6 +37,18 @@ IN_THE_WAY = {
 
 class Fault(Exception):
     pass
+
+
+class Busy(_socket.socket):
+    """A connection that takes nothing at once, so that a thread has to write everything. On Windows that happens by itself."""
+
+    def send(self, data, flags=0):
+        if self.gettimeout() == 0:
+            raise BlockingIOError
+        return super().send(data, flags)
+
+
+SOCKETS = {False: _socket, True: types.SimpleNamespace(**dict(vars(_socket), socket=Busy))}
 
 
 def functions():
@@ -88,9 +106,14 @@ part, parts = (int(arg) for arg in sys.argv[1:3]) if len(sys.argv) > 2 else (0, 
 _netbridge.trouble = lambda: None
 expected = {name: cases.seen_in(name) for name in CASES}
 tried = idle = 0
-for module, name, function, owner in list(functions())[part::parts]:
+jobs = [(*one, is_busy) for one in functions() for is_busy in ((False, True) if one[0] == 'link' else (False,))]
+for module, name, function, owner, is_busy in jobs[part::parts]:
     if name.startswith(IN_THE_WAY.get(module, ())) or function.__name__ == 'trouble':
         continue
+    if module == 'link':
+        link._link.lock.acquire(True, 1)  # by now a thread may be writing
+        link._socket = SOCKETS[is_busy]
+        link._start_over()
     original, hits = guarded(function), 0
     replace(function, fail, owner)
     if original is function and not owner:
@@ -103,6 +126,7 @@ for module, name, function, owner in list(functions())[part::parts]:
         restore()
     tried += 1
     idle += not hits
+    seen['urlopen'] = cases.seen_in('urlopen')  # once more, with nothing broken
     for case in seen:
         if seen[case] != expected[case]:
             print('%s.%s fails: %s is %s, not %s' % (module, name, case, seen[case][:200], expected[case][:200]))

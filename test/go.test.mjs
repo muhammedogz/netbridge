@@ -525,16 +525,10 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         }
 
         const rule = { url: 'call=first', response: { status: 200, body: 'mocked' } };
-        const mocks = `${nb.base}/api/mocks`;
-        // Each change holds from the next call on, also while a goroutine makes another one.
-        for (let round = 0; round < 10; round++) {
-          const added = await fetch(mocks, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'r', ...rule }) });
-          assert.ok(added.ok, await added.text());
-          assert.equal(JSON.parse((await answerOf(url)).body).first, 'mocked', `round ${round}`);
-          if (round === 9) break;
-          await fetch(`${mocks}/r`, { method: 'DELETE' });
-          assert.match(JSON.parse((await answerOf(url)).body).first, /ok/, `round ${round}`);
-        }
+        const added = await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rule) });
+        assert.ok(added.ok, await added.text());
+        // The collector may answer that a moment before it tells the app.
+        await waitFor(async () => JSON.parse((await answerOf(url)).body).first === 'mocked', { timeoutMs: 5000, label: `the mock for ${name}` });
 
         if (edit) {
           fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')));

@@ -267,7 +267,8 @@ function modules(overlay: Overlay, env: GoEnv, run: (...args: string[]) => strin
     if (!Dir || !has(path.join(Dir, inside, 'server.go'))) continue;
     let folder = Dir;
     if (Dir.startsWith(env.GOMODCACHE + path.sep)) {
-      folder = path.join(overlay.folder, 'modules', nameFor(Dir), path.basename(Dir));
+      // `go work edit` would take an @ in the name for the start of a version.
+      folder = path.join(overlay.folder, 'modules', nameFor(Dir), path.basename(Dir).split('@')[0]);
       fs.mkdirSync(path.dirname(folder), { recursive: true });
       if (!has(folder)) {
         const draft = `${folder}.${process.pid}`;

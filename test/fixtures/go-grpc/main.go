@@ -59,6 +59,10 @@ func (server) UnaryCall(ctx context.Context, request *pb.SimpleRequest) (*pb.Sim
 func (server) StreamingOutputCall(request *pb.StreamingOutputCallRequest, stream grpc.ServerStreamingServer[pb.StreamingOutputCallResponse]) error {
 	get("/json?case=from_stream")
 	for i := range request.ResponseParameters {
+		// Three are for the client that goes away after the first.
+		if i == 1 && len(request.ResponseParameters) == 3 {
+			<-stream.Context().Done()
+		}
 		if err := stream.Send(&pb.StreamingOutputCallResponse{Payload: payload(fmt.Sprint(i))}); err != nil {
 			return err
 		}

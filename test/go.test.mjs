@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
+import net from 'net';
 import os from 'os';
 import path from 'path';
 import { FIXTURES, ROOT, runCli, settled, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
@@ -15,6 +16,7 @@ import { FIXTURES, ROOT, runCli, settled, startOrigin, startSlowCollector, waitF
 const given = process.env.NETBRIDGE_TEST_GO;
 const APP = path.join(FIXTURES, 'go');
 const GRPC_APP = path.join(FIXTURES, 'go-grpc');
+const WEB_APPS = path.join(FIXTURES, 'go-web');
 const OURS = path.join(ROOT, 'dist', 'agents', 'go', 'bin', 'go');
 /** Files that netbridge makes for Go. They are kept, as Go needs a while with each new set of them. */
 const CACHE = path.join(ROOT, 'node_modules', '.cache', 'go');
@@ -28,6 +30,20 @@ function findGo() {
 }
 
 const go = findGo();
+/** Whether all modules of an app are on this machine, or may be downloaded. */
+const hasModules = (cwd) => spawnSync(path.join(go.bin, 'go'), ['list', '-deps', './...'], { cwd, env: { ...process.env, GOTOOLCHAIN: 'local', ...(!given && { GOPROXY: 'off' }) } }).status === 0;
+const grpcSkip = go && !hasModules(GRPC_APP) && 'its modules are not there, or for a newer Go';
+const webSkip = go && !hasModules(WEB_APPS) && 'its modules are not there, or for a newer Go';
+/** https://github.com/air-verse/air, which builds an app again whenever a file changes. */
+const air = [process.env.NETBRIDGE_TEST_AIR, ...process.env.PATH.split(path.delimiter).map((folder) => path.join(folder, 'air'))].find((file) => file && fs.existsSync(file));
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const server = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
 const SOURCE = fs.readFileSync(path.join(APP, 'main.go'), 'utf8').split('\n');
 
 /** Text without the ports, which are others each time. */
@@ -391,6 +407,155 @@ describe('an app in Go', { skip: !go && !given && 'not installed, or too old' },
       for (const one of [first, second]) assert.deepEqual(urls(one), ['test', 'server']);
       assert.equal(first.calls[0].stack[0].file, 'unit/unit_test.go');
     });
+  });
+
+  describe('that uses gRPC', { skip: grpcSkip }, () => {
+    let calls;
+    const SERVICE = '/grpc.testing.TestService';
+    const told = ({ source, method, url, reqBody, status, grpc, resBody, cancelled, error }) =>
+      [source, method, new URL(url).pathname.replace(SERVICE, ''), reqBody, '>', status, grpc?.code, grpc?.message, resBody, cancelled && 'cancelled', error].filter((one) => one || one === 0).join(' ');
+
+    it('sees nothing of netbridge', async () => {
+      const { plain, ours } = await both('grpc', '.', GRPC_APP);
+      const [as, seen] = [await run(plain, [], { cwd: GRPC_APP }), await under([ours], { cwd: GRPC_APP, more: { NETBRIDGE_DEBUG: '1' } })];
+      calls = seen.calls;
+      delete seen.calls;
+      assert.deepEqual(seen, as);
+      assert.equal(as.ended, 'exit code 0');
+    });
+
+    it('has each call in the list, with its messages', () => {
+      const refused = /^grpc POST \/UnaryCall (\{\} )?> 14 connection error: .*connection refused" connection error: .*connection refused"$/;
+      const WANTED = [
+        'grpc POST /UnaryCall {"payload":{"body":"aGVsbG8="}} > 200 0 {"payload":{"body":"aGVsbG8="},"username":"ada"}',
+        'grpc POST /UnaryCall {"response_size":5} > 200 5 no such size: ü',
+        'grpc POST /UnaryCall {"response_size":6} > 4 context deadline exceeded context deadline exceeded',
+        'grpc POST /StreamingOutputCall {"response_parameters":[{"size":1},{"size":2}]} > 200 0 [{"payload":{"body":"MA=="}},{"payload":{"body":"MQ=="}}]',
+        'grpc POST /StreamingInputCall [{"payload":{"body":"YWJj"}},{"payload":{"body":"ZGU="}}] > 200 0 {"aggregated_payload_size":5}',
+        /^grpc POST \/StreamingOutputCall \{"response_parameters":\[\{\},\{\},\{\}\]\} > 200 1 context canceled \[.*\] cancelled$/,
+        refused,
+        ...Array(2).fill('http POST /h2c ab > 201 HTTP/2.0 ab'),
+      ];
+      const found = calls.filter(({ source, url }) => source !== 'inbound' && !url.includes('/json')).map(told);
+      assert.equal(found.length, WANTED.length, found.join('\n'));
+      for (const [i, wanted] of WANTED.entries()) {
+        if (wanted instanceof RegExp) assert.match(found[i], wanted);
+        else assert.equal(found[i], wanted);
+      }
+      const [first, second] = calls.filter(({ source }) => source === 'grpc');
+      assert.deepEqual([first.reqHeaders['x-user'], first.reqHeaders['x-raw-bin'], first.resHeaders['x-server'], second.resTrailers['x-took']].map(String), ['ada', 'AP8=', 'one', '3ms']);
+    });
+
+    it('has their lines and the requests they belong to', () => {
+      const source = fs.readFileSync(path.join(GRPC_APP, 'main.go'), 'utf8').split('\n');
+      for (const { stack } of calls.filter((call) => call.source === 'grpc')) {
+        assert.equal(stack[0].file, 'main.go');
+        assert.match(source[stack[0].line - 1], /UnaryCall\(|StreamingOutputCall\(|StreamingInputCall\(/);
+      }
+      const parents = calls.filter(({ url }) => url.includes('/json')).map(({ url, parentId }) => [caseOf({ url }), new URL(calls.find(({ id }) => id === parentId).url).pathname.replace(SERVICE, '')]);
+      assert.deepEqual(parents, [
+        ['from_grpc', '/UnaryCall'], ['from_stream', '/StreamingOutputCall'], ['from_stream', '/StreamingOutputCall'], ['from_h2c', '/h2c'], ['from_h2c', '/h2c'],
+      ]);
+    });
+
+    it('from a vendor folder, or in a workspace', async () => {
+      const files = fs.readdirSync(GRPC_APP).filter((name) => /^(main\.go|go\.(mod|sum))$/.test(name));
+      const more = given ? {} : { GOPROXY: 'off' };
+      for (const [name, prepare, GOWORK] of [['vendored', ['mod', 'vendor'], 'off'], ['workspace', ['work', 'init', '.'], '']]) {
+        const cwd = path.join(dir, name);
+        fs.mkdirSync(cwd);
+        for (const file of files) fs.copyFileSync(path.join(GRPC_APP, file), path.join(cwd, file));
+        const prepared = await run(real, prepare, { cwd, more: { ...more, GOWORK } });
+        assert.equal(prepared.ended, 'exit code 0', prepared.stderr);
+        const before = fs.readdirSync(cwd);
+        const seen = await under(['go', 'run', '.'], { cwd, more: { ...more, GOWORK } });
+        assert.equal(seen.ended, 'exit code 0', seen.stderr);
+        assert.equal(seen.calls.filter(({ source }) => source === 'grpc').length, 7, name);
+        assert.deepEqual(fs.readdirSync(cwd), before);
+      }
+    });
+  });
+
+  // One that a guide of the framework would have, started as people do.
+  describe('with a framework', { skip: webSkip }, () => {
+    const NAMES = ['gin', 'echo', 'chi', 'fiber'];
+    /** Dates, and nothing else, are others each time. */
+    const answerOf = async (url) => {
+      const response = await fetch(url);
+      const { date, ...headers } = Object.fromEntries(response.headers);
+      return { status: response.status, headers, body: await response.text() };
+    };
+    const isUp = (url) => waitFor(() => fetch(url), { timeoutMs: 150_000, intervalMs: 200, label: url });
+    const start = (command, cwd, port) => runCli({ args: ['--keep-open'], command, cwd, env: { ...env, PORT: String(port) }, detached: true });
+
+    /** Everything that has to hold for an app. `edit` changes a file, for a command that builds the app again. */
+    async function check({ name, command, cwd, file, edit }) {
+      const port = await freePort();
+      const url = `http://127.0.0.1:${port}/page/7`;
+      const lineOf = (text) => fs.readFileSync(file, 'utf8').split('\n').findIndex((line) => line.includes(text)) + 1;
+      const nb = await start(command, cwd, port);
+      try {
+        await isUp(`http://127.0.0.1:${port}/nowhere`);
+        const answer = await answerOf(url);
+        assert.deepEqual([answer.status, answer.headers['x-shop'], JSON.parse(answer.body).second], [200, '7', '{"route":"json","ok":true}'], nb.output);
+
+        const list = await nb.waitForRequests((all) => all.length === 3 && all.every(settled), `the calls of ${name}`);
+        const inbound = list.find(({ source }) => source === 'inbound');
+        assert.deepEqual([inbound.url, inbound.status], [url, 200]);
+        const calls = list.filter(({ source }) => source !== 'inbound');
+        assert.deepEqual(calls.map(({ parentId }) => parentId), [inbound.id, inbound.id]);
+        // No call goes anywhere else.
+        assert.ok(calls.every((call) => call.url.startsWith(origin.url)));
+        const linesOf = (call) => call.stack.map((line) => [line.file, line.line]);
+        for (const [i, which] of ['first', 'second'].entries()) {
+          assert.deepEqual(linesOf(calls[i])[1], ['main.go', lineOf(`call=${which}`)]);
+          assert.match(linesOf(calls[i])[0][0], /backend\/backend\.go$/);
+        }
+
+        const rule = { url: 'call=first', response: { status: 200, body: 'mocked' } };
+        const added = await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rule) });
+        assert.ok(added.ok, await added.text());
+        assert.equal(JSON.parse((await answerOf(url)).body).first, 'mocked');
+
+        if (edit) {
+          fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')));
+          await waitFor(async () => /ok/.test(JSON.parse((await answerOf(url)).body).first), { timeoutMs: 100_000, label: `the new ${name}` });
+          const after = await nb.waitForRequests((all) => all.some((call) => call.url.includes('call=edited')));
+          assert.deepEqual(linesOf(after.find((call) => call.url.includes('call=edited')))[1], ['main.go', lineOf('call=edited')]);
+        }
+        return answer;
+      } finally {
+        process.kill(-nb.child.pid, 'SIGINT');
+        await waitFor(() => /the command ended/.test(nb.output) || nb.child.exitCode !== null, { label: `the end of ${name}` });
+        await waitFor(() => fetch(url).then(() => false, () => true), { label: `the port of ${name}` });
+        await nb.stop();
+      }
+    }
+
+    const copied = (name) => {
+      const folder = path.join(dir, name);
+      fs.cpSync(WEB_APPS, folder, { recursive: true });
+      return folder;
+    };
+
+    for (const name of NAMES) {
+      it(`${name}, by go run`, async () => {
+        const cwd = path.join(WEB_APPS, name);
+        const answer = await check({ name, command: ['go', 'run', '.'], cwd, file: path.join(cwd, 'main.go') });
+        const port = await freePort();
+        const file = await build(`web-${name}`, `./${name}`, { cwd: WEB_APPS });
+        const child = spawn(file, { env: { ...env, PORT: String(port) }, stdio: 'ignore' });
+        await isUp(`http://127.0.0.1:${port}/nowhere`);
+        assert.deepEqual(answer, await answerOf(`http://127.0.0.1:${port}/page/7`));
+        child.kill();
+      });
+
+      it(`${name}, by air`, { skip: !air && 'not installed' }, async () => {
+        const cwd = path.join(copied(`air-${name}`), name);
+        const edit = (text) => text.replace('call=first', 'call=edited').replace('\nfunc main', '\n// A new line.\nfunc main');
+        await check({ name, command: [air], cwd, file: path.join(cwd, 'main.go'), edit });
+      });
+    }
   });
 
   // Every function fails in turn. The app has to go on as if nothing were there.

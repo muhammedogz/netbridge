@@ -181,15 +181,17 @@ export function end(child) {
 
 /**
  * Run the netbridge CLI. Resolves once the collector printed its UI url.
- * `command` is the argv after `--`; `args` are netbridge options.
+ * `command` is the argv after `--`; `args` are netbridge options. With `detached`
+ * it leads a process group, so that a signal can go to all of it, as Ctrl+C does.
  */
-export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = true, cli = CLI } = {}) {
+export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = true, cli = CLI, detached = false } = {}) {
   const argv = [cli, '--port', '0', ...args];
   if (command) argv.push('--', ...onRuntime(command));
   const child = spawn(process.execPath, argv, {
     cwd,
     env: { ...process.env, NETBRIDGE_QUIET: '1', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached,
   });
   let output = '';
   const printed = { stdout: '', stderr: '' };

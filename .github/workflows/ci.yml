@@ -84,6 +84,9 @@ jobs:
           grep -q "dist/agents/ruby/netbridge/link.rb" pack.txt
           grep -q "dist/agents/dotnet/netbridge-hook.dll" pack.txt
           grep -q "dist/agents/dotnet/netbridge-agent.dll" pack.txt
+          grep -q "dist/go-overlay.js" pack.txt
+          grep -q "dist/agents/go/bin/go" pack.txt
+          grep -q "dist/agents/go/netbridge/link.go" pack.txt
           grep -q "dist/agents/java/netbridge-agent.jar" pack.txt
           grep -q "dist/agents/java/netbridge-core.jar" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
@@ -326,3 +329,45 @@ jobs:
         run: |
           home=JAVA_HOME_${{ matrix.java }}_${{ runner.arch }}
           NETBRIDGE_TEST_JAVA="${!home}/bin/java" node test/run.mjs java
+
+  # Apps in Go: the oldest version that works, and the two that Go supports. On
+  # Windows netbridge doesn't get into them yet.
+  go:
+    name: Go ${{ matrix.go }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        go: ['1.27']
+        include:
+          - os: ubuntu-latest
+            go: '1.22'
+          - os: ubuntu-latest
+            go: '1.26'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ matrix.go }}.x
+          cache-dependency-path: test/fixtures/go*/go.sum
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # It rebuilds an app whenever a file changes. Its newest version needs a new Go.
+      - name: Get air
+        if: matrix.go == '1.27'
+        run: GOBIN="$RUNNER_TEMP" go install github.com/air-verse/air@v1.68.0
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps in Go
+        run: NETBRIDGE_TEST_GO=go NETBRIDGE_TEST_AIR="$RUNNER_TEMP/air" node --test --test-timeout=600000 test/go.test.mjs

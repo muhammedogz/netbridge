@@ -87,6 +87,11 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
     return file;
   };
   const envOf = (env) => ({ ORIGIN: origin.url, PHP_VENDOR: vendor, ...env });
+  /** What netbridge gives to PHP, for a collector that listens at this port. */
+  const envForAgent = (port, agent = AGENT) => ({
+    PHP_INI_SCAN_DIR: phpFolders(path.join(agent, 'ini'), process.env.PHP_INI_SCAN_DIR), NETBRIDGE_PORT: String(port), NETBRIDGE_TOKEN: 'x',
+    NETBRIDGE_PHP_PREPEND: path.join(agent, 'prepend.php'), NETBRIDGE_PHP_APPEND: path.join(agent, 'append.php'), NETBRIDGE_PHP_CACHE: path.join(dir, `cache-${port}`),
+  });
   const rulesIn = (name, rules) => write(name, JSON.stringify(rules.map((rule) => ({ enabled: true, method: '', ...rule }))));
 
   /** Run PHP to its end, without netbridge. */
@@ -453,7 +458,16 @@ foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?
       texts: `$a = ['k' => 'v']; echo "curl_exec($a[k]) {$a['k']}) (", 'fopen("x")', <<<X
           include 'nothing'; file({$a['k']}) (
           X, "\${a['k']}"; # require 'x';
-        echo __LINE__; /* file( */ echo implode(',', array_map('file_get_contents', []));`,
+        echo __LINE__; /* file( */ echo implode(',', array_map('file_get_contents', []));
+        ?>(#[<?php echo strlen(file_get_contents(__DIR__ . '/url.txt'));`,
+      attributes: `#[Attribute] class File { function __construct(public $x = '', public $y = []) {} }
+        #[Attribute] class Copy extends File {}
+        class Form { #[File('1024k', ['a' => [1]]), Copy(y: [2])] public $upload; #[\\File] function f(#[Copy('p')] $x) { return strlen(file_get_contents(__DIR__ . '/url.txt')); } }
+        foreach ((new ReflectionProperty('Form', 'upload'))->getAttributes() as $one) echo json_encode($one->newInstance()); echo (new Form())->f(1);`,
+      ...(php?.version >= 80600 && {
+        partial: `$f = file_get_contents(?, length: 5); echo $f(__FILE__); $g = copy(?, '/dev/null'); var_dump($g(__FILE__)); $h = proc_open(?, ?, ...); echo get_class($h);
+          echo strlen(file_get_contents((trim(?))(__DIR__ . '/url.txt')));`,
+      }),
       includes: `$x = require 'part.php'; echo $x['a'], (include('part.php'))['b'], (@include 'none.php') === false ? 'no' : 'yes', include_once __DIR__ . '/part.php', require_once './part.php';
         echo true ? (include 'part.php')['a'] : 1; foreach (require 'part.php' as $v) echo $v; echo json_encode([require 'part.php', 'k' => include 'part.php']); echo json_encode(get_included_files()); return 5;`,
       halts: `echo file_get_contents(__FILE__, false, null, __COMPILER_HALT_OFFSET__); __halt_compiler(); the rest`,
@@ -473,6 +487,213 @@ foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?
       assert.equal(calls.length, way === 'nested' ? 1 : 0, way);
       if (way !== 'fails') assert.equal(plain.ended, 'exit code 0', plain.stdout);
     }));
+  });
+
+  it('has functions of its own with the names of those of PHP', async () => {
+    write('own-names/other.php', "<?php namespace App; function file_get_contents(string $url) { return \"mine $url\"; }");
+    write('own-names/safe.php', '<?php namespace Safe; function file_get_contents($url) { return \\file_get_contents($url); } function copy(array $a, &$b) { $b = $a; } function fopen(&$x) { $x = 1; }');
+    const file = write('own-names/index.php', `<?php
+namespace App;
+use function Safe\\fopen, strlen as readfile;
+use function Safe\\{copy as get_headers};
+use function curl_init;
+function copy(array $from, array &$to): void { $to = $from; }
+function file(&$made) { $made = 'x'; }
+require 'safe.php';
+require 'other.php';
+$to = []; copy([1, 2], $to); file($new); fopen($opened); get_headers([3], $headers);
+echo json_encode([$to, $new, $opened, $headers, readfile('four'), file_get_contents(getenv('ORIGIN') . '/json?mine')]);
+echo \\file_get_contents(getenv('ORIGIN') . '/json?global'), \\Safe\\file_get_contents(getenv('ORIGIN') . '/json?safe');
+$ch = curl_init(getenv('ORIGIN') . '/json?curl'); curl_exec($ch);`);
+    const cwd = path.dirname(file);
+    const [plain, { calls, ...run }] = await Promise.all([alone([file], { cwd }), under([file], { cwd, options: ['--mocks', rulesIn('mine.json', [{ id: 'mine', url: '*mine', fail: 'ECONNREFUSED' }])] })]);
+    assert.match(plain.stdout, /^\[\[1,2\],"x",1,\[3\],4,"mine http/);
+    assert.deepEqual(run, plain);
+    assert.deepEqual(calls.map(queryOf), ['global', 'safe', 'curl']);
+  });
+
+  it('has the errors of its own calls, and finds nothing of ours in its lists', async () => {
+    const file = write('traces.php', `<?php
+$url = getenv('ORIGIN') . '/json';
+$fails = [
+    'backtrack' => fn () => preg_match('/(*NO_JIT)(*NO_START_OPT)(*LIMIT_MATCH=1)a*b/', 'aaa'), 'depth' => fn () => preg_match('/(*NO_JIT)(*NO_START_OPT)(*LIMIT_DEPTH=1)a*b/', 'aaa'),
+    'utf8' => fn () => preg_match('/a/u', "\\xff"), 'offset' => fn () => preg_match('/a/u', "\\xc3\\xbc", $m, 0, 1), 'internal' => fn () => @preg_match('/', ''),
+    'stack' => fn () => preg_match('/^(?:(a)|b)+$/', str_repeat('ab', 1 << 16)),
+];
+foreach ($fails as $name => $fail) {
+    $fail(); file_get_contents(__FILE__); echo $name, preg_last_error();
+    $fail(); file_get_contents($url); echo preg_last_error();
+    $fail(); $ch = curl_init($url); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); curl_exec($ch); echo preg_last_error();
+    $fail(); is_file(__DIR__ . '/traces-none.php') || require 'traces-lib.php'; echo preg_last_error(), PHP_EOL;
+}
+$ch = curl_init('http://127.0.0.1:1/'); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+curl_exec($ch); $copy = curl_copy_handle($ch); echo curl_errno($ch), curl_error($ch), curl_errno($copy);
+curl_exec($copy); echo curl_errno($copy), json_encode(curl_getinfo($copy, CURLINFO_HEADER_OUT));
+echo json_encode(get_defined_functions()['user']), json_encode(array_slice(get_declared_classes(), -1)), json_encode(preg_grep('/netbridge/i', get_declared_classes()));
+`);
+    write('traces-lib.php', '<?php file_get_contents(__FILE__);');
+    const [plain, { calls, ...run }] = await Promise.all([alone([file]), under([file])]);
+    assert.match(plain.stdout, /^backtrack2222\ndepth3333\nutf84444\noffset5555\ninternal1111\n/);
+    assert.deepEqual(run, plain);
+    assert.equal(calls.length, 14);
+  });
+
+  it('may have another way to read its files', async () => {
+    // As dg/bypass-finals does, and php-vcr, which only looks at files that are included.
+    write('reads/wrapper.php', `<?php
+final class Tape
+{
+    public $context; private $file; private $text; private $at = 0;
+    static function on() { stream_wrapper_unregister('file'); stream_wrapper_register('file', self::class); }
+    function stream_open($path, $mode, $options) {
+        stream_wrapper_restore('file');
+        $this->text = file_get_contents($path);
+        // 128 is STREAM_OPEN_FOR_INCLUDE, which PHP has no name for.
+        if ($options & 128) $this->text = str_replace(['final class', 'curl_exec('], ['class', 'taped('], $this->text);
+        self::on();
+        return true;
+    }
+    function stream_read($count) { $part = substr($this->text, $this->at, $count); $this->at += strlen($part); return $part; }
+    function stream_eof() { return $this->at >= strlen($this->text); }
+    function stream_stat() { return ['size' => strlen($this->text), 'mode' => 0100444]; }
+    function stream_set_option() { return false; }
+    function url_stat($path, $flags) { stream_wrapper_restore('file'); $stat = @stat($path); self::on(); return $stat; }
+}
+function taped($ch) { return 'from the tape'; }
+if (isset($argv[1])) Tape::on();`);
+    write('reads/lib.php', '<?php final class Shop { function get() { $ch = curl_init(getenv("ORIGIN") . "/json"); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true); return curl_exec($ch); } }');
+    const main = "require __DIR__ . '/lib.php'; echo json_encode((new ReflectionClass('Shop'))->isFinal()), (new Shop())->get(), PHP_EOL;";
+    const file = write('reads/index.php', `<?php require __DIR__ . '/wrapper.php'; ${main} if (!isset($argv[1])) passthru(PHP_BINARY . ' ' . escapeshellarg(__FILE__) . ' tape');`);
+    // So that the second process could have found it in our cache.
+    await sleep(3100);
+    const [plain, { calls, ...run }] = await Promise.all([alone([file]), under([file])]);
+    assert.deepEqual(plain.stdout, 'true{"route":"json","ok":true}\nfalsefrom the tape\n');
+    assert.deepEqual(run, plain);
+    assert.equal(calls.length, 1);
+    // The auto_prepend_file may do that too.
+    const args = ['-d', 'display_errors=1', write('reads/only.php', `<?php ${main}`), 'tape'];
+    write('reads/ini/a.ini', `auto_prepend_file="${path.join(dir, 'reads', 'wrapper.php')}"`);
+    const env = { PHP_INI_SCAN_DIR: scan(path.join(dir, 'reads', 'ini')) };
+    const [plain2, { calls: _, ...run2 }] = await Promise.all([alone(args, { env }), under(args, { env })]);
+    assert.equal(plain2.stdout, 'falsefrom the tape\n');
+    assert.deepEqual(run2, plain2);
+  });
+
+  it('prints no token, whatever it prints', async () => {
+    const file = write('prints.php', `<?php
+ini_set('default_socket_timeout', '1');
+$o = getenv('ORIGIN');
+set_error_handler(function ($code, $text) { echo $text, PHP_EOL; print_r(debug_backtrace()); return true; });
+foreach (["$o/s500?mock", "$o/?refuse", "$o/ok?answer", "$o/?late", 'https://x.test/s500?mock', 'https://x.test/?refuse', 'https://x.test/ok?answer', 'https://x.test/?late'] as $url) {
+    $stream = fopen($url, 'r', false, stream_context_create(['http' => ['header' => str_contains($url, 'ok') ? "X-A: 1\\r\\n" : ['X-A: 1']]]));
+    echo "== $url ", $stream ? stream_get_meta_data($stream)['uri'] . ' ' . stream_get_contents($stream) : 'failed', PHP_EOL;
+    if ($stream) print_r([stream_get_meta_data($stream), stream_context_get_options($stream), stream_context_get_params($stream)]);
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_VERBOSE => true, CURLOPT_STDERR => $log = fopen('php://memory', 'w+'), CURLOPT_TIMEOUT => 1]);
+    print_r([curl_exec($ch), curl_error($ch), curl_getinfo($ch)]);
+    rewind($log); echo stream_get_contents($log);
+}
+print_r([$_SERVER, $_ENV, $GLOBALS]);
+echo 'the token is ', getenv('NETBRIDGE_TOKEN'), PHP_EOL;
+passthru(PHP_BINARY . ' -r ' . escapeshellarg('echo "a child has ", getenv("NETBRIDGE_TOKEN"), PHP_EOL;'));
+// This is how Symfony's Process puts the variables of a child together.
+$env = $_ENV + array_intersect_key(getenv(), $_SERVER);
+$one = proc_open([PHP_BINARY, '-r', 'echo "another has ", getenv("NETBRIDGE_TOKEN"), PHP_EOL;'], [1 => ['pipe', 'w']], $pipes, null, $env);
+echo stream_get_contents($pipes[1]);
+$two = proc_open(['env'], [1 => ['pipe', 'w']], $pipes, null, array_filter($_SERVER, 'is_string'));
+echo stream_get_contents($pipes[1]);`);
+    const rules = rulesIn('prints.json', [
+      { id: 'five', url: '*?mock', response: { status: 500, headers: {}, body: 'made up' } }, { id: 'refuse', url: '*?refuse', fail: 'ECONNREFUSED' },
+      { id: 'an/swer', url: '*?answer', response: { status: 200, headers: {}, body: 'made up' } }, { id: 'late', url: '*?late', delayMs: 3000, response: { status: 200, headers: {}, body: 'made up' } },
+    ]);
+    const { stdout, calls } = await under(['-d', 'variables_order=EGPCS', file], { options: ['--mocks', rules] });
+    const [, token] = /^the token is (\w{20,})$/m.exec(stdout);
+    // The last one is the environment of a program that got what is in $_SERVER.
+    assert.deepEqual(stdout.split('\n').filter((line) => line.includes(token)).map((line) => line.replace(token, '<token>')), ['the token is <token>', 'a child has <token>', 'another has <token>', ...(windows ? [] : ['NETBRIDGE_TOKEN=<token>'])]);
+    for (const [encoded] of stdout.matchAll(/eyJ[\w-]+/g)) assert.ok(!Buffer.from(encoded, 'base64url').includes(token), encoded);
+    // A call over http keeps its URL in all of that.
+    const answers = stdout.split('\n').filter((line) => line.startsWith('== '));
+    assert.deepEqual(answers.slice(0, 4), [`== ${origin.url}/s500?mock failed`, `== ${origin.url}/?refuse failed`, `== ${origin.url}/ok?answer ${origin.url}/ok?answer made up`, `== ${origin.url}/?late failed`]);
+    for (const name of ['s500?mock', '?refuse', '?late']) assert.ok(stdout.includes(`fopen(${origin.url}/${name}): `) || php.version >= 80600, name);
+    assert.deepEqual(calls.map((call) => call.mocked), ['five', 'five', 'refuse', 'refuse', 'an/swer', 'an/swer', 'late', 'late', 'five', 'five', 'refuse', 'refuse', 'an/swer', 'an/swer', 'late', 'late']);
+  });
+
+  it('gets a mocked redirect, and tells a proxy nothing of a mocked call', async () => {
+    const seen = [];
+    const proxy = net.createServer((socket) => socket.on('error', () => {}).on('data', (data) => seen.push(String(data)) && socket.end()));
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    try {
+      const file = write('ways-out.php', `<?php
+$o = getenv('ORIGIN');
+echo file_get_contents("$o/x?moved"), file_get_contents("$o/x?ok", false, stream_context_create(['http' => ['follow_location' => 1, 'proxy' => 'tcp://' . getenv('OTHER')]])), PHP_EOL;
+foreach ([CURLOPT_PRE_PROXY => 'socks5://' . getenv('OTHER'), CURLOPT_PROXY => getenv('OTHER'), 10264 => 'nobody'] as $option => $value) {
+    $ch = curl_init("$o/x?ok");
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    if (!@curl_setopt($ch, $option, $value)) { echo "made up again no\\n"; continue; }
+    echo curl_exec($ch), ' ';
+    // It has it again for the next one, which isn't mocked.
+    curl_setopt($ch, CURLOPT_URL, "$o/json");
+    echo curl_exec($ch) ? 'yes' : 'no', PHP_EOL;
+}`);
+      const rules = rulesIn('ways-out.json', [
+        { id: 'moved', url: '*?moved', response: { status: 302, headers: { location: `${origin.url}/json` }, body: '' } },
+        { id: 'ok', url: '*?ok', response: { status: 200, headers: {}, body: 'made up' } },
+      ]);
+      const { stdout } = await under([file], { env: { OTHER: `127.0.0.1:${proxy.address().port}` }, options: ['--mocks', rules] });
+      const lines = stdout.trim().split('\n');
+      assert.equal(lines[0], '{"route":"json","ok":true}made up');
+      assert.deepEqual(lines.slice(1).map((line) => line.replace(' again', '')), ['made up no', 'made up no', 'made up no']);
+      assert.equal(seen.length, 2);
+      for (const data of seen) assert.doesNotMatch(data, /mock|key/);
+    } finally {
+      proxy.close();
+    }
+  });
+
+  it('may let go of a stream without closing it', async () => {
+    const file = write('dropped.php', `<?php
+function drop($i) { $stream = fopen(getenv('ORIGIN') . "/big?kb=20&i=$i", 'r'); fgets($stream, 10); }
+$kept = fopen(getenv('ORIGIN') . '/big?kb=20&i=kept', 'r');
+for ($i = 0; $i < 60; $i++) drop($i);
+$before = memory_get_usage();
+for (; $i < 460; $i++) drop($i);
+echo memory_get_usage() - $before < 100000 ? 'the same' : memory_get_usage() - $before, strlen(stream_get_contents($kept));
+if (count((new ReflectionClass('_NetBridge\\Hooks'))->getStaticPropertyValue('streams')) > 3) echo 'still there';`);
+    const { stdout, calls } = await under([file]);
+    assert.equal(stdout, `the same${20 * 1024}`);
+    assert.deepEqual([calls.length, calls.filter((call) => call.cancelled).length], [461, 460]);
+  });
+
+  it('may have any function turned off', async () => {
+    const used = new Set();
+    for (const name of fs.readdirSync(AGENT, { recursive: true }).map(String).filter((one) => one.endsWith('.php'))) {
+      for (const [, one] of fs.readFileSync(path.join(AGENT, name), 'utf8').matchAll(/(?<!function |>|::|\$)\\?\b([a-z][a-z0-9_]+)\(/g)) used.add(one);
+    }
+    const file = write('off.php', '<?php echo "before"; $ch = curl_init(getenv("ORIGIN") . "/echo"); curl_setopt($ch, CURLOPT_POSTFIELDS, "a"); curl_exec($ch); try { echo file_get_contents(getenv("ORIGIN") . "/json"); fclose(fopen(getenv("ORIGIN") . "/json", "r")); } catch (Error $error) { echo get_class($error); } echo include "off-lib.php"; if (isset($argv[1])) throw new Exception("x");');
+    write('off-lib.php', '<?php return curl_version() ? 1 : 0;');
+    const list = spawnSync(php.command, ['-r', `echo implode(' ', array_filter(${JSON.stringify([...used]).replaceAll('"', "'")}, 'function_exists'));`], { encoding: 'utf8' }).stdout.split(' ');
+    assert.ok(list.length > 120, list.join(' '));
+    // The app needs these itself.
+    const queue = list.filter((name) => !['getenv', 'curl_setopt'].includes(name)).concat('getenv,php_ini_loaded_file', 'array_map,dirname', 'function_exists,explode');
+    const collector = await startSlowCollector({ after: 1 });
+    const usual = await alone([file, 'end']);
+    const harmed = [];
+    try {
+      const env = envForAgent(collector.port);
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) {
+          const args = ['-d', `disable_functions=${next}`, file, 'end'];
+          const run = await alone(args, { env });
+          // The app does without most of them.
+          if (isDeepStrictEqual(run, usual)) continue;
+          const plain = await alone(args);
+          if (!isDeepStrictEqual(run, plain)) harmed.push([next, run, plain]);
+        }
+      }));
+      assert.deepEqual(harmed, []);
+    } finally {
+      collector.close();
+    }
   });
 
   it('can talk to netbridge itself, which is not a call to show or to mock', async () => {
@@ -515,16 +736,11 @@ fgets(STDIN);
       }
     });
 
-    const envFor = (port, agent = AGENT) => ({
-      PHP_INI_SCAN_DIR: phpFolders(path.join(agent, 'ini'), process.env.PHP_INI_SCAN_DIR), NETBRIDGE_PORT: String(port), NETBRIDGE_TOKEN: 'x',
-      NETBRIDGE_PHP_PREPEND: path.join(agent, 'prepend.php'), NETBRIDGE_PHP_APPEND: path.join(agent, 'append.php'), NETBRIDGE_PHP_CACHE: path.join(dir, `cache-${port}`),
-    });
-
     /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. */
     async function start(options, { size = 1, env } = {}) {
       const file = write('slow.php', code);
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
-      const child = spawn(php.command, [file, String(size)], { cwd: dir, env: { ...process.env, ...envOf(envFor(collector.port)), ...env }, stdio: 'pipe' });
+      const child = spawn(php.command, [file, String(size)], { cwd: dir, env: { ...process.env, ...envOf(envForAgent(collector.port)), ...env }, stdio: 'pipe' });
       const printed = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text));
       const ended = new Promise((resolve) => child.on('close', resolve));
@@ -578,7 +794,7 @@ fgets(STDIN);
       await app.end();
       assert.deepEqual(app.calls(), []);
       const begun = Date.now();
-      await alone(['-d', 'display_errors=1', write('next.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json");')], { env: envFor(app.collector.port) });
+      await alone(['-d', 'display_errors=1', write('next.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json");')], { env: envForAgent(app.collector.port) });
       assert.ok(Date.now() - begun < 1900, `it took ${Date.now() - begun} ms`);
     });
 
@@ -595,7 +811,7 @@ fgets(STDIN);
 
     it('goes on when nobody is there', async () => {
       const file = write('nobody.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json");');
-      assert.deepEqual(await alone([file], { env: envFor(9) }), { stdout: '{"route":"json","ok":true}', stderr: '', ended: 'exit code 0' });
+      assert.deepEqual(await alone([file], { env: envForAgent(9) }), { stdout: '{"route":"json","ok":true}', stderr: '', ended: 'exit code 0' });
     });
 
     it('is not harmed by an error in netbridge, wherever that is', async () => {
@@ -625,7 +841,7 @@ fgets(STDIN);
         const harmed = [];
         await Promise.all(Array.from({ length: 3 }, async () => {
           for (let next = queue.shift(); next; next = queue.shift()) {
-            const run = await alone(args, { env: { ...envFor(collector.port, agent), FAULT: next } });
+            const run = await alone(args, { env: { ...envForAgent(collector.port, agent), FAULT: next } });
             const lines = run.stdout.split('\n');
             if (!isDeepStrictEqual(run, plain)) harmed.push([next, run.ended, run.stderr, lines.find((line) => !plain.stdout.includes(line)) ?? `${lines.length} lines`]);
           }
@@ -639,7 +855,7 @@ fgets(STDIN);
     it('is not harmed by a netbridge that is broken', async () => {
       const file = write('broken.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json");');
       // One that was removed while the app is running, or lost some of its variables on the way.
-      const env = envFor(9);
+      const env = envForAgent(9);
       for (const gone of ['NETBRIDGE_PHP_PREPEND', 'NETBRIDGE_PHP_APPEND', 'NETBRIDGE_PORT', 'PHP_INI_SCAN_DIR', 'NETBRIDGE_PHP_CACHE']) {
         const { [gone]: _, ...others } = env;
         assert.deepEqual(await alone([file], { env: others }), { stdout: '{"route":"json","ok":true}', stderr: '', ended: 'exit code 0' }, gone);

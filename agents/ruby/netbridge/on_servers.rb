@@ -8,6 +8,7 @@ module Servers
       Tasks.follow_threads
       case file
       when '/puma/server.rb' then wrap_app(::Puma::Server, :initialize)
+      when '/rack/handler/puma.rb' then rackup_puma((defined?(::Rackup::Handler::Puma) ? ::Rackup::Handler::Puma : ::Rack::Handler::Puma).singleton_class)
       when '/unicorn/http_server.rb' then wrap_built_app(::Unicorn::HttpServer)
       when '/pitchfork/http_server.rb' then wrap_built_app(::Pitchfork::HttpServer)
       when '/protocol/rack/adapter/generic.rb' then wrap_app(::Protocol::Rack::Adapter::Generic, :initialize)
@@ -32,6 +33,21 @@ module Servers
         ruby2_keywords(:"#{name}")
       RUBY
       owner.__send__(:private, name) if name == :initialize
+    end
+
+    # What `rackup` starts Puma with. This method loads the server, since Puma 6
+    # with require_relative, which nobody else sees. So the server is patched here.
+    def rackup_puma(owner)
+      return if Patch.kept?(owner, :config)
+      Patch.keep(owner, :config)
+      owner.class_eval do
+        def config(*args)
+          result = _netbridge_config(*args)
+          AGENT.look
+          result
+        end
+        ruby2_keywords(:config)
+      end
     end
 
     # The app can be a block that makes one.

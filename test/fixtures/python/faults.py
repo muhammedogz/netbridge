@@ -4,9 +4,11 @@ the app sees in the cases of cases.py with what it sees otherwise.
     python faults.py [part] [of parts]
 """
 import _socket
+import _thread
 import faulthandler
 import importlib
 import sys
+import time
 import types
 
 import _netbridge
@@ -82,6 +84,13 @@ def guarded(function):
     return cells['function'].cell_contents if 'otherwise' in cells else function
 
 
+def more_on(case, begun):
+    """For whoever has to find out why: how soon it went wrong, and whether it always does."""
+    took = (time.monotonic() - begun) * 1000
+    right = sum(cases.seen_in(case) == expected[case] for _ in range(5))
+    return 'after %d ms with %d threads, then right %d times out of 5' % (took, _thread._count(), right)
+
+
 hits = 0
 
 
@@ -120,8 +129,13 @@ for module, name, function, owner, is_busy in jobs[part::parts]:
         restore = lambda: replace(fail, function, None)
     else:
         restore = lambda: replace(function, original, owner)
+    seen, more = {}, {}
     try:
-        seen = {case: cases.seen_in(case) for case in concerned(module)}
+        for case in concerned(module):
+            begun = time.monotonic()
+            seen[case] = cases.seen_in(case)
+            if seen[case] != expected[case]:
+                more[case] = more_on(case, begun)
     finally:
         restore()
     tried += 1
@@ -129,6 +143,6 @@ for module, name, function, owner, is_busy in jobs[part::parts]:
     seen['urlopen'] = cases.seen_in('urlopen')  # once more, with nothing broken
     for case in seen:
         if seen[case] != expected[case]:
-            print('%s.%s fails: %s is %s, not %s' % (module, name, case, seen[case][:200], expected[case][:200]))
+            print('%s.%s fails: %s is %s, not %s (%s)' % (module, name, case, seen[case][:200], expected[case][:200], more.get(case, 'with nothing broken')))
 again = {name: cases.seen_in(name) for name in CASES}
 print('tried %d functions, %d of them are not called in the cases%s' % (tried, idle, '' if again == expected else ', and left something broken'))

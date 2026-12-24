@@ -614,7 +614,8 @@ exit 3
     await Promise.all(Object.entries(ways).map(async ([way, how]) => {
       const { calls, ...run } = await under([file, way]);
       assert.deepEqual(run, { stdout: 'the end\n', stderr: '', ended: 'exit code 3' }, way);
-      assert.deepEqual(calls.map((call) => [queryOf(call), call.cancelled ?? call.error]), how ? [0, 1, 2].map((i) => [`${way}-${i}`, how]) : [], way);
+      // libcurl sends them at the same time, in any order.
+      assert.deepEqual(calls.map((call) => [queryOf(call), call.cancelled ?? call.error]).sort(), how ? [0, 1, 2].map((i) => [`${way}-${i}`, how]) : [], way);
     }));
   });
 

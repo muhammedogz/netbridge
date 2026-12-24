@@ -119,7 +119,7 @@ def given_up(url):
 def no_such_program(url):
     own = dict(os.environ, PYTHONPATH='of its own')
     ways = [
-        lambda: subprocess.Popen(['/nowhere'], env=own),
+        lambda: subprocess.Popen(['/nowhere'], env=own).wait(),  # if there is one, how it ended
         lambda: subprocess.run(['/nowhere'], env=5),
         lambda: os.execve('/nowhere', ['nowhere'], own),
         lambda: os.execve('/nowhere', ['nowhere'], 5),

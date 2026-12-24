@@ -29,7 +29,7 @@ import { runInit } from './init';
 import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { openInBrowser } from './open';
-import { devCommands, scriptCommand, scriptsOf, whyNot } from './project';
+import { devCommands, foldersWithApps, scriptCommand, scriptsOf, whyNot } from './project';
 import type { Choice } from './project';
 import { DartApps, dartAgent, newFolder } from './dart';
 import { dotnetAgent, dotnetHooks } from './dotnet';
@@ -59,8 +59,15 @@ function askLine(rl: readline.Interface, query: string): Promise<string | null> 
   });
 }
 
+/** Where there is something to run, if it isn't in this folder. */
+function elsewhere(cwd: string, PATH: string): string | undefined {
+  const folders = foldersWithApps(cwd, PATH);
+  if (folders.length === 0) return undefined;
+  return `But there is in ${folders.map((name) => `${name}/`).join(', ')}. Try:  cd ${folders[0]} && netbridge`;
+}
+
 /** Asks what to run. A command that was typed comes as one string, which the shell takes apart. */
-async function askForCommand(cwd: string, likely: Choice[]): Promise<string[] | string | null> {
+async function askForCommand(cwd: string, likely: Choice[], where?: string): Promise<string[] | string | null> {
   const known = new Set(likely.map(({ command }) => command.join(' ')));
   const scripts = Object.entries(scriptsOf(cwd))
     .map(([name, from]) => ({ command: scriptCommand(cwd, name), from }))
@@ -68,7 +75,7 @@ async function askForCommand(cwd: string, likely: Choice[]): Promise<string[] | 
   const choices = [...likely, ...scripts].slice(0, MAX_CHOICES);
 
   const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
-  console.log(choices.length ? 'What should netbridge run?\n' : `There is nothing here that netbridge knows how to start. Type a command, ${dim('e.g. node server.js')}`);
+  console.log(choices.length ? 'What should netbridge run?\n' : `There is nothing here that netbridge knows how to start. ${where ?? `Type a command, ${dim('e.g. node server.js')}`}`);
   for (const [i, { command, from }] of choices.entries()) console.log(`  ${i + 1}) ${command.join(' ')}  ${dim(from)}`);
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -98,9 +105,9 @@ async function commandToRun(given: string[], cwd: string, PATH: string): Promise
     if (likely.length === 1) return { command: likely[0].command, said: `${likely[0].command.join(' ')}  (from ${likely[0].from})` };
     if (!tty.isatty(0) || !tty.isatty(1)) {
       const which = likely.map(({ command }) => `\n  netbridge ${command.join(' ')}`).join('');
-      fail(which ? `there is more than one thing to run here. Say which:${which}` : 'there is nothing here that netbridge knows how to start. Say what to run:  netbridge <command>', 1);
+      fail(which ? `there is more than one thing to run here. Say which:${which}` : `there is nothing here that netbridge knows how to start. ${elsewhere(cwd, PATH) ?? 'Say what to run:  netbridge <command>'}`, 1);
     }
-    const command = await askForCommand(cwd, likely);
+    const command = await askForCommand(cwd, likely, likely.length ? undefined : elsewhere(cwd, PATH));
     if (command === null) process.exit(130);
     return { command, said: typeof command === 'string' ? command : command.join(' ') };
   }

@@ -9,7 +9,26 @@ netbridge next dev -p 3001   # any command
 netbridge "npm run api & npm run web"   # a line for the shell, in quotes
 ```
 
-Without a command netbridge looks for a `dev` or `start` script in package.json, `bin/dev`, `bin/rails`, `manage.py`, Spring Boot or a Gradle application, an ASP.NET Core project, Flutter, and `bin/server.dart`. If there are several, it asks which one.
+Without a command netbridge looks for one in this folder, in three steps. The first that finds something decides.
+
+1. The way that the project or its framework has for it:
+
+| In the folder | What runs |
+|---|---|
+| `package.json` with a `dev`, `start:dev`, `develop` or `start` script | that script, with your package manager |
+| `manage.py`, FastAPI, Flask | `python manage.py runserver`, `fastapi dev` or `uvicorn main:app --reload`, `flask run --debug`, from `.venv`, uv or Poetry if you use one |
+| `bin/dev`, `bin/rails`, `config.ru` | `bin/dev`, `bin/rails server`, `bundle exec puma` or `rackup` |
+| Spring Boot, Quarkus, Ktor, Micronaut and other Gradle applications | `./gradlew bootRun`, `quarkusDev` or `run`, `./mvnw spring-boot:run` or `quarkus:dev` |
+| an ASP.NET Core project | `dotnet watch` |
+| `.air.toml`, `main.go`, `cmd/<name>/main.go` | `air`, `go run .`, `go run ./cmd/<name>` |
+| `Cargo.toml` with `src/main.rs` | `cargo run` |
+| a `dev` script in composer.json, Laravel, Symfony | `composer run dev`, `php artisan serve`, `symfony serve` or `php -S localhost:8000 -t public` |
+| Flutter, `bin/server.dart` | `flutter run`, `dart run bin/server.dart` |
+
+2. A target `dev`, `serve`, `start` or `run` in a Makefile or a justfile.
+3. A file such as `server.js`, `main.ts`, `main.py`, `app.rb` or `index.php`.
+
+It tells you what it runs. If one step finds several, it asks which one. If there is nothing, it looks into the folders below and says where to go.
 
 ## Flags
 

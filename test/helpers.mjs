@@ -74,7 +74,9 @@ export async function startOrigin() {
     } else if (route === '/reset') {
       const { socket } = req;
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ route: 'reset' }), () => setTimeout(() => socket.resetAndDestroy(), 20));
+      // On Windows the client loses with the connection what it hasn't read yet.
+      const isLast = /close/i.test(req.headers.connection);
+      res.end(JSON.stringify({ route: 'reset' }), () => isLast || setTimeout(() => socket.resetAndDestroy(), 20));
     } else if (route === '/private') {
       const isKnown = req.headers.authorization !== undefined;
       res.writeHead(isKnown ? 200 : 401, { 'content-type': 'application/json', ...(!isKnown && { 'www-authenticate': 'Basic realm="shop"' }) });

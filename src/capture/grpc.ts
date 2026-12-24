@@ -8,7 +8,7 @@
  * messages into bytes and back, and the channel to send them over. Both are
  * replaced by ones that also tell what they do.
  */
-import { readMessages } from '../grpc';
+import { unknownAsJson } from '../grpc';
 import type { GrpcOutcome } from '../grpc';
 import { tokensInHeaders } from '../protocol';
 import { Call } from './call';
@@ -56,13 +56,11 @@ type GetInterceptingCall = (this: unknown, interceptors: unknown, method: Method
 // Messages
 // ---------------------------------------------------------------------------
 
-const PROTOBUF = { 'content-type': 'application/protobuf' };
-
 /** A message as JSON, or the first `room` characters of that. `value` is what the app has of it. */
 function toJson(value: unknown, bytes: Buffer, room: number): string {
   try {
     // An app that passes calls on may have no more than the bytes.
-    if (value instanceof Uint8Array) return readMessages({ headers: PROTOBUF, body: bytes.toString('base64'), encoding: 'base64' }) ?? '""';
+    if (value instanceof Uint8Array) return unknownAsJson(bytes);
     // The classes that protoc generates keep their fields to themselves.
     const { toObject } = value as { toObject?: () => unknown };
     return asJson(typeof toObject === 'function' ? toObject.call(value) : value, room);
@@ -90,7 +88,8 @@ function urlOf(channel: Channel, path: string): string {
   // dns:shop:50051, dns://8.8.8.8/shop:50051, ipv4:10.0.0.1:50051, unix:/run/shop.sock, shop:50051
   const [, kind, rest] = /^(?:(dns|ipv[46]|unix|\w[\w+.-]*(?=:\/\/)):)?(.*)$/s.exec(channel.getTarget())!;
   if (kind === 'unix') return `${scheme}://unix:${rest.replace(/^\/\/(?=\/)/, '')}:${path}`;
-  const host = rest.replace(/^\/\/[^/]*\//, '');
+  // There can be a server in front of it to ask for the address, and there can be several addresses.
+  const host = rest.replace(/^\/\/[^/]*\//, '').replace(/,.*/s, '');
   return `${scheme}://${host.replace(secure ? /:443$/ : /:80$/, '')}${path}`;
 }
 

@@ -36,7 +36,7 @@ export interface NetbridgeEvent {
   replayOf?: string;
   /** The inbound request whose handling made this call. */
   parentId?: string;
-  /** An inbound request, or a replay, that went over HTTP/2. Of a call its source tells. See isHttp2(). */
+  /** That it went over HTTP/2, unless the source tells that already. See isHttp2(). */
   http2?: boolean;
   /** The mock rule that answered (or delayed, or failed) this call. */
   mocked?: string;

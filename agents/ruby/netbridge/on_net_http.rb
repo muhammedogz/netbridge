@@ -141,8 +141,9 @@ module NetHttp
     # Whether the request can go to the collector in place of the backend, which it then does.
     def to_collector?(http)
       socket = Link.dial or return false
+      socket.autoclose = false # that is up to the other one
       socket_of(http)&.close
-      use(http, socket)
+      use(http, ::TCPSocket.for_fd(socket.fileno))
       # Or it would be taken for one that has waited for the next request.
       http.instance_variable_set(:@last_communicated, nil)
       true

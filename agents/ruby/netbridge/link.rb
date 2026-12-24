@@ -97,12 +97,18 @@ class Link
       current.rules
     end
 
-    # One more connection, for a call that the collector answers. Nil if it takes no more.
+    # A new connection to the collector, or nil if nobody takes it.
     def dial
-      # Up to Ruby 2.7 there is no limit. Windows takes 2 seconds to say that nobody listens.
-      limit = RUBY_VERSION < '3.0' ? {} : { connect_timeout: PATIENCE }
-      unscheduled { ::TCPSocket.new('127.0.0.1', PORT, **limit) }
-    rescue SystemCallError, IOError
+      _netbridge_require('socket.so') unless defined?(::Socket)
+      socket = Socket.new(Socket::AF_INET, Socket::SOCK_STREAM, 0)
+      if socket.__send__(:__connect_nonblock, Socket.pack_sockaddr_in(PORT, '127.0.0.1'), false) == :wait_writable
+        # Windows takes 2 seconds to find out that nobody listens, and then has the error for something exceptional.
+        raise Gone unless unscheduled { IO.select(nil, [socket], [socket], PATIENCE) }
+        raise Gone unless socket.getsockopt(Socket::SOL_SOCKET, Socket::SO_ERROR).int.zero?
+      end
+      socket
+    rescue Gone, SystemCallError, IOError
+      socket&.close
       nil
     end
 
@@ -406,21 +412,16 @@ class Link
 
   def connect
     return false if @over || PORT.zero? || AGENT.now < @retry_at
-    _netbridge_require('socket.so') unless defined?(::Socket)
-    socket = Socket.new(Socket::AF_INET, Socket::SOCK_STREAM, 0)
+    socket = Link.dial
     begin
-      if socket.__send__(:__connect_nonblock, Socket.pack_sockaddr_in(PORT, '127.0.0.1'), false) == :wait_writable
-        # Windows takes an error for something exceptional.
-        raise Gone unless Link.unscheduled { IO.select(nil, [socket], [socket], PATIENCE) }
-        raise Gone unless socket.getsockopt(Socket::SOL_SOCKET, Socket::SO_ERROR).int.zero?
-      end
+      raise Gone unless socket
       socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)
       socket.setsockopt(Socket::SOL_SOCKET, SO_NOSIGPIPE, 1) if MACOS
       @file = file_of(socket)
       @socket = socket
       raise Gone unless push(HEAD) == HEAD.bytesize
     rescue Gone, SystemCallError, IOError
-      socket.close
+      socket&.close
       disconnect
       return false
     end

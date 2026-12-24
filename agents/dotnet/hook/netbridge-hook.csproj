@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Every .NET can load this one, however old. -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>netbridge-hook</AssemblyName>
+    <AutomaticallyUseReferenceAssemblyPackages>true</AutomaticallyUseReferenceAssemblyPackages>
+  </PropertyGroup>
+</Project>

@@ -66,6 +66,7 @@ module NetHttp
         patch_io(net::BufferedIO)
         patch_request(net::HTTPGenericRequest) if RUBY_VERSION < '3.1'
       end
+      prepare(::TCPSocket) if RUBY_VERSION >= '4.0'
     end
 
     # The exchange for a request that is about to be made. None for one that is not to be told.
@@ -128,6 +129,17 @@ module NetHttp
     end
 
     private
+
+    # With its first call `TCPSocket.new` puts down the names of its options, one
+    # by one. A Ractor that calls it at the same time fails, as it knows only some
+    # of them. That is rare, but not once all have waited for our first list of
+    # rules. So the first call is this one. It ends before there is a connection.
+    def prepare(socket)
+      init = socket.instance_method(:initialize)
+      init.bind_call(socket.allocate, nil, nil, netbridge: nil) unless init.source_location
+    rescue ArgumentError
+      nil
+    end
 
     def patchable?(owner, method)
       (owner.method_defined?(method) || owner.private_method_defined?(method)) && !Patch.kept?(owner, method)

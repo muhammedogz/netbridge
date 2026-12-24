@@ -40,6 +40,8 @@ public static class Mocks
 
     public static async Task<int> Run(string[] names)
     {
+        // The first call takes longer than the others.
+        using (var client = new HttpClient()) await client.GetStringAsync(Cases.Origin + "/json");
         foreach (var (name, send) in Ways)
         {
             foreach (var (what, url, timeout) in new[]

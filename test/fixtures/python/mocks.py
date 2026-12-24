@@ -55,6 +55,8 @@ if cases.aiohttp:
     CLIENTS['aiohttp'] = by_aiohttp
 
 for name, send in CLIENTS.items():
+    # The first call takes longer than the others.
+    send('POST', ORIGIN + '/echo', b'first', 30)
     for what, url, timeout in (
         ('answer', ORIGIN + '/answer', 5),
         ('nowhere', 'https://nowhere.test/items', 5),

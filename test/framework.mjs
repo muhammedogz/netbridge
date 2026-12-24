@@ -65,7 +65,7 @@ async function answerOf(url) {
 }
 
 /** The app is up once it answers at all. A dev server can turn a request down that comes while it starts. */
-const firstAnswer = (url, of) =>
+export const firstAnswer = (url, of) =>
   waitFor(
     async () => {
       const answer = await answerOf(url);
@@ -84,14 +84,15 @@ function lineOf(file, name) {
   return index + 1;
 }
 
-async function endedAll(port, mark, output) {
+/** Fails if something of it is still there after a while. */
+export async function endedAll(port, mark, output) {
   await waitFor(async () => !(await isTaken(port)) && processesOf(mark).length === 0, { timeoutMs: 10_000, label: 'the end of it all' }).catch(
     async () => assert.fail(`left behind: port taken: ${await isTaken(port)}, processes: ${processesOf(mark).join('\n')}\n${output}`)
   );
 }
 
 /** Start it without netbridge, and resolve with what `work` does. */
-async function alone({ command, cwd, env }, port, work) {
+async function alone({ command, cwd, env, needsTerminal }, port, work) {
   const mark = randomUUID();
   const child = spawn(command[0], command.slice(1), {
     cwd,
@@ -106,7 +107,7 @@ async function alone({ command, cwd, env }, port, work) {
   try {
     return await work(of);
   } finally {
-    if (child.pid) process.kill(-child.pid, 'SIGINT');
+    if (child.pid) process.kill(-child.pid, needsTerminal ? 'SIGKILL' : 'SIGINT');
     const timer = setTimeout(() => process.kill(-child.pid, 'SIGKILL'), 15_000);
     await exited;
     clearTimeout(timer);
@@ -121,18 +122,20 @@ async function alone({ command, cwd, env }, port, work) {
  * @param app.file     where it makes them, in lines that end with `// first` and `// second`. It names itself 'shop', in the header x-app or in the page
  * @param app.reloads  whether the command takes in a file that was changed
  * @param app.sees     what netbridge has of it: 'all' unless there are limits, 'calls' if those stand on their own, or 'nothing'
+ * @param app.needsTerminal  whether it takes a Ctrl+C as a key only, so that no signal ends it here. Whoever says so tests that in another way
+ * @param app.isLineOff  whether a call has the line from before the reload, a limit of hot reload in .NET
  * @param app.compile  a command that has to run after a change, where another program such as an editor does that
  */
-export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, compile, sees = 'all' }) {
+export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, compile, sees = 'all', needsTerminal = false, isLineOff = false }) {
   const port = await freePort();
-  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...env, ORIGIN: origin.url, PORT: String(port) } };
+  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...env, ORIGIN: origin.url, PORT: String(port) }, needsTerminal };
   const url = `http://127.0.0.1:${port}${route}`;
   const source = path.join(cwd, file);
   const expected = await alone(run, port, (of) => firstAnswer(url, of));
   assert.equal(expected.app, 'shop', expected.body);
 
   const mark = randomUUID();
-  const nb = await runCli({ command: run.command, cwd, env: { ...run.env, NB_TEST_MARK: mark } });
+  const nb = await runCli({ command: run.command, cwd, env: { ...run.env, NB_TEST_MARK: mark }, detached: needsTerminal });
   const seen = new Set();
   /** The inbound request that is new, and what it called. */
   const latest = async () => {
@@ -203,6 +206,7 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
         const comment = /\.(py|rb)$/.test(file) ? '#' : '//';
         const lines = fs.readFileSync(source, 'utf8').replace(/(['"])shop\1/, '$1changed$1').split('\n');
         const at = lineOf(source, 'first') - 1;
+        const before = wantedLines();
         lines.splice(at, 0, ...['one', 'two'].map((text) => `${/^\s*/.exec(lines[at])[0]}${comment} ${text}`));
         fs.writeFileSync(source, lines.join('\n'));
         if (compile) {
@@ -214,7 +218,7 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
         if (sees === 'nothing') return assert.deepEqual(await nb.requests(), []);
         for (const { id } of await nb.requests()) seen.add(id);
         await answerOf(url);
-        assert.deepEqual(linesOf((await latest()).calls), wantedLines());
+        assert.deepEqual(linesOf((await latest()).calls), isLineOff ? before : wantedLines());
       });
     }
 
@@ -223,13 +227,14 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
       assert.deepEqual(others.map((e) => e.url), []);
     });
 
-    await t.test('ends with Ctrl+C', async () => {
+    if (!needsTerminal) await t.test('ends with Ctrl+C', async () => {
       const { child } = nb;
       child.kill('SIGINT');
       await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeoutMs: 20_000, label: `the end of netbridge\n${nb.output}` });
       await endedAll(port, mark, nb.output);
     });
   } finally {
+    if (needsTerminal) process.kill(-nb.child.pid, 'SIGKILL');
     await nb.stop();
   }
 }

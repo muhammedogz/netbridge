@@ -7,12 +7,13 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { check } from './framework.mjs';
-import { FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+import { check, endedAll, firstAnswer, freePort } from './framework.mjs';
+import { CLI, FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
 
 const wanted = process.env.NETBRIDGE_TEST_FRAMEWORKS?.split(/[ ,]+/) ?? [];
 const only = new RegExp(process.env.NETBRIDGE_TEST_ONLY ?? '');
@@ -24,6 +25,8 @@ const FOLDER = path.join(FIXTURES, 'frameworks');
  */
 const daemons = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-gradle-'));
 const GRADLE = ['gradle', `-Dorg.gradle.daemon.registry.base=${daemons}`, '-Dorg.gradle.daemon.idletimeout=600000', '--console=plain'];
+
+const watch = (...options) => ['dotnet', 'watch', '--non-interactive', ...options, 'run', '--urls', 'http://127.0.0.1:PORT'];
 
 const APPS = {
   java: [
@@ -71,10 +74,13 @@ const APPS = {
   })),
   dotnet: [
     ...[
+      // To change a constant takes a restart of the app, and the others get a hot reload.
       { name: 'a minimal API', url: '/checkout', file: 'Minimal.cs' },
-      { name: 'MVC and a typed client', url: '/orders', file: 'Prices.cs' },
-      { name: 'Blazor Server', url: '/shop', file: 'Components/Page.razor' },
-    ].map((app) => ({ ...app, name: `ASP.NET Core, ${app.name}`, folder: 'aspnetcore', command: ['dotnet', 'watch', '--non-interactive', 'run', '--urls', 'http://127.0.0.1:PORT'] })),
+      { name: 'MVC and a typed client', url: '/orders', file: 'Prices.cs', isLineOff: true },
+      { name: 'Blazor Server', url: '/shop', file: 'Components/Page.razor', isLineOff: true },
+      // The command starts the app without the variable that netbridge is in.
+      { name: 'without hot reload', url: '/checkout', file: 'Minimal.cs', options: ['--no-hot-reload'], sees: 'nothing' },
+    ].map(({ options = [], ...app }) => ({ ...app, name: `ASP.NET Core, ${app.name}`, folder: 'aspnetcore', command: watch(...options), needsTerminal: true })),
     { name: 'ASP.NET Core with dotnet run', folder: 'aspnetcore', command: ['dotnet', 'run', '--urls', 'http://127.0.0.1:PORT'], url: '/checkout', file: 'Minimal.cs', reloads: false },
   ],
 };
@@ -120,6 +126,30 @@ describe('an app on a framework of the JVM or .NET', { skip: process.platform ==
           assert.ok(code === 0 || code === 130 || signal === 'SIGINT', `${code} ${signal}`);
         } finally {
           await nb.stop();
+        }
+      })
+    );
+  }
+
+  const inTerminal = 'dotnet watch, which takes a Ctrl+C from a terminal';
+  if (only.test(inTerminal)) {
+    it(inTerminal, { skip: !wanted.includes('dotnet') ? 'not asked for' : process.platform !== 'linux' && 'needs the script command of Linux', timeout: 600_000 }, () =>
+      inCopy('dotnet/aspnetcore', async (cwd) => {
+        const port = await freePort();
+        const mark = randomUUID();
+        const command = [process.execPath, CLI, '--port', '0', '--', ...watch()].map((part) => `'${part.replace('PORT', port)}'`).join(' ');
+        const child = spawn('script', ['-qfec', command, '/dev/null'], { cwd, env: { ...process.env, ORIGIN: origin.url, NB_TEST_MARK: mark }, detached: true });
+        const of = { output: '' };
+        child.stdout.on('data', (data) => (of.output += data));
+        const exited = new Promise((resolve) => child.on('close', resolve));
+        try {
+          await firstAnswer(`http://127.0.0.1:${port}/checkout`, of);
+          child.stdin.write('\x03');
+          await endedAll(port, mark, of.output);
+          await exited;
+        } finally {
+          // With its terminal all of it goes, if there still is something.
+          child.kill('SIGKILL');
         }
       })
     );

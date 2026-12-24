@@ -1,0 +1,17 @@
+@page "/shop"
+@inject IHttpClientFactory Clients
+<pre id="shop" data-app="@name">@shown</pre>
+
+@code {
+    string name = "";
+    string shown = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var client = Clients.CreateClient("origin");
+        name = "shop";
+        var first = await client.GetStringAsync("/json?call=first"); // first
+        var second = await client.GetStringAsync("/json?call=second"); // second
+        shown = $"[{first},{second}]";
+    }
+}

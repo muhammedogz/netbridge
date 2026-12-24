@@ -19,7 +19,7 @@ npx netbridge -- next dev
 
 Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
-netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node or on [Bun or Deno](#bun-and-deno). On [Python](#python) netbridge captures requests, httpx, aiohttp, urllib and grpcio, and on [Ruby](#ruby) `Net::HTTP`, excon, httpx, http.rb, httpclient, async-http, Typhoeus, Curb and the grpc gem, with all the gems that are built on them. On [.NET](#net) it captures `HttpClient` and all that uses it, gRPC included.
+netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node or on [Bun or Deno](#bun-and-deno). On [Python](#python) netbridge captures requests, httpx, aiohttp, urllib and grpcio, and on [Ruby](#ruby) `Net::HTTP`, excon, httpx, http.rb, httpclient, async-http, Typhoeus, Curb and the grpc gem, with all the gems that are built on them. On [.NET](#net) it captures `HttpClient` and all that uses it, gRPC included. On [Java](#java) it captures `HttpURLConnection`, `java.net.http`, OkHttp, Apache HttpClient and grpc-java, which covers Kotlin and Spring Boot.
 
 ## Quick start
 
@@ -40,7 +40,7 @@ npx netbridge init        # adds "dev:netbridge": "netbridge -- <your dev comman
 npm run dev:netbridge
 ```
 
-Any command that ends up running Node, Bun, Deno, Python, Ruby or .NET works:
+Any command that ends up running Node, Bun, Deno, Python, Ruby, .NET or Java works:
 
 ```bash
 netbridge -- pnpm dev
@@ -51,6 +51,7 @@ netbridge -- deno task dev
 netbridge -- python manage.py runserver
 netbridge -- bin/rails server
 netbridge -- dotnet watch
+netbridge -- ./gradlew bootRun
 netbridge -- turbo run dev          # a monorepo, in Turborepo's strict env mode too
 netbridge --port 5000 -- next dev   # custom UI port
 netbridge --exclude localhost:4318 -- pnpm dev   # hide OpenTelemetry exports in the UI
@@ -59,7 +60,7 @@ netbridge --overlay -- next dev     # a netbridge bubble on your app's pages
 netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
 ```
 
-netbridge covers every Node, Bun, Deno, Python, Ruby and .NET process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list. If one command starts your Next.js app and the Rails API behind it, you see the calls of both.
+netbridge covers every Node, Bun, Deno, Python, Ruby, .NET and Java process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list. If one command starts your Next.js app and the Rails API behind it, you see the calls of both.
 
 netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge -- bun run dev` or `netbridge -- make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
@@ -248,6 +249,37 @@ A few things don't work, or work differently:
 - After a hot reload the lines may be off until the app starts again. An app published as a single file has no lines, and neither do calls through `HttpWebRequest.GetResponseAsync`, which .NET makes on another thread.
 - `--overlay` doesn't add its bubble to the pages of a .NET server.
 
+## Java
+
+```bash
+netbridge -- ./gradlew bootRun
+netbridge -- mvn spring-boot:run
+netbridge -- java -jar build/libs/shop.jar
+netbridge --keep-open -- ./gradlew test
+```
+
+This works from Java 8 on, for Kotlin as well, and you don't add a dependency to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
+
+netbridge captures calls made with:
+
+- `HttpURLConnection` and `java.net.http.HttpClient`
+- OkHttp 3.12 or later, which also covers Retrofit and the SDKs of OpenAI and Anthropic
+- Apache HttpClient 4 and 5, which also covers the sync clients of AWS
+- grpc-java. See [HTTP/2 and gRPC](#http2-and-grpc)
+
+`RestTemplate`, `RestClient`, Feign, Unirest, the Jersey client and the SDKs of Stripe and Google Cloud Storage use one of these.
+
+It groups the calls of a server under the request they were made for. Spring Boot works with Tomcat, Jetty or Undertow, and so do these servers without Spring, the `HttpServer` of the JDK and the servers of grpc-java. netbridge follows a request into thread pools, virtual threads, `CompletableFuture`, `@Async` methods and Kotlin coroutines. The files that Maven and Gradle download for the build aren't in the list.
+
+A few things don't work, or work differently:
+
+- Calls through clients built on Netty don't show up yet. That is `WebClient`, `AsyncHttpClient`, Vert.x and the async clients of AWS. Neither do those of the Jetty client and of Apache's async client. The requests that a WebFlux app gets don't show up either, so its calls stand on their own.
+- netbridge gets into Java through `JAVA_TOOL_OPTIONS`, and each JVM prints a line on stderr that starts with `Picked up JAVA_TOOL_OPTIONS`. When npm or another program on Node sets that variable for your app, netbridge adds its option to the new value. In a Makefile or a shell file it can't, and the list stays empty. Write `JAVA_TOOL_OPTIONS="-Xmx1g $JAVA_TOOL_OPTIONS"` there, or `$$JAVA_TOOL_OPTIONS` in a Makefile.
+- Native images of GraalVM run without it.
+- An app that has a class archive of its own (`-XX:SharedArchiveFile`, `-XX:AOTCache`) starts without the archive, and the JVM prints a warning. With `-XX:AOTMode=on` the JVM doesn't start at all, so leave that option out.
+- gRPC messages in another format than protobuf show up without their content, and the metadata that `CallCredentials` add isn't in the list.
+- `--overlay` doesn't add its bubble to the pages of a Java server.
+
 ## Timing and streams
 
 The time of a call has two parts: waiting for the response headers, then receiving the body. The waterfall draws the wait lighter, and the tooltip of the time column gives both numbers. A long wait means a slow server. A short wait and a long body mean a big or streamed download.
@@ -268,7 +300,7 @@ Calls through Node's `http2` module show up like all others. got and axios make 
 
 gRPC answers with HTTP status 200 even when a call fails, so the list shows the code the call ended with, such as `OK`, `NOT_FOUND` or `UNAVAILABLE`. The detail pane has the server's error message, the metadata, the trailers and the messages as JSON. Where a method streams, you get a list of its messages. `status:not_found` in the filter box finds a code by its name. `status:4xx` finds it too, along with every other code that puts the blame on the request.
 
-On the wire the fields of a message have numbers. Their names are only in your `.proto` files. `@grpc/grpc-js` gives netbridge the message as your code had it, with names, and most of the others are built on that package. nice-grpc, NestJS and the Google Cloud clients are. The names are there too when Next.js or another bundler has put the package into its own files. In Python, Ruby and .NET they come from the code that `protoc` generated. For a client on Node that isn't built on `@grpc/grpc-js`, such as Connect with its binary format, you see the numbers:
+On the wire the fields of a message have numbers. Their names are only in your `.proto` files. `@grpc/grpc-js` gives netbridge the message as your code had it, with names, and most of the others are built on that package. nice-grpc, NestJS and the Google Cloud clients are. The names are there too when Next.js or another bundler has put the package into its own files. In Python, Ruby, .NET and Java they come from the code that `protoc` generated. For a client on Node that isn't built on `@grpc/grpc-js`, such as Connect with its binary format, you see the numbers:
 
 ```json
 { "1": "7", "2": "Running shoe", "3": { "1": 4999, "2": "EUR" } }
@@ -319,7 +351,7 @@ The first enabled rule that matches wins. A rule looks at the method and the url
 
 Edit the file and the running app follows in about a second. netbridge tells you when a rule has a mistake in it, such as a `status` next to the `url` instead of inside `response`. At the start it stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only. **copy as a mocks file** in the rule list copies them in this format.
 
-Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every HTTP call that netbridge captures in Python, Ruby or .NET. gRPC calls are captured but not mocked, and on Node, Bun and Deno the same goes for calls through undici's own API or the `http2` module. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
+Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every HTTP call that netbridge captures in Python, Ruby, .NET or Java. gRPC calls are captured but not mocked, and on Node, Bun and Deno the same goes for calls through undici's own API or the `http2` module. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
 
 ## The bubble (`--overlay`)
 
@@ -399,8 +431,8 @@ netbridge -- next dev
    ├─ starts a local collector + web UI (127.0.0.1, your machine only)
    └─ spawns your command with NODE_OPTIONS="--require netbridge/preload"
         │  (Deno reads that too, for Bun it's BUN_INSPECT_PRELOAD,
-        │  for Python a folder in PYTHONPATH, for Ruby RUBYOPT
-        │  and for .NET DOTNET_STARTUP_HOOKS)
+        │  for Python a folder in PYTHONPATH, for Ruby RUBYOPT,
+        │  for .NET DOTNET_STARTUP_HOOKS and for Java JAVA_TOOL_OPTIONS)
         │
         └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
            (Next.js workers included; env vars propagate where CLI flags can't)
@@ -417,7 +449,7 @@ netbridge -- next dev
 
 - The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
 - If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
-- In Python, Ruby and .NET an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. [docs/agents.md](https://github.com/muhammedogz/netbridge/blob/main/docs/agents.md) describes what an agent has to do, for anyone who'd like to add a language.
+- In Python, Ruby, .NET and Java an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. In Java it adds a few instructions to the classes of the clients and servers as the JVM loads them. [docs/agents.md](https://github.com/muhammedogz/netbridge/blob/main/docs/agents.md) describes what an agent has to do, for anyone who'd like to add a language.
 - netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
 - The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.
 
@@ -525,7 +557,7 @@ A replay goes out over HTTP/2 if the original did. What can differ:
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - [gRPC](#http2-and-grpc) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
-- netbridge can't see processes that run on something other than Node, Bun, Deno, Python, Ruby or .NET, such as curl or a Go server. [Bun and Deno](#bun-and-deno), [Python](#python), [Ruby](#ruby) and [.NET](#net) have a few limits of their own.
+- netbridge can't see processes that run on something other than Node, Bun, Deno, Python, Ruby, .NET or Java, such as curl or a Go server. [Bun and Deno](#bun-and-deno), [Python](#python), [Ruby](#ruby), [.NET](#net) and [Java](#java) have a few limits of their own.
 
 ## Development
 
@@ -536,7 +568,7 @@ pnpm test       # node:test suites against the built CLI (no network needed)
 pnpm lint       # Biome
 ```
 
-The agent for .NET needs the .NET SDK, version 10 or later. Without one, `pnpm build` leaves it out and builds the rest.
+The agent for .NET needs the .NET SDK, version 10 or later, and the one for Java a JDK, version 11 or later. `pnpm build` leaves out an agent that it has no SDK for and builds the rest.
 
 `node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, http2, gRPC, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
 
@@ -547,6 +579,8 @@ The agent for .NET needs the .NET SDK, version 10 or later. Without one, `pnpm b
 `node test/run.mjs ruby` does the same for Ruby, with `ruby`, `test/fixtures/ruby/Gemfile` and `NETBRIDGE_TEST_RUBY`.
 
 `node test/run.mjs dotnet` builds an app with the .NET SDK, which gets a few packages from NuGet the first time, and tests that. It runs on the newest .NET you have. `NETBRIDGE_TEST_DOTNET_FRAMEWORK=net8.0` picks another one, and `NETBRIDGE_TEST_DOTNET` another `dotnet`.
+
+`node test/run.mjs java` compiles an app with the JDK in `JAVA_HOME` or on the `PATH`, which has to be version 17 or later, and tests that. It gets the libraries from Maven Central the first time. `NETBRIDGE_TEST_JAVA=path/to/java` runs the app on another Java, from version 8 on.
 
 ## License
 

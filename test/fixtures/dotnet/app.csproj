@@ -2,6 +2,7 @@
   <PropertyGroup>
     <!-- It also runs on newer ones, and can be built for them, see dotnet.test.mjs. -->
     <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework Condition="'$(TestedFramework)' != ''">$(TestedFramework)</TargetFramework>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <AssemblyName>app</AssemblyName>
     <RootNamespace>Fixtures</RootNamespace>

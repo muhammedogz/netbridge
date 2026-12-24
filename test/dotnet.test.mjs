@@ -36,7 +36,7 @@ let missing = !HOOK && 'netbridge was built without the agent';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-dotnet-'));
 const APP = path.join(dir, 'app', 'app.dll');
 if (HOOK || given) {
-  const { status, stdout, error } = spawnSync(dotnet, ['build', FIXTURE, '-o', path.dirname(APP), '-v', 'q', '-nr:false', '-p:UseSharedCompilation=false', ...(framework ? [`-p:TargetFramework=${framework}`] : [])], { encoding: 'utf8' });
+  const { status, stdout, error } = spawnSync(dotnet, ['build', FIXTURE, '-o', path.dirname(APP), '-v', 'q', '-nr:false', '-p:UseSharedCompilation=false', ...(framework ? [`-p:TestedFramework=${framework}`] : [])], { encoding: 'utf8' });
   if (status !== 0) missing = `the app can't be built: ${error?.message ?? stdout}`;
 }
 if (given) assert.ok(!missing, missing);

@@ -1,0 +1,9 @@
+[package]
+name = "with-rocket"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rocket = "0.5"
+reqwest = { version = "0.13", default-features = false }

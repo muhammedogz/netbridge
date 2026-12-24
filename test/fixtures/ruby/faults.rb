@@ -44,9 +44,9 @@ end
 # A connection that takes nothing at first, so that a thread has to write the rest.
 class Busy < Socket
   %i[__sendmsg_nonblock write_nonblock].each do |name|
-    define_method(name) do |data, *rest|
+    define_method(name) do |data, *rest, **options|
       @busy = !@busy && !data.start_with?('POST')
-      @busy ? :wait_writable : super(data, *rest)
+      @busy ? :wait_writable : super(data, *rest, **options)
     end
   end
 end
@@ -87,6 +87,10 @@ def start_over(is_busy)
   Link.const_set(:Socket, Busy) if is_busy
 end
 
+# Windows keeps the port of a closed connection for two minutes, and has 16,000 of them. With all
+# cases for every method they would run out. So each gets a third of the cases there.
+SHARE = Gem.win_platform? ? 3 : 1
+
 # Net::HTTP waits for a while on Windows if nobody listens at a port.
 names = CASES.keys.reject { |name| Gem.win_platform? && name.to_s.end_with?('refused') }
 part, parts = ARGV.empty? ? [0, 1] : ARGV.map(&:to_i)
@@ -95,10 +99,11 @@ jobs = methods_of(AGENT).reject { |_, _, shown| shown.match?(Regexp.union(IN_THE
 jobs = jobs.flat_map { |job| job[2].start_with?('Link') ? [[*job, false], [*job, true]] : [[*job, false]] }
 idle = []
 tried = 0
-jobs.each_slice(parts).map { |some| some[part] }.compact.each do |owner, name, shown, is_busy|
+jobs.each_slice(parts).map { |some| some[part] }.compact.each_with_index do |(owner, name, shown, is_busy), turn|
   start_over(is_busy)
   $hits = 0
-  seen = without(owner, name) { names.grep_v(others(shown)).map { |one| [one, seen_in(one)] }.to_h }
+  some = names.grep_v(others(shown)).select.with_index { |one, i| (i + turn) % SHARE == 0 || one == :get_response }
+  seen = without(owner, name) { some.map { |one| [one, seen_in(one)] }.to_h }
   tried += 1
   idle << shown if $hits.zero?
   seen[:get_response] = seen_in(:get_response) if seen[:get_response] == expected[:get_response] # once more, with nothing broken

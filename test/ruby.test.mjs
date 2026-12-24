@@ -331,8 +331,8 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     const file = write('faults.json', JSON.stringify(rules.map((rule) => ({ enabled: true, method: '', ...rule }))));
     const runs = await Promise.all(Array.from({ length: parts }, (_, i) => under([fixture('faults.rb'), String(i), String(parts)], { options: ['--mocks', file] })));
     for (const { stdout, stderr, ended } of runs) {
-      assert.match(stdout, /^tried \d\d+ methods, \d+ of them are not called in the cases\n$/);
       assert.doesNotMatch(stderr, /hangs|Fault/);
+      assert.match(stdout, /^tried \d\d+ methods, \d+ of them are not called in the cases\n$/);
       assert.equal(ended, 'exit code 0');
     }
   });
@@ -426,8 +426,10 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
         // In a handler for a signal some versions of Ruby can't have a timeout, and so no connection.
         const works = !plain.stderr.includes("can't be called from trap context");
         for (const { url, status, cancelled } of calls) {
+          // Windows drops what such a process has just sent.
+          if (windows && way === 'by_force' && !status) continue;
           const isCancelled = /goes-on|open$/.test(url) ? true : undefined;
-          assert.deepEqual({ url, status, cancelled }, { url, status: works || url.endsWith('before') ? 200 : undefined, cancelled: isCancelled });
+          assert.deepEqual({ url, status, cancelled }, { url, status: works || url.endsWith('before') ? 200 : undefined, cancelled: isCancelled }, way);
         }
       }
     }));
@@ -571,10 +573,10 @@ puts $CHILD_STATUS.exitstatus, $LOAD_PATH.grep(/my folder|cher/).size, Net::HTTP
           assert.deepEqual(await ask('/nothing'), [204, '']);
           assert.deepEqual(await ask('/nothing', 'HEAD'), [200, '']);
           const list = await nb.waitForRequests((all) => all.length >= 10 && all.every(settled), `its calls\n${nb.output}`);
+          // Workers each tell of their own requests, so the order can be another one.
           const requests = list.filter((call) => call.source === 'inbound');
-          assert.deepEqual(requests.map((request) => request.url), ['/now?a=%20b', '/later', '/error', '/nothing', '/nothing'].map((target) => `http://127.0.0.1:${port}${target}`));
-          const made = requests.map((request) => pathOf(list.find((call) => call.parentId === request.id)));
-          assert.deepEqual(made, ['/json', '/terse', '/gzip', '/json', '/json']);
+          const seen = requests.map((request) => `${request.url} ${pathOf(list.find((call) => call.parentId === request.id))}`).sort();
+          assert.deepEqual(seen, ['/error /gzip', '/later /terse', '/nothing /json', '/nothing /json', '/now?a=%20b /json'].map((line) => `http://127.0.0.1:${port}${line}`));
           assert.deepEqual(requests.filter((request) => !request.url.endsWith('/error')).map((request) => request.state), Array(4).fill('done'));
           for (const { stack } of list.filter((call) => call.parentId)) assert.equal(path.basename(stack[0].file), 'app.ru');
         } finally {
@@ -763,7 +765,9 @@ STDIN.gets
       assert.deepEqual(app.calls(), []);
     });
 
-    it('ends by itself if a Ractor has made the call', { skip: ruby?.version < 400 && 'Net::HTTP does not work in one' }, async () => {
+    // On Windows one can hang by itself, see cases.rb.
+    const noRactor = ruby?.version < 400 ? 'Net::HTTP does not work in one' : windows && 'Ractors hang on Windows';
+    it('ends by itself if a Ractor has made the call', { skip: noRactor }, async () => {
       const code = `
 require 'net/http'
 puts Array.new(3) { |i| Ractor.new("#{ENV['ORIGIN']}/json?#{i}".freeze) { |url| Net::HTTP.get(URI(url)).size } }.sum(&:value)

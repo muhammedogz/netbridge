@@ -342,7 +342,8 @@ if HAS_GRPC
 end
 
 def with_shop(url)
-  server = GRPC::RpcServer.new(pool_size: 4, poll_period: 1)
+  # Enough threads for streams that the client has left and the server is still at.
+  server = GRPC::RpcServer.new(pool_size: 16, poll_period: 1)
   port = server.add_http2_port('127.0.0.1:0', :this_port_is_insecure)
   server.handle(ShopServer.new(url))
   running = Thread.new { server.run }

@@ -166,6 +166,18 @@ final class UrlConnections {
         return new Object[] {connection.getResponseCode(), read(connection.getInputStream())};
     }
 
+    /** The second one goes out over the connection of the first, which the server has dropped by then, and once more over a new one. */
+    static Object urlDropped() throws Exception {
+        Object first = read(to(url("/reset")).getInputStream());
+        Thread.sleep(200);
+        HttpURLConnection second = to(url("/reset"));
+        // Not for the next case.
+        second.setRequestProperty("Connection", "close");
+        second.setDoOutput(true);
+        second.getOutputStream().write(bytes("again"));
+        return new Object[] {first, second.getResponseCode(), read(second.getInputStream())};
+    }
+
     static Object urlJustEnough() throws IOException {
         return Cases.justEnough(to(url("/json")).getInputStream());
     }

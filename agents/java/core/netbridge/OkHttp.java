@@ -128,6 +128,10 @@ final class OkHttp {
                 call.fail(error);
                 REFUSED.put(error, true);
                 throw new Thrown(error);
+            } catch (Exception error) {
+                // This one ends here, and the app makes it as if there were no rule.
+                call.fail(error);
+                throw error;
             }
         }
     };
@@ -228,7 +232,7 @@ final class OkHttp {
 
     private static byte[] bytesIn(Object buffer, long from, long count) throws Exception {
         ByteArrayOutputStream data = new ByteArrayOutputStream((int) count);
-        Its.call(buffer, "copyTo", (OutputStream) data, from, count);
+        if (count > 0) Its.call(buffer, "copyTo", (OutputStream) data, from, count);
         return data.toByteArray();
     }
 
@@ -242,7 +246,7 @@ final class OkHttp {
             else if (CALLS.get(self) == null) CALLS.put(self, call);
             long count = (Long) args[1];
             if (call == null || count <= 0) return null;
-            call.requestBody(bytesIn(args[0], 0, count), 0, (int) count, null);
+            call.requestBody(bytesIn(args[0], 0, call.wantedOfRequest(count)), 0, (int) count, null);
             return null;
         }
     };
@@ -255,7 +259,7 @@ final class OkHttp {
             if (call == null || call.isOver()) return result;
             long count = (Long) result;
             if (count < 0) call.end();
-            else call.responseBody(bytesIn(args[0], (Long) Its.call(args[0], "size") - count, count), 0, (int) count, null);
+            else call.responseBody(bytesIn(args[0], (Long) Its.call(args[0], "size") - count, call.wantedOfResponse(count)), 0, (int) count, null);
             return result;
         }
 

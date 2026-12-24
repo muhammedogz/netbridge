@@ -301,13 +301,16 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      # The last one is for building: the servers in the app need Java 17.
+      - uses: actions/setup-java@v6
+        id: app
+        with:
+          distribution: corretto
+          java-version: ${{ matrix.java }}
+      # For building: the servers in the app need Java 17.
       - uses: actions/setup-java@v6
         with:
           distribution: corretto
-          java-version: |
-            ${{ matrix.java }}
-            17
+          java-version: '17'
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -322,7 +325,6 @@ jobs:
         run: pnpm build
 
       - name: Test apps on Java
-        shell: bash
-        run: |
-          home=JAVA_HOME_${{ matrix.java }}_${{ runner.arch }}
-          NETBRIDGE_TEST_JAVA="${!home}/bin/java" node test/run.mjs java
+        env:
+          NETBRIDGE_TEST_JAVA: ${{ steps.app.outputs.path }}/bin/java
+        run: node test/run.mjs java

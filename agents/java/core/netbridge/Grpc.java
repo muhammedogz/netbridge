@@ -1,5 +1,7 @@
 package netbridge;
 
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Base64;
@@ -112,6 +114,34 @@ final class Grpc {
         return message != null && Its.has(message, "toByteArray", 0) ? (byte[]) Its.call(message, "toByteArray") : null;
     }
 
+    /** Only as much of it as is kept, once it is long. */
+    private static void tell(Call call, boolean isRequest, Object message) throws Exception {
+        if (message == null || !Its.has(message, "toByteArray", 0)) return;
+        byte[] data;
+        int size = Its.has(message, "getSerializedSize", 0) ? (Integer) Its.call(message, "getSerializedSize") : -1;
+        final int wanted = isRequest ? call.wantedOfRequest(size) : call.wantedOfResponse(size);
+        if (size < 0 || wanted == size) {
+            data = bytesOf(message);
+            size = data.length;
+        } else {
+            ByteArrayOutputStream start = new ByteArrayOutputStream(wanted) {
+                @Override
+                public synchronized void write(int one) {
+                    if (count < wanted) super.write(one);
+                }
+
+                @Override
+                public synchronized void write(byte[] more, int from, int length) {
+                    super.write(more, from, Math.min(length, wanted - count));
+                }
+            };
+            if (wanted > 0) Its.call(message, "writeTo", (OutputStream) start);
+            data = start.toByteArray();
+        }
+        if (isRequest) call.requestBody(data, 0, size, typeOf(message));
+        else call.responseBody(data, 0, size, typeOf(message));
+    }
+
     /** The full name of its type. The .proto file with it is told before. Apps for Android go without. */
     private static String typeOf(Object message) throws Exception {
         if (!Its.has(message, "getDescriptorForType", 0)) return "";
@@ -193,8 +223,7 @@ final class Grpc {
         @Override
         Object before(Object self, Object[] args) throws Exception {
             Rpc rpc = RPCS.get(self);
-            byte[] data = rpc == null || rpc.call == null ? null : bytesOf(args[0]);
-            if (data != null) rpc.call.requestBody(data, 0, data.length, typeOf(args[0]));
+            if (rpc != null && rpc.call != null) tell(rpc.call, true, args[0]);
             return null;
         }
     };
@@ -238,8 +267,7 @@ final class Grpc {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Exception {
             Rpc rpc = READING.get();
-            byte[] data = rpc == null || rpc.method != self ? null : bytesOf(result);
-            if (data != null) rpc.call.responseBody(data, 0, data.length, typeOf(result));
+            if (rpc != null && rpc.method == self) tell(rpc.call, false, result);
             return result;
         }
     };

@@ -18,12 +18,9 @@ const dist = path.join(root, 'dist', 'agents', 'java');
 /** What javac makes. */
 const bin = path.join(here, 'bin');
 
-/** ASM, which reads and writes class files. It is the only library in the agent. */
-const ASM = {
-  name: 'asm-9.11.1-sources.jar',
-  url: 'https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.11.1/asm-9.11.1-sources.jar',
-  sha256: '3cfc56ad047260d8ccff50cd55af8922a9c9e2b0439c6eba801dbfaf0870a3ae',
-};
+/** ASM, which reads and writes class files. It is the only library in the agent. As it is on Maven Central, with the checksum from there. */
+const ASM = path.join(here, 'asm-9.11.1-sources.jar');
+const ASM_SHA256 = '3cfc56ad047260d8ccff50cd55af8922a9c9e2b0439c6eba801dbfaf0870a3ae';
 
 /** Resolves with what a program of the JDK printed, or undefined if there is none. */
 function run(program, args, cwd = here) {
@@ -44,18 +41,10 @@ const filesIn = (folder) => fs.readdirSync(folder, { recursive: true }).map((nam
 
 /** Its sources, in a package of ours: an app may have another version of it, and the agent's classes are seen by all. */
 async function asm() {
-  const cached = path.join(root, 'node_modules', '.cache', 'netbridge', ASM.name);
-  const isRight = (data) => createHash('sha256').update(data).digest('hex') === ASM.sha256;
-  if (!fs.existsSync(cached) || !isRight(fs.readFileSync(cached))) {
-    const response = await fetch(ASM.url);
-    const data = Buffer.from(await response.arrayBuffer());
-    if (!response.ok || !isRight(data)) throw new Error(`${ASM.url} is not the file it was (${response.status})`);
-    fs.mkdirSync(path.dirname(cached), { recursive: true });
-    fs.writeFileSync(cached, data);
-  }
+  if (createHash('sha256').update(fs.readFileSync(ASM)).digest('hex') !== ASM_SHA256) throw new Error(`${ASM} is not the file it was`);
   const unpacked = path.join(bin, 'asm');
   fs.mkdirSync(unpacked, { recursive: true });
-  await run('jar', ['xf', cached], unpacked);
+  await run('jar', ['xf', ASM], unpacked);
   const sources = filesIn(unpacked).filter((file) => file.endsWith('.java'));
   for (const file of sources) {
     // Java 8 doesn't know that part of @Deprecated.

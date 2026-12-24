@@ -244,7 +244,7 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
       by_a_text: [],
       at_once: [],
       by_ctrl_c: [],
-      with_a_call_at_the_end: ['at-the-end'],
+      with_a_call_at_the_end: ['at-the-end', 'at-the-very-end'],
       with_a_call_that_goes_on: ['goes-on'],
       ...(windows ? { with_children: ['spawn'] } : { by_a_signal: [], by_a_crash: [], with_children: ['child', 'fork', 'forkserver', 'parent', 'spawn'] }),
     };
@@ -259,6 +259,44 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
         for (const { url, status, cancelled } of calls) assert.deepEqual({ url, status, cancelled }, { url, status: 200, cancelled: url.endsWith('goes-on') ? true : undefined });
       }
     }));
+  });
+
+  it('ends without waiting for netbridge', async () => {
+    const file = write('patient.py', `
+import os, sys, time, urllib.request
+import _netbridge.link
+_netbridge.link._PATIENCE = 60
+urllib.request.urlopen(os.environ['ORIGIN'] + '/json').read()
+print(time.time())
+`);
+    const { stdout, stderr, calls } = await under([file]);
+    const late = Date.now() - Number(stdout) * 1000;
+    assert.deepEqual([stderr, calls.length], ['', 1]);
+    assert.ok(late < 30_000, `it took ${late} ms`);
+  });
+
+  it('can talk to netbridge itself, which is not a call to show or to mock', async () => {
+    const file = write('own_calls.py', `
+import asyncio, importlib.util, json, os, urllib.request
+port, origin = os.environ.get('NETBRIDGE_PORT'), os.environ['ORIGIN']
+urls = ['http://%s:%s/api/requests?by=%s' % (host, port, name) for host in ('localhost', '127.0.0.1') for name in ('urllib', 'requests', 'httpx', 'aiohttp')]
+def there(name): return importlib.util.find_spec(name)
+async def get(url):
+    import aiohttp
+    async with aiohttp.ClientSession() as session, session.get(url) as response: return await response.json()
+for url in urls:
+    name = url.split('=')[1]
+    if name == 'urllib': found = json.load(urllib.request.urlopen(url))
+    elif not there(name): continue
+    elif name == 'aiohttp': found = asyncio.run(get(url))
+    else: found = getattr(__import__(name), 'get')(url).json()
+    print(name, len(found))
+`);
+    const mocks = write('all.json', JSON.stringify([{ id: 'all', enabled: true, method: '', url: '*', fail: 'ECONNREFUSED' }]));
+    const { stdout, stderr, ended, calls } = await under([file], { options: ['--mocks', mocks] });
+    assert.deepEqual([stderr, ended, calls], ['', 'exit code 0', []]);
+    const names = ['urllib', ...python.packages.filter((name) => ['requests', 'httpx', 'aiohttp'].includes(name))];
+    assert.deepEqual(stdout.trim().split('\n'), [...names, ...names].map((name) => `${name} 0`));
   });
 
   it('keeps its own sitecustomize and import path', async () => {

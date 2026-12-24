@@ -3,9 +3,8 @@ Pipenv, honcho and Hatch do with what stands in their settings, has netbridge
 added to it. src/children.ts does the same for what a program on Node starts.
 """
 import os
-from functools import wraps
 
-from . import quiet
+from . import like, quiet
 
 #: The one with our sitecustomize.py.
 _FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +26,7 @@ def _with_ours(env):
 def _popen(subprocess):
     init = subprocess.Popen.__init__
 
-    @wraps(init)
+    @like(init)
     def patched_init(*args, **kwargs):
         # It can also be the twelfth without a name, but who counts that far?
         env = _with_ours(kwargs.get('env')) if len(args) < 12 else None
@@ -41,12 +40,12 @@ def _exec(module):
     # Whatever else is in there to start a program calls one of these two.
     execv, execve = module.execv, module.execve
 
-    @wraps(execv)
+    @like(execv)
     def patched_execv(*args):
         env = _with_ours(None) if len(args) == 2 else None
         return execve(*args, env) if env else execv(*args)
 
-    @wraps(execve)
+    @like(execve)
     def patched_execve(*args, **kwargs):
         if len(args) == 3:
             args = (*args[:2], _with_ours(args[2]) or args[2])

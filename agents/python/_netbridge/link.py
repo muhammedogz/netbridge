@@ -12,7 +12,6 @@ again that list whenever it changes.
   something of their own in its place.
 """
 import _socket
-import atexit
 import json
 import os
 import sys
@@ -34,8 +33,12 @@ _HEAD = '\r\n'.join([
     'x-netbridge-live: 1',
     'x-netbridge-agent: python',
     'transfer-encoding: chunked',
+    # Once it has taken in the last of it, the collector is to close the connection: close() waits for that.
+    'connection: close',
     '\r\n',
 ]).encode('latin-1')
+
+_ITS_URLS = tuple('http://%s:%d/' % (host, PORT) for host in ('127.0.0.1', 'localhost'))
 
 #: Seconds that connecting may take, and then the first list of rules.
 _PATIENCE = 0.3
@@ -58,6 +61,11 @@ _SO_NOSIGPIPE = 0x1022  # what macOS has for that
 # As defaults of functions and not as globals: freezegun looks for the clock in
 # all modules, and replaces it.
 _encode = json.JSONEncoder(separators=(',', ':')).encode
+
+
+def is_own(url):
+    """Whether that is netbridge itself. An app may read the list of its calls, or change the mock rules."""
+    return url.startswith(_ITS_URLS)
 
 
 class Clock(object):
@@ -265,7 +273,8 @@ def _announce():
 send = quiet(_link.send)
 #: The mock rules as they are now.
 rules = quiet(_link.current_rules, [])
+#: The process ends.
+close = _link.close
 
-atexit.register(quiet(_link.close))
 if hasattr(os, 'register_at_fork'):
     os.register_at_fork(after_in_child=_start_over)

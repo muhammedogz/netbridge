@@ -124,16 +124,17 @@ class _ReceivedAsync(_Received):
 
 
 def _begin(pool, request, sent_class):
-    """The call for a request, and the rule there is for it."""
+    """The call for a request, and the rule there is for it. None for one that is not to be told, or if that goes wrong."""
     try:
         method, url = request.method.decode('latin-1'), _url_of(pool, request.url)
-        rule = rule_for(method, url)
-        call = Call(method, url, request.headers, rule)
-        request.stream = sent_class(request.stream, call)
-        return call, rule
+        if not link.is_own(url):
+            rule = rule_for(method, url)
+            call = Call(method, url, request.headers, rule)
+            request.stream = sent_class(request.stream, call)
+            return call, rule
     except Exception:
         trouble()
-        return None, None
+    return None, None
 
 
 @quiet

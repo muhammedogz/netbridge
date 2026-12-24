@@ -191,6 +191,7 @@ A few things don't work, or work differently:
 - Calls through C libraries don't show up, such as those of pycurl, curl_cffi and gRPC. Neither do those of niquests and of Tornado's `AsyncHTTPClient`.
 - Calls that a process pool or a Celery worker makes stand on their own, without the request that asked for them.
 - `--overlay` doesn't add its bubble to the pages of a Python server.
+- The traceback of a call that failed has a few more lines, from files in a folder named `_netbridge`.
 
 ## Timing and streams
 

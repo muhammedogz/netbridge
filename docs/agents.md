@@ -27,9 +27,12 @@ x-netbridge-token: <NETBRIDGE_TOKEN>
 x-netbridge-live: 1
 x-netbridge-agent: python
 transfer-encoding: chunked
+connection: close
 ```
 
 `x-netbridge-agent` says that agent messages follow, and `x-netbridge-live` that this request lasts as long as the process does. Once it closes, the collector ends the calls that are still open. A forked process needs a connection of its own.
+
+When the process ends, send the last chunk and read until the collector closes the connection. Then nothing is lost, and it takes a millisecond. Do that after everything else that runs at the end of a process, since the app may still make calls there.
 
 The answer comes at once, with status 200 and a body that never ends. Its first line is the list of mock rules, a JSON array. Whenever the rules change, the whole list comes again as another line.
 
@@ -45,7 +48,7 @@ These variables are set in every process:
 
 ## Messages
 
-A message is one line of JSON. This is a call from its start to its end:
+A message is one line of JSON. The collector leaves out a message that has a field of the wrong type. With `NETBRIDGE_DEBUG=1` it prints which one that was. This is a call from its start to its end:
 
 ```json
 {"id":"4711-1","phase":"start","ts":1798000000000.0,"pid":4711,"method":"POST","url":"https://api.example.com/orders","headers":[["content-type","application/json"]],"body":"eyJxdHkiOjJ9","stack":[{"file":"/app/shop/api.py","line":12,"name":"post"},{"file":"/app/shop/views.py","line":40,"name":"checkout"}],"parentId":"4711-0"}
@@ -100,11 +103,15 @@ When the server starts to listen, one more message says on which port, so that t
 
 The README describes [the fields of a rule](../README.md#mocking-backends). In the list each rule also has an `id`, `enabled`, and a `method` in upper case that is empty for any. The first enabled rule that matches applies. `mockMatches()` in [src/protocol.ts](../src/protocol.ts) says how to compare.
 
-- `delayMs`: wait before the call goes out.
+- `delayMs`: hold back the answer for this long. On its own it lets the call go out at once. A timeout that the app has set still applies.
 - `fail`: fail with the error of a refused connection, with this text in it.
 - `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend.
 
 What the app sees, such as the url of the response, is still that of the real backend.
+
+## Calls to netbridge itself
+
+An app can read the list of its calls or change the mock rules through [the HTTP API](../README.md#for-ai-agents). An agent neither tells of such calls nor applies a rule to them. They are the ones to `127.0.0.1` or `localhost` with the collector's port.
 
 ## Tests
 

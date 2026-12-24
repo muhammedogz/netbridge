@@ -73,8 +73,8 @@ def _watched(parts, seen):
 
 
 class _HttpClientExchange(Exchange):
-    def __init__(self, connection, method, target):
-        super().__init__(method, url_of(connection, target))
+    def __init__(self, method, url, target):
+        super().__init__(method, url)
         self.target = target
         #: Set while the connection sends: it may have to open a tunnel through a proxy first.
         self.sending = False
@@ -200,12 +200,14 @@ def exchange_of(connection):
 
 
 def prepare(connection, method, target):
-    """The exchange for a request that is about to be made. None if that goes wrong."""
+    """The exchange for a request that is about to be made. None for one that is not to be told, or if that goes wrong."""
+    exchange = None
     try:
-        exchange = _HttpClientExchange(connection, method, target)
+        url = url_of(connection, target)
+        if not link.is_own(url):
+            exchange = _HttpClientExchange(method, url, target)
     except Exception:
         trouble()
-        exchange = None
     connection.__dict__[NAME] = exchange
     return exchange
 

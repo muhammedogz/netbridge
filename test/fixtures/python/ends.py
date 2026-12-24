@@ -1,16 +1,23 @@
 """Makes a call, and then ends in the way that is asked for: python ends.py <way>"""
+import atexit
 import os
 import signal
 import sys
 import threading
 import time
-import urllib.request
 
 ORIGIN = os.environ['ORIGIN']
 
 
 def call(name):
     return urllib.request.urlopen('%s/json?%s' % (ORIGIN, name)).read()
+
+
+# This runs after all that is registered later. `logging` has one like it.
+if 'with_a_call_at_the_end' in sys.argv:
+    atexit.register(call, 'at-the-very-end')
+
+import urllib.request  # noqa: E402
 
 
 def by_an_error():
@@ -45,7 +52,6 @@ def by_a_crash():
 
 
 def with_a_call_at_the_end():
-    import atexit
     atexit.register(call, 'at-the-end')
 
 

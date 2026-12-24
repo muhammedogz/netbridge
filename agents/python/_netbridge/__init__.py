@@ -4,6 +4,7 @@ the way that docs/agents.md describes.
 One rule goes for everything in here: the app must not notice. Whatever goes
 wrong in this code, a call is made as if it weren't there.
 """
+import atexit
 import os
 import sys
 
@@ -69,6 +70,16 @@ def quiet(function, otherwise=None):
     return run
 
 
+def like(original):
+    """What functools.wraps does. To import that takes longer than all else that happens when Python starts."""
+    def dress(function):
+        for name in ('__module__', '__name__', '__qualname__', '__doc__'):
+            setattr(function, name, getattr(original, name, None))
+        function.__wrapped__ = original
+        return function
+    return dress
+
+
 @quiet
 def _patch(module, hook):
     __import__('%s.%s' % (__name__, hook), fromlist=['patch']).patch(module)
@@ -111,7 +122,16 @@ class _Finder(object):
         return None
 
 
+@quiet
+def _close():
+    link = sys.modules.get(__name__ + '.link')
+    if link:
+        link.close()
+
+
 def start():
+    # What is registered first runs last: the app may make calls in handlers of its own.
+    atexit.register(_close)
     sys.meta_path.insert(0, _Finder())
     # Python runs the .pth files of installed packages first, and they may have imported anything.
     for name, hook in HOOKS.items():

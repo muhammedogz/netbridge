@@ -74,11 +74,16 @@ def patch(aiohttp):
     @wraps(connect)
     async def patched_connect(self, req, *args, **kwargs):
         __tracebackhide__ = __traceback_hide__ = True
+        exchange = None
         try:
-            exchange = _AiohttpExchange(req.method, _url_of(self, req))
-            exchange.begin(req.headers)
+            url = _url_of(self, req)
+            if not link.is_own(url):
+                exchange = _AiohttpExchange(req.method, url)
+                exchange.begin(req.headers)
         except Exception:
             trouble()
+            exchange = None
+        if exchange is None:
             return await connect(self, req, *args, **kwargs)
         rule = exchange.rule
         try:

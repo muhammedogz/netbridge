@@ -3,8 +3,10 @@ package shop;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -19,7 +21,7 @@ public final class Cases {
     static final String NOBODY = "http://127.0.0.1:9/";
 
     /** The first ones are only there from Java 11 on. */
-    private static final String[] CLASSES = {"JdkClient", "UrlConnections"};
+    private static final String[] CLASSES = {"Apache4", "Apache5", "JdkClient", "OkHttp", "UrlConnections"};
 
     private Cases() {
     }
@@ -30,14 +32,25 @@ public final class Cases {
 
     public static void run(String[] names) throws Exception {
         Map<String, Case> all = all();
-        for (String name : names.length > 0 ? Arrays.asList(names) : all.keySet()) System.out.println(name + " " + seenIn(all.get(name)));
+        for (String name : names.length > 0 ? namesIn(all.keySet(), names) : all.keySet()) System.out.println(name + " " + seenIn(all.get(name)));
+    }
+
+    /** `ok*` is for all that begin so. */
+    private static List<String> namesIn(Collection<String> all, String[] names) {
+        List<String> found = new ArrayList<>();
+        for (String name : names) {
+            for (String one : all) {
+                if (name.endsWith("*") ? one.startsWith(name.substring(0, name.length() - 1)) : one.equals(name)) found.add(one);
+            }
+        }
+        return found;
     }
 
     static Map<String, Case> all() throws Exception {
         Map<String, Case> all = new TreeMap<>();
         for (String name : CLASSES) {
             if (name.startsWith("Jdk") && System.getProperty("java.version").startsWith("1.")) continue;
-            for (Method method : Class.forName("shop." + name).getDeclaredMethods()) {
+            for (Method method : methodsOf(name)) {
                 if (method.getReturnType() != Object.class || method.getParameterTypes().length > 0 || !Modifier.isStatic(method.getModifiers()) || method.isSynthetic()) continue;
                 // Java 11 waits forever there.
                 if (method.getName().equals("jdkMapped") && System.getProperty("java.version").startsWith("11.")) continue;
@@ -45,6 +58,15 @@ public final class Cases {
             }
         }
         return all;
+    }
+
+    /** None if the library isn't there. */
+    private static Method[] methodsOf(String name) throws ClassNotFoundException {
+        try {
+            return Class.forName("shop." + name).getDeclaredMethods();
+        } catch (NoClassDefFoundError | ExceptionInInitializerError missing) {
+            return new Method[0];
+        }
     }
 
     /** What the app sees in a case, or the error it gets. */

@@ -1,8 +1,10 @@
 package netbridge;
 
 import java.lang.reflect.AccessibleObject;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +58,16 @@ final class Its {
             if (error.getCause() instanceof Exception) throw (Exception) error.getCause();
             throw error;
         }
+    }
+
+    /** An object of a class that a library keeps to itself. */
+    static Object create(Class<?> type, Object... args) throws Exception {
+        for (Constructor<?> constructor : type.getDeclaredConstructors()) {
+            if (constructor.getParameterTypes().length != args.length || !takes(constructor.getParameterTypes(), args)) continue;
+            open(constructor);
+            return constructor.newInstance(args);
+        }
+        throw new NoSuchMethodException(type.getName());
     }
 
     /** Whether it is of the class or interface with that name, in any library. */
@@ -112,11 +124,13 @@ final class Its {
     }
 
     /** Public methods of classes that aren't are closed too. */
-    static void open(AccessibleObject member) {
+    static <T extends AccessibleObject & Member> void open(T member) {
         try {
             member.setAccessible(true);
-        } catch (RuntimeException error) {
-            // A module that is closed. Then its public methods have to do.
+        } catch (RuntimeException closed) {
+            // It is in a module.
+            Agent.open(member.getDeclaringClass());
+            member.setAccessible(true);
         }
     }
 

@@ -170,7 +170,7 @@ final class UrlConnections {
             Call call = CALLS.get(self);
             Exchange exchange = EXCHANGES.get(self);
             HttpURLConnection connection = (HttpURLConnection) args[args.length - 1];
-            if (call != null && exchange != null && exchange.rule != null && exchange.rule.delay > 0 && !exchange.isHeld && !exchange.rule.hold(connection.getReadTimeout())) {
+            if (call != null && exchange != null && exchange.rule != null && !exchange.rule.isDiverted() && !exchange.isHeld && !exchange.rule.hold(connection.getReadTimeout())) {
                 SocketTimeoutException late = new SocketTimeoutException("Read timed out");
                 call.fail(late);
                 throw new Hook.Thrown(late);

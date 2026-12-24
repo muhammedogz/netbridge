@@ -45,7 +45,7 @@ final class Link {
     /** Milliseconds that connecting may take. */
     private static final int PATIENCE = 300;
     /** Milliseconds that a call waits for the first list of rules, and the end of the process for all to be told. */
-    private static final int LONG_PATIENCE = 2000;
+    static final int LONG_PATIENCE = 2000;
     /** Milliseconds until the next try, once the collector is gone. Twice as many after each that failed. */
     private static final int RETRY = 1000, MAX_RETRY = 60000;
     /**
@@ -133,12 +133,16 @@ final class Link {
         return thread;
     }
 
+    static InetAddress host() throws IOException {
+        return InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+    }
+
     private static Socket dial() throws IOException {
         // Without this one a proxy for all sockets would get it.
         Socket one = new Socket(Proxy.NO_PROXY);
         try {
             one.setTcpNoDelay(true);
-            one.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), PORT), PATIENCE);
+            one.connect(new InetSocketAddress(host(), PORT), PATIENCE);
             return one;
         } catch (IOException error) {
             one.close();

@@ -1,6 +1,7 @@
 package netbridge;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -97,6 +98,8 @@ final class Call {
         if (part > 0 || size == 0) message.body(data, from, part);
         if (size != part) message.size(size);
         tell(phase, message.add("type", type));
+        // Few look for more after the last one.
+        if (side == received && side.all == expected) finish("end", new Message());
     }
 
     /** The app has it all. */
@@ -131,8 +134,8 @@ final class Call {
         Throwable reason = error;
         for (Throwable inner = error.getCause(); inner != null && inner != reason; inner = inner.getCause()) {
             boolean isNew = inner.getMessage() != null && (reason.getMessage() == null || !reason.getMessage().contains(inner.getMessage()));
-            // An error of the network says more than what a client makes of it.
-            if (isNew && inner instanceof IOException) reason = inner;
+            // An error of the network says more than what a client makes of it. But if time was up, it is what came of that.
+            if (isNew && !(reason instanceof InterruptedIOException) && inner instanceof IOException) reason = inner;
         }
         String name = reason.getClass().getSimpleName();
         return reason.getMessage() == null ? name : name + ": " + reason.getMessage();

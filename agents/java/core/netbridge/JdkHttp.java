@@ -182,17 +182,15 @@ final class JdkHttp {
         }
     };
 
-    private static CompletableFuture<?> refusedBy(Sending sending) {
-        Throwable refused = new Hook.Thrown(sending.rule.refused()).getCause();
-        CompletableFuture<Object> never = new CompletableFuture<Object>();
-        never.completeExceptionally(refused);
-        sending.call.fail(refused);
+    private static CompletableFuture<?> refusedBy(Sending sending) throws Exception {
+        final Throwable refused = new Hook.Thrown(sending.rule.refused()).getCause();
         // The app gets the error inside of another one, as it does from a CompletableFuture that depends on others.
-        return never.whenComplete(new BiConsumer<Object, Throwable>() {
+        return watched(sending, held(sending, CompletableFuture.completedFuture(null)).thenApply(new java.util.function.Function<Object, Object>() {
             @Override
-            public void accept(Object response, Throwable error) {
+            public Object apply(Object nothing) {
+                throw new CompletionException(refused);
             }
-        });
+        }));
     }
 
     /** If it fails, the call has failed too. Errors after which the client tries once more aren't seen here. */
@@ -249,7 +247,7 @@ final class JdkHttp {
             final Call call = (Call) state;
             CompletableFuture<?> response = (CompletableFuture<?>) result;
             Sending sending = sendingOf(Its.get(self, "multi"));
-            if (sending.rule != null && sending.rule.delay > 0) response = held(sending, response);
+            if (sending.rule != null && !sending.rule.isDiverted()) response = held(sending, response);
             response.whenComplete(new BiConsumer<Object, Throwable>() {
                 @Override
                 public void accept(Object response, Throwable error) {
@@ -268,7 +266,6 @@ final class JdkHttp {
     };
 
     private static CompletableFuture<?> held(Sending sending, CompletableFuture<?> response) throws Exception {
-        final ClassLoader loader = sending.real.getClass().getClassLoader();
         Optional<?> timeout = (Optional<?>) Its.call(sending.request, "timeout");
         long limit = timeout.isPresent() ? Math.max(1, (Long) Its.call(timeout.get(), "toMillis")) : 0;
         Method hold = Its.method(Class.forName("netbridge.Later"), "hold", 4);

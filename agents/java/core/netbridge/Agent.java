@@ -9,10 +9,6 @@ import java.util.List;
  * requests that its server gets.
  */
 public final class Agent {
-    /** Packages of the JDK that it has to see into. */
-    private static final String[] PACKAGES = {
-        "java.lang", "java.io", "java.util.concurrent", "sun.net.www", "sun.net.www.http", "sun.net.www.protocol.http", "sun.net.www.protocol.https", "jdk.internal.net.http", "jdk.internal.net.http.frame", "sun.net.httpserver",
-    };
     /** Programs that build an app, or start it in a process of its own. What those download isn't the app's. */
     private static final String[] TOOLS = {
         "org.gradle.wrapper.", "org.gradle.launcher.", "org.gradle.internal.daemon.", "org.jetbrains.kotlin.", "org.apache.maven.wrapper.", "scala.tools.", "sbt.", "xsbt.", "jdk.", "com.sun.tools.", "sun.tools.",
@@ -21,7 +17,18 @@ public final class Agent {
     /** Set while the agent itself uses what it has hooks in. */
     private static final ThreadLocal<Boolean> BUSY = new ThreadLocal<Boolean>();
 
+    private static Instrumentation instrumentation;
+
     private Agent() {
+    }
+
+    /** Have the module of a class let the agent use what is in the same package. */
+    static void open(Class<?> type) {
+        try {
+            Class.forName("netbridge.Modules").getDeclaredMethod("open", Instrumentation.class, Class.class).invoke(null, instrumentation, type);
+        } catch (ReflectiveOperationException error) {
+            Quiet.trouble(error);
+        }
     }
 
     static boolean isBusy() {
@@ -35,15 +42,13 @@ public final class Agent {
 
     public static void start(Instrumentation instrumentation) throws Exception {
         if (Env.get("NETBRIDGE_PORT").isEmpty() || isTool()) return;
-        try {
-            Class.forName("netbridge.Modules").getDeclaredMethod("open", Instrumentation.class, String[].class).invoke(null, instrumentation, PACKAGES);
-        } catch (ClassNotFoundException | UnsupportedClassVersionError older) {
-            // Java 8 has nothing that is closed.
-        }
+        Agent.instrumentation = instrumentation;
         Weaver weaver = new Weaver();
         Context.addTo(weaver);
         UrlConnections.addTo(weaver);
         JdkHttp.addTo(weaver);
+        OkHttp.addTo(weaver);
+        Apache.addTo(weaver);
         instrumentation.addTransformer(weaver, true);
         List<Class<?>> loaded = new ArrayList<Class<?>>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {

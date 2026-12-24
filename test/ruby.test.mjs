@@ -140,6 +140,34 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       httparty_get: [GZIP],
       rest_client_post: [echo('a=1')],
       persistent: [GZIP, JSON_],
+      excon: [JSON_, echo('ü'), echo('from a stream'), 'HEAD /json > 200 OK', JSON_, GZIP, 'GET /big > 200 OK b'],
+      excon_fails: [
+        'GET / > refused',
+        ...Array(3).fill('GET /boom > EOFError'),
+        /^GET \/slow > (200 OK )?Excon::Error::Timeout: request timeout reached$/,
+        /^POST \/slow > (200 OK )?Timeout::Error: execution expired$/,
+        'GET /nowhere > 404 Not Found',
+        'GET /big > 200 OK b cancelled',
+      ],
+      excon_unix: [/^GET .*\/s:\/info > 200 OK hi$/],
+      http_rb: [JSON_, echo('{"a":"ü"}'), echo('a=%C3%BC'), echo('from a stream'), 'HEAD /json > 200 OK', 'GET /big > 200 OK b', GZIP],
+      http_rb_upload: [/^POST \/echo x+ > 200 OK {"echoed":"x+$/],
+      http_rb_fails: [
+        'GET / > refused',
+        /^GET \/boom > HTTP::\w+Error: couldn't read response headers$/,
+        /^POST \/slow > (200 OK )?HTTP::TimeoutError: Read timed out after 0.03 seconds$/,
+        /^GET \/slow > (200 OK )?HTTP::TimeoutError: Timed out after using the allocated 0.2 seconds$/,
+        /^POST \/slow > (200 OK )?Timeout::Error: execution expired$/,
+        'GET /big > 200 OK b cancelled',
+      ],
+      httpclient: [JSON_, echo('ü'), echo('a=%C3%BC&b=2'), echo('from a file'), 'HEAD /json > 200 OK', 'GET /big > 200 OK b', GZIP],
+      httpclient_fails: [
+        'GET / > refused',
+        ...Array(2).fill('POST /boom > EOFError: end of file reached'),
+        /^POST \/slow > (200 OK )?HTTPClient::ReceiveTimeoutError: execution expired$/,
+        /^POST \/slow > (200 OK )?Timeout::Error: execution expired$/,
+        'GET /big > 200 OK b cancelled',
+      ],
       in_threads: [JSON_, JSON_],
       in_an_enumerator: [JSON_],
       in_a_pool: [JSON_],
@@ -220,7 +248,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       for (const call of calls.filter(caseOf)) {
         const [{ file, line, name }] = call.stack;
         assert.equal(file, 'test/fixtures/ruby/cases.rb');
-        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
+        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|Excon|connection\.|HTTP\b|http|client\.|HTTPClient|hasty|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
         if (call.parentId) continue;
         const first = SOURCE.findIndex((text) => new RegExp(`^a_case .*def ${caseOf(call)}\\(`).test(text));
         const end = SOURCE.indexOf('end', first);
@@ -328,7 +356,7 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
   });
 
   it('is not harmed by an error in netbridge, wherever that is', async () => {
-    const parts = 4;
+    const parts = 6; // most of the time they wait for something
     // They change nothing that the app sees, but have it look for one with each call, and wait.
     const rules = [
       { id: 'never', url: 'http://nowhere.test/*/a', response: { status: 200, headers: {}, body: '"' } },
@@ -378,6 +406,9 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
       faraday: ['Faraday::ConnectionFailed', 'Faraday::TimeoutError'],
       httparty: ['Errno::ECONNREFUSED', 'Net::ReadTimeout'],
       rest_client: ['Errno::ECONNREFUSED', 'RestClient::Exceptions::ReadTimeout'],
+      excon: ['Excon::Error::Socket', 'Excon::Error::Timeout'],
+      http_rb: ['HTTP::ConnectionError', 'HTTP::TimeoutError'],
+      httpclient: ['Errno::ECONNREFUSED', 'HTTPClient::ReceiveTimeoutError'],
     };
     const lines = stdout.trim().split('\n');
     assert.equal(lines.pop(), 'socket true');

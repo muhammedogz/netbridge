@@ -56,7 +56,7 @@ module NetHttp
       # RubyGems has a copy for itself.
       [(::Net if defined?(::Net)), (::Gem::Net if defined?(::Gem::Net))].compact.each do |net|
         next unless METHODS.keys.all? { |name| net.const_defined?(name, false) }
-        next unless METHODS.all? { |name, methods| methods.all? { |method| patchable?(net.const_get(name), method) } }
+        next unless METHODS.all? { |name, methods| Patch.possible?(net.const_get(name), *methods) }
         METHODS.each do |name, methods|
           Patch.keep(net.const_get(name), *methods)
           # WebMock has `Net::HTTP` stand for another class. This is where to find the rest of theirs.
@@ -141,16 +141,11 @@ module NetHttp
       nil
     end
 
-    def patchable?(owner, method)
-      (owner.method_defined?(method) || owner.private_method_defined?(method)) && !Patch.kept?(owner, method)
-    end
-
     # Whether the request can go to the collector in place of the backend, which it then does.
     def to_collector?(http)
-      socket = Link.dial or return false
-      socket.autoclose = false # that is up to the other one
+      socket = Link.hand_over or return false
       socket_of(http)&.close
-      use(http, ::TCPSocket.for_fd(socket.fileno))
+      use(http, socket)
       # Or it would be taken for one that has waited for the next request.
       http.instance_variable_set(:@last_communicated, nil)
       true
@@ -241,7 +236,7 @@ module NetHttp
     end
 
     def patch_request(request)
-      return unless patchable?(request, :send_request_with_body_stream)
+      return unless Patch.possible?(request, :send_request_with_body_stream)
       Patch.keep(request, :send_request_with_body_stream)
       request.class_eval do
         def send_request_with_body_stream(sock, ver, path, stream)

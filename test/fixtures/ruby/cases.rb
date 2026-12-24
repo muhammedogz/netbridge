@@ -155,6 +155,114 @@ ensure
 end
 
 # ---------------------------------------------------------------------------
+# Clients that do without Net::HTTP
+# ---------------------------------------------------------------------------
+
+a_case 'excon', def excon(url)
+  connection = Excon.new(ORIGIN.to_s, persistent: true)
+  parts = ['from ', 'a stream']
+  sizes = []
+  one, two = %w[/json /gzip].map { |path| { method: :get, path: url[path].request_uri } }
+  [
+    connection.get(path: '/json', query: { case: 'excon', a: 'ü' }).then { |response| [response.status, response.reason_phrase, response.body] },
+    connection.post(path: url['/echo'].request_uri, body: 'ü', headers: { 'X-Mine' => 'yes' }).body,
+    connection.post(path: url['/echo'].request_uri, request_block: -> { parts.shift.to_s }).body,
+    connection.head(path: url['/json'].request_uri).then { |response| [response.status, response.body] },
+    connection.requests([one, two]).map(&:body),
+    connection.get(path: url['/big?kb=100'].request_uri, response_block: ->(piece, *) { sizes << piece.bytesize }).status,
+    sizes.sum,
+  ]
+ensure
+  connection&.reset
+end
+
+a_case 'excon', def excon_fails(url)
+  [
+    error_of { Excon.get("#{NOBODY}?case=excon_fails") },
+    error_of { Excon.get(url['/boom'].to_s) },
+    error_of { Excon.get(url['/boom'].to_s, idempotent: true, retry_limit: 2) },
+    error_of { Excon.get(url['/slow'].to_s, timeout: 0.05) },
+    error_of { Timeout.timeout(0.05) { Excon.post(url['/slow'].to_s) } },
+    error_of { Excon.get(url['/nowhere'].to_s, expects: 200) }[0],
+    error_of { Excon.get(url['/big?kb=2000'].to_s, response_block: ->(*) { raise 'a bug of the app' }) },
+  ]
+end
+
+# The way to Docker.
+a_case !Gem.win_platform?, 'excon', 'socket', def excon_unix(url)
+  Dir.mktmpdir do |dir|
+    server = UNIXServer.new("#{dir}/s")
+    thread = Thread.new do
+      client = server.accept
+      nil until client.gets == "\r\n"
+      client << "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"
+      client.close
+    end
+    Excon.get('unix:///', socket: "#{dir}/s", path: url['/info'].request_uri).body
+  ensure
+    thread&.kill
+    server&.close
+  end
+end
+
+a_case 'http', def http_rb(url)
+  [
+    HTTP.get(url['/json'], params: { a: 'ü' }).then { |response| [response.code, response.reason, response.to_s] },
+    HTTP.headers('X-Mine' => 'yes').post(url['/echo'], json: { a: 'ü' }).to_s,
+    HTTP.post(url['/echo'], form: { a: 'ü' }).to_s,
+    HTTP.headers('Transfer-Encoding' => 'chunked').post(url['/echo'], body: ['from ', 'a stream'].each).to_s,
+    HTTP.head(url['/json']).then { |response| [response.code, response.to_s] },
+    HTTP.persistent(ORIGIN.to_s) { |http| %w[/big?kb=100 /gzip].map { |path| http.get(url[path].request_uri).to_s.bytesize } },
+  ]
+end
+
+# It can only send a part of that at a time.
+a_case 'http', def http_rb_upload(url)
+  HTTP.timeout(connect: 5, write: 5, read: 5).post(url['/echo'], body: 'x' * 3_000_000).to_s.bytesize
+end
+
+a_case 'http', def http_rb_fails(url)
+  [
+    error_of { HTTP.get("#{NOBODY}?case=http_rb_fails") },
+    error_of { HTTP.get(url['/boom']) },
+    error_of { HTTP.timeout(connect: 5, read: 0.03).post(url['/slow']).to_s },
+    error_of { HTTP.timeout(0.2).get(url['/slow']).to_s }[0],
+    error_of { Timeout.timeout(0.05) { HTTP.post(url['/slow']).to_s } },
+    HTTP::Client.new.then { |http| [http.get(url['/big?kb=2000']).body.readpartial[0], http.close] },
+  ]
+end
+
+a_case 'httpclient', def httpclient(url)
+  client = HTTPClient.new
+  size = 0
+  [
+    client.get(url['/json'], a: 'ü').then { |response| [response.status, response.reason, response.body] },
+    client.post(url['/echo'], 'ü', 'X-Mine' => 'yes').body,
+    client.post(url['/echo'], a: 'ü', b: '2').body,
+    client.post(url['/echo'], StringIO.new('from a file')).body,
+    client.head(url['/json']).then { |response| [response.status, response.body] },
+    client.get_content(url['/big?kb=100']) { |piece| size += piece.bytesize },
+    size,
+    client.get(url['/gzip'], nil, 'Accept-Encoding' => 'gzip').body.bytesize,
+  ]
+ensure
+  client&.reset_all
+end
+
+a_case 'httpclient', def httpclient_fails(url)
+  hasty = HTTPClient.new.tap { |client| client.receive_timeout = 0.03 }
+  test = HTTPClient.new.tap { |client| client.test_loopback_http_response << "HTTP/1.0 200 OK\r\n\r\nmade up" }
+  [
+    error_of { HTTPClient.get(NOBODY, case: 'httpclient_fails') },
+    error_of { HTTPClient.post(url['/boom']) }[0],
+    error_of { hasty.post(url['/slow']) },
+    error_of { Timeout.timeout(0.05) { HTTPClient.post(url['/slow']) } },
+    error_of { HTTPClient.get_content(url['/big?kb=2000']) { raise 'a bug of the app' } },
+    test.get(url['/json']).body,
+  ]
+end
+
+# ---------------------------------------------------------------------------
 # Threads, fibers and tasks
 # ---------------------------------------------------------------------------
 

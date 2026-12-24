@@ -35,12 +35,47 @@ def by_rest_client(url, body, timeout)
   [response.code, response.headers[:x_mock], response.body]
 end
 
+# The connection of these has been used before, so it is there when a rule applies.
+def used?(url)
+  url.host == ORIGIN.host
+end
+
+def by_excon(url, body, timeout)
+  connection = Excon.new("#{url.scheme}://#{url.host}:#{url.port}", persistent: true, read_timeout: timeout)
+  connection.get(path: '/json') if used?(url)
+  response = connection.post(path: url.request_uri, body: body)
+  [response.status, response.headers['x-mock'], response.body]
+ensure
+  connection&.reset
+end
+
+def by_http_rb(url, body, timeout)
+  HTTP.timeout(connect: 5, read: timeout).persistent("#{url.scheme}://#{url.host}:#{url.port}") do |http|
+    http.get('/json').flush if used?(url)
+    response = http.post(url.request_uri, body: body)
+    [response.code, response.headers['x-mock'], response.to_s]
+  end
+end
+
+def by_httpclient(url, body, timeout)
+  client = HTTPClient.new
+  client.receive_timeout = timeout
+  client.get("#{ORIGIN}/json") if used?(url)
+  response = client.post(url, body)
+  [response.status, response.headers['x-mock'] || response.headers['X-Mock'], response.body]
+ensure
+  client&.reset_all
+end
+
 CLIENTS = {
   net_http: true,
   persistent: defined?(Net::HTTP::Persistent),
   faraday: defined?(Faraday),
   httparty: defined?(HTTParty),
   rest_client: defined?(RestClient),
+  excon: defined?(Excon),
+  http_rb: defined?(HTTP::Client),
+  httpclient: defined?(HTTPClient),
 }.select { |_, there| there }.keys
 
 CLIENTS.each do |name|

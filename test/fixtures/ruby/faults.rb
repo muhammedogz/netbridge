@@ -20,21 +20,31 @@ end
 IN_THE_WAY = [
   /^\.(quiet|look|now|reason|trouble)$/, # which guard the others
   /^Context\./,
+  /^(Watch|\w+::WATCHED)#(read|readline|readpartial|gets|write|<<|close|write_all)$/,
+  /^Watch\.(refused|hold_back)$/,
+  /^On\w+\.(refuse|to_collector)$/,
+  /^On\w+\.hold_back$/,
   /^(StandIn|NetHttp::(Through|PutOff)|Inbound::(App|Body))#/,
   /^Inbound\.handle$/,
-  /^Exchange#(over\?|diverted\?|rule)$/,
+  /^Exchange#(over\?|waiting\?|diverted\?|mocked\?|refused\?|rule|during)$/,
   /^NetHttp\.(refuse|hold_back|variable)$/,
   /^Grpc::(Rpc#streams|Served#(interrupted|cancelled|closed))$/,
   /^Mocks\.delay$/,
 ].freeze
 
+OTHER_CLIENTS = %w[excon http_rb httpclient].freeze
+
 # Which cases a method can have nothing to do with, or too little for the time that they take.
-def others(shown)
+def others(shown, turn)
+  all = OTHER_CLIENTS.join('|')
   case shown
-  when /^(NetHttp|Servers|StandIn|Wire|Mocks)\b/ then /^grpc/
+  when /^(NetHttp|Servers|StandIn|Wire|Mocks)\b/ then /^(grpc|#{all})/
+  when /^(Watch|On[EH]\w+)\b/ then /^(?!#{all}|get_response)/
   when /^(Grpc|Protos)\b/ then /^(?!grpc|get_response)/
-  when /^Call\b/ then /^$/
-  else /^grpc_half_way$/
+  else
+    # These have little to do with who sends a request, so one of the other clients is enough each time.
+    one = OTHER_CLIENTS[turn % OTHER_CLIENTS.size]
+    /^(#{'grpc_half_way$|' unless shown.start_with?('Call')}(?!#{one}$)(#{all}))/
   end
 end
 
@@ -102,7 +112,7 @@ tried = 0
 jobs.each_slice(parts).map { |some| some[part] }.compact.each_with_index do |(owner, name, shown, is_busy), turn|
   start_over(is_busy)
   $hits = 0
-  some = names.grep_v(others(shown)).select.with_index { |one, i| (i + turn) % SHARE == 0 || one == :get_response }
+  some = names.grep_v(others(shown, turn)).select.with_index { |one, i| (i + turn) % SHARE == 0 || one == :get_response }
   seen = without(owner, name) { some.map { |one| [one, seen_in(one)] }.to_h }
   tried += 1
   idle << shown if $hits.zero?

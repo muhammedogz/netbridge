@@ -25,6 +25,9 @@ HOOKS = {
   '/concurrent/executor/ruby_executor_service.rb' => :Tasks,
   '/concurrent/executor/serialized_execution.rb' => :Tasks,
   '/src/ruby/lib/grpc.rb' => :Grpc,
+  '/lib/excon.rb' => :OnExcon,
+  '/lib/http.rb' => :OnHttpRb,
+  '/lib/httpclient.rb' => :OnHttpclient,
 }.freeze
 ENDS = HOOKS.keys.freeze
 
@@ -34,6 +37,9 @@ FILES = {
   Servers: %w[json link stack context calls stand_in inbound on_tasks on_servers],
   Tasks: %w[context on_tasks],
   Grpc: %w[json link stack context calls mocks wire exchange protos stand_in inbound on_tasks on_grpc],
+  OnExcon: %w[json link stack context calls mocks wire exchange watch on_excon],
+  OnHttpRb: %w[json link stack context calls mocks wire exchange watch on_http_rb],
+  OnHttpclient: %w[json link stack context calls mocks wire exchange watch on_httpclient],
 }.freeze
 
 # Kept from the start, as Timecop and the like put something of their own in its place.
@@ -59,6 +65,11 @@ module Patch
         owner.__send__(:alias_method, name_of(name), name)
         owner.__send__(:private, name_of(name))
       end
+    end
+
+    # Whether it has these methods, and as they were.
+    def possible?(owner, *names)
+      names.all? { |name| (owner.method_defined?(name) || owner.private_method_defined?(name)) && !kept?(owner, name) }
     end
 
     def kept?(owner, name)

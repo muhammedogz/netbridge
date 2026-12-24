@@ -33,6 +33,7 @@ import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
+import { rustEnv } from './rust';
 import { packageVersion } from './version';
 import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
@@ -300,6 +301,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     ...rubyEnv(__dirname, process.env),
     DOTNET_STARTUP_HOOKS: dotnetHooks(dotnetAgent(__dirname), process.env.DOTNET_STARTUP_HOOKS),
     JAVA_TOOL_OPTIONS: javaOptions(javaAgent(__dirname), process.env.JAVA_TOOL_OPTIONS),
+    ...rustEnv(__dirname, process.env),
   };
   return { preload, env };
 }

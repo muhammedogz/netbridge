@@ -14,11 +14,13 @@ const {
   fmtWaited,
   formatRequestCurl,
   formatRequestFetch,
+  formatRequestGrpcurl,
   formatRequestJSON,
   formatRequestMarkdown,
   formatRequestPrompt,
   formatRequestPython,
   headersText,
+  isGrpcCall,
   parseHeadersText,
   pathOf,
   placeParts,
@@ -98,6 +100,64 @@ describe('copy as cURL', { skip: process.platform === 'win32' }, () => {
     const binary = formatRequestCurl(post({ reqBody: 'AAEC', reqBodyEncoding: 'base64' }));
     assert.match(binary, /\n# binary body omitted \(3 B\)/);
     assert.ok(!shellArgs(binary).includes('content-length: 0'));
+  });
+});
+
+/** A gRPC call as netbridge has it from grpc-js, and one that other clients made: protobuf, { 1: 'Shoe' }. */
+const rpc = (over = {}) =>
+  entry({
+    source: 'grpc',
+    method: 'POST',
+    url: 'http://127.0.0.1:50051/shop.v1.Shop/GetProduct',
+    grpc: { code: 5, message: 'no such product' },
+    reqHeaders: { 'content-type': 'application/grpc', te: 'trailers', 'grpc-timeout': '1S', authorization: '«redacted»', 'x-shop': "Jo's" },
+    reqBody: '{"id":"7"}',
+    reqBodyEncoding: 'utf8',
+    resHeaders: { 'content-type': 'application/grpc' },
+    resBody: undefined,
+    resTrailers: { 'grpc-status': '5', 'x-reason': 'sold out' },
+    ...over,
+  });
+const onWire = (over) => rpc({ source: 'http2', reqBody: 'AAAAAAYKBFNob2U=', reqBodyEncoding: 'base64', ...over });
+
+describe('copy a call over HTTP/2 or gRPC', () => {
+  it('as cURL: speaks HTTP/2 as well', () => {
+    const flags = (over) => formatRequestCurl(entry(over)).match(/--http2\S*/)?.[0];
+    assert.deepEqual([flags(), flags({ source: 'http2' })], [undefined, '--http2']);
+    assert.equal(flags({ source: 'http2', url: 'http://127.0.0.1:8080/' }), '--http2-prior-knowledge');
+  });
+
+  it('as grpcurl: the method, the metadata of the app and the messages', () => {
+    assert.deepEqual([rpc(), onWire(), entry()].map(isGrpcCall), [true, true, false]);
+    const [command, ...notes] = formatRequestGrpcurl(rpc()).split(/\n(?=#)/);
+    assert.deepEqual(command.split(' \\\n  '), [
+      'grpcurl',
+      '-plaintext',
+      "-H 'authorization: «redacted»'",
+      "-H 'x-shop: Jo'\\''s'",
+      `-d '{"id":"7"}'`,
+      '127.0.0.1:50051 shop.v1.Shop/GetProduct',
+    ]);
+    assert.match(notes.join('\n'), /-proto <file>\.proto\n# put the real values in place of «redacted»$/);
+    const stream = formatRequestGrpcurl(rpc({ url: 'https://api.test/a.B/C', reqBody: '[{"id":1},{"id":2}]' }));
+    assert.match(stream, /-d '\{"id":1\}\n\{"id":2\}' \\\n {2}api\.test:443 a\.B\/C\n/);
+    assert.match(formatRequestGrpcurl(onWire()), /-d '\{"1":"Shoe"\}'.*# put the names of the fields in place of their numbers/s);
+  });
+
+  it('as Markdown, JSON and a prompt: how it ended and what was in it', () => {
+    const md = formatRequestMarkdown(rpc(), true);
+    assert.match(md, /^POST \S+\/GetProduct\n\*\*NOT_FOUND: no such product\*\* · 250 ms · grpc\n/);
+    assert.match(md, /### Response trailers\n```\ngrpc-status: 5\nx-reason: sold out\n```/);
+    assert.match(formatRequestMarkdown(onWire(), false), /### Request body _\(the numbers are those of the fields .*\)_\n```json\n\{\n {2}"1": "Shoe"\n\}/);
+    const nobody = rpc({ state: 'error', status: undefined, grpc: { code: 14, message: 'no connection' }, error: 'no connection' });
+    assert.match(formatRequestMarkdown(nobody, false), /^POST .*\n\*\*UNAVAILABLE: no connection\*\*/);
+    const json = JSON.parse(formatRequestJSON(onWire(), true));
+    assert.deepEqual([json.grpc, json.request.body, json.response.trailers['x-reason']], [{ code: 'NOT_FOUND', message: 'no such product' }, { 1: 'Shoe' }, 'sold out']);
+    const task = (r) => formatRequestPrompt(r).split('## Your task\n\n')[1];
+    assert.match(task(rpc()), /ended with NOT_FOUND: no such product.*the request is wrong/);
+    assert.match(task(rpc({ grpc: { code: 13 } })), /ended with INTERNAL\..*the server/);
+    assert.match(task(nobody), /network level.*gRPC calls UNAVAILABLE.*no connection/);
+    assert.match(task(rpc({ grpc: { code: 0 } })), /This request succeeded/);
   });
 });
 
@@ -234,6 +294,14 @@ describe('export', () => {
     assert.equal(done.request.postData.text, `{"name":"O'Brien $x"}`);
     assert.deepEqual(done.request.queryString, [{ name: 'q', value: '1' }]);
     assert.deepEqual([open.response.status, open.time, open._state], [0, 0, 'pending']);
+  });
+
+  it('HAR: has the version of HTTP, the trailers and how a gRPC call ended', async () => {
+    const { log } = await read('har', rpc(), entry());
+    const [call, plain] = log.entries;
+    assert.deepEqual([call.request.httpVersion, call.response.status, call._grpc], ['HTTP/2.0', 200, { code: 'NOT_FOUND', message: 'no such product' }]);
+    assert.deepEqual(call._trailers[1], { name: 'x-reason', value: 'sold out' });
+    assert.deepEqual([plain.request.httpVersion, plain._grpc, plain._trailers], ['HTTP/1.1', undefined, undefined]);
   });
 
   it('HAR: has what Chrome shows as the initiator, and as coming from a cache', async () => {

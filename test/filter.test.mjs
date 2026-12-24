@@ -239,6 +239,33 @@ test('op: matches GraphQL operations', () => {
   eq(shown('op:=user'), [], 'not a part of either');
 });
 
+test('gRPC calls, by how they ended and by what is in their messages', () => {
+  const rpc = { method: 'POST', url: 'http://shop.test/shop.v1.Shop/GetProduct', source: 'grpc' };
+  const rows = [
+    // Its HTTP status is 200 all the same. The message is protobuf: { 1: 'Shoe' }
+    row('missing', {
+      ...rpc,
+      grpc: { code: 5, message: 'No such product' },
+      resHeaders: { 'content-type': 'application/grpc' },
+      resBody: 'AAAAAAYKBFNob2U=',
+      resBodyEncoding: 'base64',
+      resTrailers: { 'x-reason': 'Sold-Out' },
+    }),
+    row('fine', { ...rpc, grpc: { code: 0 } }),
+    row('nobody', { ...rpc, state: 'error', status: undefined, grpc: { code: 14 }, error: 'no connection' }),
+    row('rest', { url: 'http://shop.test/products/9', status: 404 }),
+  ];
+  const shown = (query) => rows.filter((r) => matchesFilter(r, parseFilter(query))).map((r) => r.name);
+  eq(shown('status:not_found'), ['missing'], 'the name of the code');
+  eq(shown('status:un'), ['nobody'], 'or how it begins');
+  eq([shown('status:404'), shown('status:4xx')], Array(2).fill(['missing', 'rest']), 'the HTTP status that says the same');
+  eq([shown('status:200'), shown('status:ok')], [['fine'], ['fine']], 'and not the one that every call has');
+  eq(shown('status:error'), ['nobody'], 'one without an answer');
+  for (const text of ['NOT_FOUND', 'such product', 'sold-out', 'shoe']) eq(shown(text), ['missing'], `free text: ${text}`);
+  const chip = (status) => rows.filter((r) => matchesStructured(r, { methods: new Set(), statuses: new Set([status]), sources: new Set() }));
+  eq(['2xx', '4xx', 'error'].map((status) => chip(status).map((r) => r.name)), [['fine'], ['missing', 'rest'], ['nobody']], 'chips');
+});
+
 test('host: knows the port a url leaves out', () => {
   const rows = [
     row('http', { url: 'http://localhost/a' }),

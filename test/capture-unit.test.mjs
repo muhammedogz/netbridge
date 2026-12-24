@@ -1,9 +1,9 @@
 /**
  * Unit tests for capture-layer helpers, loaded from the build. Requiring these
- * modules patches nothing (only patchHttp/patchFetch do) and, without
+ * modules patches nothing (only patchHttp and its likes do) and, without
  * NETBRIDGE_PORT, emits nothing.
  */
-import { describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'module';
 import path from 'path';
@@ -11,6 +11,7 @@ import zlib from 'zlib';
 import { ROOT } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
+const { patchGrpc } = require(path.join(ROOT, 'dist', 'capture', 'grpc.js'));
 const { buildUrl } = require(path.join(ROOT, 'dist', 'capture', 'http.js'));
 const {
   mergeEvent,
@@ -149,6 +150,19 @@ describe('bodies', () => {
     assert.equal(responseSize({ resBody: 'x'.repeat(900), resBodySize: 80 }), 900, 'only the compressed size is known');
   });
 
+  it('of protobuf are bytes, also when they could be text', () => {
+    const message = Buffer.from('\n\x03abc');
+    assert.deepEqual(encodeBody(message, false, 'application/x-protobuf'), { body: message.toString('base64'), encoding: 'base64' });
+    assert.equal(encodeBody(message, false, 'text/plain').encoding, 'utf8');
+  });
+
+  it('of gRPC have each message unpacked on its own', () => {
+    const frame = (flag, data) => Buffer.concat([Buffer.from([flag, 0, 0, 0, data.length]), data]);
+    const [one, two] = [Buffer.from('\n\x03one'), Buffer.from('\n\x03two')];
+    const { body, encoding } = collect([frame(1, zlib.gzipSync(one)), frame(0, two)], 'gzip', 'application/grpc');
+    assert.deepEqual([body, encoding], [Buffer.concat([frame(0, one), frame(0, two)]).toString('base64'), 'base64']);
+  });
+
   it('say why there is none to show', () => {
     const done = { source: 'http', state: 'done', method: 'GET' };
     assert.equal(noBody({ ...done, resHeaders: {} }, 'response'), '(none)');
@@ -273,6 +287,16 @@ describe('mergeEvent', () => {
     e = mergeEvent(e, { id: 'r', phase: 'end', status: 200, cancelled: true });
     e = mergeEvent(e, { id: 'r', phase: 'end', status: 200, resBody: 'all of it' });
     assert.deepEqual([e.state, e.cancelled, e.resBody], ['done', undefined, 'all of it']);
+  });
+
+  it('has how a gRPC call ended from its response, unless the client has told', () => {
+    const answer = { status: 200, resHeaders: { 'content-type': 'application/grpc', 'grpc-status': '5' } };
+    let e = mergeEvent(undefined, { id: 'g', phase: 'response', ...answer });
+    assert.equal(e.grpc, undefined, 'not over yet');
+    e = mergeEvent(e, { id: 'g', phase: 'end', ...answer, resTrailers: { 'grpc-status': '7' } });
+    assert.deepEqual(e.grpc, { code: 7 });
+    e = mergeEvent(undefined, { id: 'g', phase: 'end', ...answer, grpc: { code: 1 } });
+    assert.deepEqual(e.grpc, { code: 1 });
   });
 
   it('keeps the error state and ignores unknown keys', () => {
@@ -418,6 +442,13 @@ describe('hostStats', () => {
   });
 });
 
+describe('hostStats and gRPC', () => {
+  it('goes by the code: the HTTP status is 200 all the same', () => {
+    const calls = [0, 5, 14].map((code) => ({ source: 'grpc', url: 'http://a.test/', state: 'done', status: 200, grpc: { code } }));
+    assert.equal(hostStats(calls)[0].failed, 2);
+  });
+});
+
 describe('hostStats and calls that did not go out', () => {
   const call = (extra) => ({ source: 'http', url: 'http://a.test/', state: 'done', status: 200, durationMs: 1, resBodySize: 10, ...extra });
 
@@ -453,6 +484,33 @@ describe('entrySize', () => {
     const small = entrySize({ url: 'http://x/' });
     const big = entrySize({ url: 'http://x/', resBody: 'a'.repeat(1000), reqHeaders: { k: 'v'.repeat(100) } });
     assert.ok(big - small >= 1100);
+  });
+});
+
+describe('the setter that waits for grpc-js', () => {
+  const NAME = 'getInterceptingCall';
+  before(() => patchGrpc());
+  after(() => delete Object.prototype[NAME]);
+
+  it('is in nobody\'s way', () => {
+    assert.deepEqual([{}[NAME], Object.keys({}), JSON.stringify({}), Object.assign({}, {})], [undefined, [], '{}', {}]);
+    const mine = {};
+    mine[NAME] = 5;
+    assert.deepEqual(Object.getOwnPropertyDescriptor(mine, NAME), { value: 5, writable: true, enumerable: true, configurable: true });
+    mine[NAME] = 6;
+    assert.deepEqual(mine, { [NAME]: 6 });
+  });
+
+  it('takes the last value of an export, once, and has other arguments go through as they are', () => {
+    const [exports, copy] = [{}, {}];
+    exports[NAME] = undefined;
+    exports[NAME] = (...args) => args;
+    copy[NAME] = exports[NAME];
+    assert.equal(copy[NAME], exports[NAME]);
+    // Those of the package `grpc`, which came before.
+    const args = [{ path: '/a.B/C' }, {}, [], { getTarget: () => 'a.test' }];
+    assert.ok(exports[NAME](...args).every((arg, i) => arg === args[i]));
+    assert.throws(() => Object.assign({}, { [NAME]: () => { throw new Error('its own'); } })[NAME](), /its own/);
   });
 });
 

@@ -122,7 +122,7 @@ export function end(child) {
  */
 export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = true, cli = CLI } = {}) {
   const argv = [cli, '--port', '0', ...args];
-  if (command) argv.push('--', ...(command[0] === process.execPath ? [...RUNTIME, ...command.slice(1)] : command));
+  if (command) argv.push('--', ...onRuntime(command));
   const child = spawn(process.execPath, argv, {
     cwd,
     env: { ...process.env, NETBRIDGE_QUIET: '1', ...env },
@@ -183,6 +183,18 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
     handle.base = `http://127.0.0.1:${handle.port}`;
   }
   return handle;
+}
+
+/** The command as a test runs it: an app on `process.execPath` is one on the runtime that is tested. */
+const onRuntime = (command) => (command[0] === process.execPath ? [...RUNTIME, ...command.slice(1)] : command);
+
+/** Run a command to its end without netbridge. Resolves with all it printed. */
+export function runAlone(command, env = {}) {
+  const [file, ...args] = onRuntime(command);
+  const child = spawn(file, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (c) => (output += c));
+  return new Promise((resolve) => child.on('close', () => resolve(output)));
 }
 
 /** Start `netbridge mcp` and talk to it. */

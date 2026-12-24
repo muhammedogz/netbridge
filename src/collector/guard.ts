@@ -17,7 +17,7 @@
  * Gitpod) list that name in NETBRIDGE_ALLOWED_HOSTS; it is then accepted as
  * a Host and as an Origin.
  */
-import { timingSafeEqual } from 'crypto';
+import { createHmac, timingSafeEqual } from 'crypto';
 import type * as http from 'http';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -71,13 +71,36 @@ export function tokenMatches(given: string | string[] | undefined, expected: str
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const MOCKS = '/__mock/';
+
+/** Whether `key` is the one for this rule. It is made from the token, and good for nothing else. */
+const isKeyOf = (id: string, key: string | undefined, token: string) => tokenMatches(key, token && createHmac('sha256', token).update(id).digest('hex'));
+
+const decoded = (text: string): string | undefined => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
+};
+
 /**
- * Whether this is a call for a mock with the token in its URL. An agent that
- * can't change the headers of a call sends it that way. It has the `host` and
- * `origin` of the real backend then, and no web page knows the token.
+ * The rule that a call for a mock is about, if that comes with the `host` and
+ * `origin` of the real backend. An agent that can't change the headers of a call
+ * has the token in its URL. Where the app may get to see that URL, it has a key
+ * instead. Or the call has the URL of the backend, with the rule and its key in a
+ * header. No web page knows either.
  */
-export function hasMockToken({ pathname, searchParams }: URL, token: string): boolean {
-  return pathname.startsWith('/__mock/') && tokenMatches(searchParams.get('token') ?? undefined, token);
+export function mockAskedFor({ pathname, searchParams }: URL, header: string | string[] | undefined, token: string): string | undefined {
+  if (typeof header === 'string') {
+    const at = header.lastIndexOf('.');
+    const id = decoded(header.slice(0, Math.max(at, 0)));
+    return id !== undefined && isKeyOf(id, header.slice(at + 1), token) ? id : undefined;
+  }
+  const id = pathname.startsWith(MOCKS) ? decoded(pathname.slice(MOCKS.length)) : undefined;
+  if (id === undefined) return undefined;
+  const isKnown = tokenMatches(searchParams.get('token') ?? undefined, token) || isKeyOf(id, searchParams.get('key') ?? undefined, token);
+  return isKnown ? id : undefined;
 }
 
 /** Why a request must be refused, or null when it may proceed. */

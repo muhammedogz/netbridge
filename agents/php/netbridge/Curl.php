@@ -31,12 +31,12 @@ final class Curl
 {
     /** Those that would lead a request to somewhere else than its URL, and what has them not do so. */
     private const WAYS = [
-        \CURLOPT_PORT => [0, 0], \CURLOPT_UNIX_SOCKET_PATH => [null, null], \CURLOPT_CONNECT_TO => [[], []],
+        \CURLOPT_PORT => [0, 0], \CURLOPT_UNIX_SOCKET_PATH => [null, null], \CURLOPT_ABSTRACT_UNIX_SOCKET => [null, null], \CURLOPT_PRE_PROXY => ['', ''], \CURLOPT_CONNECT_TO => [[], []],
         \CURLOPT_HTTP_VERSION => [\CURL_HTTP_VERSION_1_1, \CURL_HTTP_VERSION_NONE], \CURLOPT_FOLLOWLOCATION => [false, false],
         \CURLOPT_PROTOCOLS => [\CURLPROTO_HTTP | \CURLPROTO_HTTPS, \CURLPROTO_ALL], self::PROTOCOLS_STR => ['http,https', 'all'],
     ];
     /** Functions that change nothing. */
-    private const ONLY_ASK = ['curl_getinfo', 'curl_error', 'curl_multi_remove_handle'];
+    private const ONLY_ASK = ['curl_copy_handle', 'curl_getinfo', 'curl_error', 'curl_multi_remove_handle'];
     private const PROTOCOLS_STR = 10318;
     private const DEBUGFUNCTION = 20094;
 
@@ -95,9 +95,9 @@ final class Curl
                     if ($copy instanceof \CurlHandle) {
                         $new = clone $state;
                         $new->transfer = $new->url = $new->refusal = null;
-                        $new->back = [];
                         self::$states[$copy] = $new;
-                        self::settle($copy, $state);
+                        // The original stays as it is: to set an option would take its error away.
+                        self::settle($copy, $new);
                     }
                     return null;
                 };
@@ -298,7 +298,8 @@ final class Curl
         foreach (self::WAYS as $option => [$value, $default]) {
             if (\array_key_exists($option, $state->options)) {
                 $state->back[$option] = $state->options[$option] ?? $default;
-                \curl_setopt($handle, $option, $value);
+                // Both of these are for one setting of libcurl, and only the other can be taken back.
+                \curl_setopt($handle, $option === \CURLOPT_ABSTRACT_UNIX_SOCKET ? \CURLOPT_UNIX_SOCKET_PATH : $option, $value);
             }
         }
         $scheme = \strtolower(\strstr((string) Call::shown($address), ':', true));

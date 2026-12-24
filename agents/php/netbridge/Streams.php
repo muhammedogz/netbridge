@@ -43,8 +43,6 @@ final class Streams
         } elseif ($rule && Mocks::action($rule) === 'fail') {
             Mocks::wait($delay);
             $delay = 0;
-            // The url is all that PHP has room for in its warning.
-            $detour .= \rawurlencode($rule['fail']);
         }
         $flags = $args[1] ?? 0;
         $pending->after = static function (mixed $result, ?array $headers) use ($function, $call, $rule, $delay, $began, $flags, $options): ?array {
@@ -69,9 +67,33 @@ final class Streams
         }
         unset($all['http']['proxy'], $all['http']['request_fulluri']);
         $changed = \array_replace(self::CONTEXT[$function], \array_slice($args, 0, $at));
-        $changed[0] = $detour;
+        if (self::canStay($url, $rule, $detour, $options)) {
+            $all['http']['proxy'] = \preg_replace('~^http:(.*?)/?(?:__mock.*)?$~', 'tcp:$1', $detour);
+            if (\str_starts_with($detour, Mocks::collector())) {
+                $own = $options['header'] ?? [];
+                $header = Mocks::header($rule);
+                $all['http']['header'] = \is_array($own) ? [$header, ...\array_values($own)] : "$header\r\n$own";
+            }
+        } else {
+            $changed[0] = $detour;
+        }
         $changed[$at] = \stream_context_create($all, \array_diff_key(\stream_context_get_params($context), ['options' => 0]));
         return $changed;
+    }
+
+    /**
+     * Whether a call can keep its URL, which PHP has in its warnings and in what it
+     * tells of a stream. It goes elsewhere then by way of a proxy, and to one PHP
+     * sends a call for https in another way.
+     */
+    private static function canStay(string $url, ?array $rule, string $detour, array $options): bool
+    {
+        if (!\str_starts_with($detour, Mocks::collector())) {
+            return true;
+        }
+        // A redirect would go through the proxy as well.
+        $status = $rule['response']['status'] ?? 200;
+        return \preg_match('~^http://[!-\~]+$~i', $url) === 1 && !($options['follow_location'] ?? ($status >= 300 && $status < 400));
     }
 
     private static function lastHeaders(): ?array
@@ -180,6 +202,9 @@ final class Streams
 /** The body of a response that the app has a stream for. A filter would tell all of it, but PHP reads ahead with one: a stream of events would come late. */
 final class Reads
 {
+    /** With that many of them it is time to look for those that the app has let go of. */
+    private static int $many = 1;
+
     /** @param resource $stream */
     public static function begin($stream, Call $call, array $headers, ?Chunks $chunks): void
     {
@@ -187,7 +212,24 @@ final class Reads
         foreach ($headers as [$name, $value]) {
             $size = \strcasecmp($name, 'content-length') === 0 ? (int) $value : $size;
         }
+        self::sweep();
         Hooks::$streams[\get_resource_id($stream)] = [$call, $size, $chunks];
+    }
+
+    /** PHP closes a stream that no variable has any longer, and tells nobody. */
+    private static function sweep(): void
+    {
+        if (\count(Hooks::$streams) < self::$many || !\function_exists('get_resources')) {
+            return;
+        }
+        $open = [];
+        foreach (\get_resources('stream') as $stream) {
+            $open[\get_resource_id($stream)] = true;
+        }
+        foreach (\array_keys(\array_diff_key(Hooks::$streams, $open)) as $id) {
+            self::over($id, false);
+        }
+        self::$many = 2 * \count(Hooks::$streams) + 1;
     }
 
     public static function before(string $function, array $args, Pending $pending): ?array
@@ -222,7 +264,7 @@ final class Reads
 
     private static function over(int $id, bool $isWhole): void
     {
-        [$call, $left] = Hooks::$streams[$id];
+        [$call, $left, $chunks] = Hooks::$streams[$id];
         unset(Hooks::$streams[$id]);
         $call->end(!$isWhole && $left !== 0 && !$chunks?->isDone);
     }

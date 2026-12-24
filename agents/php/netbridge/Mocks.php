@@ -69,10 +69,25 @@ final class Mocks
     public static function detour(?array $rule): ?string
     {
         return match ($rule === null ? 'delay' : self::action($rule)) {
-            'response' => self::collector() . '/__mock/' . \rawurlencode($rule['id']) . '?token=' . Agent::setting('token'),
+            'response' => self::collector() . '/__mock/' . \rawurlencode($rule['id']) . '?key=' . self::key($rule),
             'fail' => 'http://127.0.0.1:' . self::nobody() . '/',
             default => null,
         };
+    }
+
+    /**
+     * What the collector answers for this rule to, and for nothing else. An app
+     * may print where its calls went, and that mustn't have the token in it.
+     */
+    private static function key(array $rule): string
+    {
+        return \hash_hmac('sha256', $rule['id'], Agent::setting('token'));
+    }
+
+    /** A header that has the collector answer a call for the URL of its backend. */
+    public static function header(array $rule): string
+    {
+        return 'x-netbridge-mock: ' . \rawurlencode($rule['id']) . '.' . self::key($rule);
     }
 
     public static function collector(): string

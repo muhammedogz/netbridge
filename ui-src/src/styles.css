@@ -198,6 +198,7 @@ button.fact.link:disabled { color: var(--fg-dim); cursor: default; text-decorati
 .linkbtn.flash { color: var(--green); }
 .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .flags .badge { margin-left: 0; }
+.flags.on-body { margin: 0 0 6px; }
 .call-error { margin-top: 8px; word-break: break-word; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .toolbar .iconbtn, .toolbar .copymenu-main { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; }

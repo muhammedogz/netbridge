@@ -98,6 +98,28 @@ function HeadersGrid({ headers }: { headers?: Record<string, string> }) {
   );
 }
 
+function HeadersSection({ title, headers }: { title: string; headers?: Record<string, string> }) {
+  return (
+    <div className="section">
+      <div className="sec-head">
+        <h3>{title}</h3>
+        <CopyButton text={() => headersText(headers)} />
+      </div>
+      <HeadersGrid headers={headers} />
+    </div>
+  );
+}
+
+/** The headers of a response, and those that came after its body, if any. */
+function ResponseHeaders({ r }: { r: CapturedRequest }) {
+  return (
+    <>
+      <HeadersSection title="response headers" headers={r.resHeaders} />
+      {r.resTrailers && <HeadersSection title="response trailers" headers={r.resTrailers} />}
+    </>
+  );
+}
+
 /** Characters of a body to draw: longer text freezes the page, and nobody reads base64. */
 const DRAWN = { utf8: 1_000_000, base64: 4096 };
 
@@ -155,16 +177,20 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
           <pre>{noBody(r, kind)}</pre>
         ) : (
           <>
-            {encoding === 'base64' && <span className="badge">binary · base64</span>}
-            {numbers && (
-              <span className="badge" title={numbers}>
-                protobuf · fields by number
-              </span>
-            )}
-            {truncated && (
-              <span className="badge" title="NETBRIDGE_BODY_LIMIT sets how much of a body is kept">
-                truncated · {cutNote(m)}
-              </span>
+            {(encoding === 'base64' || numbers || truncated) && (
+              <div className="flags on-body">
+                {encoding === 'base64' && <span className="badge">binary · base64</span>}
+                {numbers && (
+                  <span className="badge" title={numbers}>
+                    protobuf · fields by number
+                  </span>
+                )}
+                {truncated && (
+                  <span className="badge" title="NETBRIDGE_BODY_LIMIT sets how much of a body is kept">
+                    truncated · {cutNote(m)}
+                  </span>
+                )}
+              </div>
             )}
             <BodyImage m={m} />
             {kind === 'response' && encoding !== 'base64' && contentType(headers) === 'text/event-stream' ? (
@@ -183,22 +209,7 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
           </>
         )}
       </div>
-      <div className="section">
-        <div className="sec-head">
-          <h3>{kind} headers</h3>
-          <CopyButton text={() => headersText(headers)} />
-        </div>
-        <HeadersGrid headers={headers} />
-      </div>
-      {kind === 'response' && r.resTrailers && Object.keys(r.resTrailers).length > 0 && (
-        <div className="section">
-          <div className="sec-head">
-            <h3 title="headers that came after the body">response trailers</h3>
-            <CopyButton text={() => headersText(r.resTrailers)} />
-          </div>
-          <HeadersGrid headers={r.resTrailers} />
-        </div>
-      )}
+      {kind === 'response' ? <ResponseHeaders r={r} /> : <HeadersSection title="request headers" headers={headers} />}
     </>
   );
 }
@@ -465,23 +476,12 @@ export function DetailPane({
           {shownTab === 'calls' ? (
             <div className="section">
               <Waterfall parent={r} tree={tree} onSelect={onSelectEntry} />
-              <div className="section">
-                <div className="sec-head">
-                  <h3>response headers</h3>
-                </div>
-                <HeadersGrid headers={r.resHeaders} />
-              </div>
+              <ResponseHeaders r={r} />
             </div>
           ) : inbound ? (
             <>
               <TokensSection tokens={fromHeaders(r.reqTokens)} at={startedAt(r)} title="tokens" />
-            <div className="section">
-              <div className="sec-head">
-                <h3>request headers</h3>
-                <CopyButton text={() => headersText(r.reqHeaders)} />
-              </div>
-              <HeadersGrid headers={r.reqHeaders} />
-            </div>
+              <HeadersSection title="request headers" headers={r.reqHeaders} />
             </>
           ) : (
             <>

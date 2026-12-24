@@ -15,6 +15,8 @@ export function TimingSection({ r }: { r: CapturedRequest }) {
   const x = (ms: number) => `${(ms / end) * 100}%`;
   const maxBytes = chunks ? Math.max(...chunks.map(([, b]) => b)) : 1;
   const total = chunks?.reduce((sum, [, b]) => sum + b, 0) ?? 0;
+  // What netbridge has from the gRPC client itself is whole messages.
+  const pieces = r.source === 'grpc' && r.resBodyEncoding !== 'base64' ? 'messages' : 'pieces';
 
   return (
     <div className="section">
@@ -26,8 +28,8 @@ export function TimingSection({ r }: { r: CapturedRequest }) {
         {r.ttfbMs != null && r.durationMs != null && <span>body {r.durationMs - r.ttfbMs} ms</span>}
         {r.ttfbMs != null && r.durationMs == null && <span className="pending">body arriving…</span>}
         {chunks && (
-          <span title="pieces of the body as they came off the wire">
-            {r.resPieces ?? chunks.length} pieces · {fmtBytes(total)} · first after {chunks[0][0]} ms, last after{' '}
+          <span title={`${pieces} of the body as they came off the wire`}>
+            {r.resPieces ?? chunks.length} {pieces} · {fmtBytes(total)} · first after {chunks[0][0]} ms, last after{' '}
             {chunks[chunks.length - 1][0]} ms
           </span>
         )}

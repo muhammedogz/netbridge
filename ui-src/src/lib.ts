@@ -1,5 +1,5 @@
 import { losslessJson, prettyJson } from '../../src/json';
-import { grpcAsHttp, isGrpc } from '../../src/grpc';
+import { grpcAsHttp, hasOnlyNumbers, isGrpc } from '../../src/grpc';
 import {
   REDACTED,
   asUtf8,
@@ -106,8 +106,7 @@ export function isGrpcCall(r: CapturedRequest): boolean {
 
 /** Why the messages of a body have numbers where names are expected. Empty if they have names. */
 export function numbersNote(m: Message): string {
-  if (m.encoding !== 'base64' || readableBody(m) === undefined) return '';
-  return 'the numbers are those of the fields in the .proto file: their names are not sent';
+  return hasOnlyNumbers(m) ? 'the numbers are those of the fields in the .proto file: their names are not sent' : '';
 }
 
 /** `first 256.0 KB of 1.2 MB`, for a body that was cut. */

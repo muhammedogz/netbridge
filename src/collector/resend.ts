@@ -10,6 +10,7 @@ import {
   BodyCollector,
   ChunkTimeline,
   asResponseBody,
+  asTrailers,
   chunkSize,
   errorText,
   nextId,
@@ -174,6 +175,8 @@ interface Answer {
   statusText?: string;
   headers: http.IncomingHttpHeaders;
   body: Readable;
+  /** Here once the body is. */
+  trailers?: http.IncomingHttpHeaders;
 }
 
 /** Send a request over HTTP/1.1. Returns what can be stopped, and has `close` and `error` events. */
@@ -189,7 +192,11 @@ function overHttp2(url: string, method: string, headers: Record<string, string>,
   session.on('error', () => {}); // the stream has it too
   const stream = session.request({ ...headers, ':method': method, ':path': pathname + search }, { endStream: !body });
   stream.on('close', () => session.destroy());
-  stream.on('response', ({ ':status': status, ...rest }) => onAnswer({ status, headers: rest, body: stream }));
+  stream.on('response', ({ ':status': status, ...headers }) => {
+    const answer: Answer = { status, headers, body: stream };
+    stream.on('trailers', (trailers) => (answer.trailers = trailers));
+    onAnswer(answer);
+  });
   return body ? stream.end(body) : stream;
 }
 
@@ -255,6 +262,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
         ts,
         durationMs: ts - started,
         ...answered,
+        resTrailers: asTrailers(res?.trailers),
         ...asResponseBody(received.read(res?.headers['content-encoding'], res?.headers['content-type'])),
         ...timeline.fields(),
         ...more,
@@ -286,6 +294,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
       });
       answer.body.on('end', () => settle('end'));
       answer.body.on('error', fail);
+      answer.body.on('close', () => fail(new Error('the connection closed before the response was complete')));
     };
 
     try {

@@ -7,7 +7,7 @@
  *   claude mcp add netbridge -- npx -y netbridge mcp
  */
 import * as path from 'path';
-import { isGrpcCode } from './grpc';
+import { hasOnlyNumbers, isGrpcCode } from './grpc';
 import { prettyJson } from './json';
 import {
   DEFAULT_PORT,
@@ -216,16 +216,17 @@ type Side = 'request' | 'response';
 
 /** Why there is no body to show. */
 function bodyText(e: Entry, side: Side, max?: number): string {
-  const { body, encoding, truncated, ...rest } = sideOf(e, side);
+  const captured = sideOf(e, side);
+  const { body, encoding, truncated } = captured;
   if (!body) return noBody(e, side);
   const kept = storedBytes(body, encoding);
   const whole = side === 'request' ? (e.reqBodySize ?? 0) : responseSize(e);
   const cut = truncated
     ? `\n(truncated at capture: the first ${kept} bytes${whole > kept ? ` of ${whole}` : ''}; NETBRIDGE_BODY_LIMIT sets how many are kept)`
     : '';
-  const text = readableBody({ ...rest, body, encoding, truncated });
+  const text = readableBody(captured);
   if (text === undefined) return `(binary, ${kept} bytes, in base64)\n${clip(body, max ?? DEFAULT_BINARY_CHARS)}${cut}`;
-  const numbers = encoding === 'base64' ? '(protobuf, with the numbers of the fields: their names are in the .proto file)\n' : '';
+  const numbers = hasOnlyNumbers(captured) ? '(protobuf, with the numbers of the fields: their names are in the .proto file)\n' : '';
   return numbers + clip(prettyJson(text, truncated) ?? text, max ?? DEFAULT_BODY_CHARS) + cut;
 }
 

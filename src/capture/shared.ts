@@ -11,7 +11,7 @@ import * as http from 'http';
 import { threadId } from 'worker_threads';
 import * as zlib from 'zlib';
 import { decodeText } from '../charset';
-import { isGrpc, unpackFrames } from '../grpc';
+import { isGrpc, isProtobuf, unpackFrames } from '../grpc';
 import { BODY_LIMIT } from '../limits';
 import { REDACTED, otherCharset } from '../protocol';
 import type { BodyEncoding, NetbridgeEvent } from '../protocol';
@@ -84,6 +84,11 @@ export function sanitizeHeaders(
     out[name] = config.redact ? redact(name, text) : text;
   }
   return out;
+}
+
+/** Trailers as the event has them: none, rather than an empty list. */
+export function asTrailers(headers: Record<string, unknown> | undefined): Record<string, string> | undefined {
+  return headers && Object.keys(headers).length > 0 ? sanitizeHeaders(headers) : undefined;
 }
 
 /** Headers from the `name: value` lines of a header block, repeated ones joined. */
@@ -197,8 +202,8 @@ function isUtf8(buf: Buffer): boolean {
  */
 export function encodeBody(buf: Buffer, cut = false, contentType = ''): Pick<CapturedBody, 'body' | 'encoding' | 'charset'> {
   const text = cut ? wholeCharacters(buf) : buf;
-  // Binary formats that happen to be valid UTF-8 still contain NUL bytes.
-  if (isUtf8(text) && !text.includes(0)) return { body: text.toString('utf8'), encoding: 'utf8' };
+  // Binary formats that happen to be valid UTF-8 still contain NUL bytes. A small protobuf message may not.
+  if (isUtf8(text) && !text.includes(0) && !isProtobuf(contentType)) return { body: text.toString('utf8'), encoding: 'utf8' };
   const charset = otherCharset(contentType);
   const decoded = charset && decodeText(buf, charset);
   if (decoded && !decoded.includes('\u0000')) return { body: decoded, encoding: 'utf8', charset };

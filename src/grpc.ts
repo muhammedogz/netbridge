@@ -63,6 +63,9 @@ export function isGrpc(contentType?: string): boolean {
 /** A protobuf message on its own, as REST APIs, OpenTelemetry and Connect send it. */
 const BARE = /^application\/(?:proto|protobuf|x-protobuf|x-google-protobuf|vnd\.google\.protobuf)$|^application\/.*\+proto(?:buf)?$/;
 
+/** Whether a body is bytes, though a small message can look like text. */
+export const isProtobuf = (contentType?: string) => BARE.test(mediaType(contentType));
+
 // ---------------------------------------------------------------------------
 // Frames: gRPC puts a flag and the length in front of each message.
 // ---------------------------------------------------------------------------
@@ -278,6 +281,8 @@ function fromPieces(text: string): Uint8Array {
 interface Read {
   /** The messages as JSON: one of them, or a list. */
   json?: string;
+  /** Their fields have numbers for names. */
+  byNumber?: boolean;
   /** What the server said at the end, for the kinds that have that in the body. */
   last?: string;
 }
@@ -286,7 +291,7 @@ interface Read {
 function read({ headers, body, encoding, truncated = false }: CapturedSide): Read | undefined {
   const type = mediaType(headers?.['content-type']);
   const framed = isGrpc(type) || type.startsWith('application/connect+');
-  if (!body || !(framed || BARE.test(type))) return undefined;
+  if (!body || !(framed || isProtobuf(type))) return undefined;
   const inText = type.startsWith('application/grpc-web-text');
   // Where netbridge has the messages from the app itself, they are JSON already.
   if (framed && encoding !== 'base64' && !inText) return { json: body };
@@ -298,8 +303,9 @@ function read({ headers, body, encoding, truncated = false }: CapturedSide): Rea
   }
   if (!framed) {
     const message = parse(bytes, truncated, 0)?.message;
-    return message && { json: JSON.stringify(message) };
+    return message && { json: JSON.stringify(message), byNumber: true };
   }
+  const byNumber = !type.endsWith('+json');
   const messages: string[] = [];
   let last: string | undefined;
   for (const { flag, data, cut } of framesOf(bytes)) {
@@ -309,11 +315,11 @@ function read({ headers, body, encoding, truncated = false }: CapturedSide): Rea
       continue;
     }
     const readable = !(flag & COMPRESSED);
-    const json = readable && type.endsWith('+json') ? asText(data) : undefined;
+    const json = readable && !byNumber ? asText(data) : undefined;
     messages.push(json ?? JSON.stringify((readable && parse(data, cut, 0)?.message) || `base64:${toBase64(data)}`));
   }
   if (messages.length === 0) return { last };
-  return { json: messages.length === 1 ? messages[0] : `[${messages.join(',')}]`, last };
+  return { json: messages.length === 1 ? messages[0] : `[${messages.join(',')}]`, byNumber, last };
 }
 
 /**
@@ -322,6 +328,11 @@ function read({ headers, body, encoding, truncated = false }: CapturedSide): Rea
  */
 export function readMessages(side: CapturedSide): string | undefined {
   return read(side)?.json;
+}
+
+/** Whether readMessages() had nothing but numbers to call the fields by. */
+export function hasOnlyNumbers(side: CapturedSide): boolean {
+  return read(side)?.byNumber ?? false;
 }
 
 /** `grpc-message` is percent-encoded UTF-8. */

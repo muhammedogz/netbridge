@@ -57,7 +57,7 @@ export class Call {
 
   /** The response began, or there is more to say about it. */
   answer(fields: Fields): void {
-    if (!this.hasStatus) this.answered.ttfbMs = now() - this.start;
+    if (!this.hasStatus && fields.status !== undefined) this.answered.ttfbMs = now() - this.start;
     Object.assign(this.answered, fields);
     this.news.response = true;
     this.showIn(PATIENCE_MS);

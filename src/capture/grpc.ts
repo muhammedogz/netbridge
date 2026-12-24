@@ -15,7 +15,7 @@ import type { GrpcOutcome } from '../grpc';
 import { tokensInHeaders } from '../protocol';
 import { Call } from './call';
 import { callSite, isCalledFrom } from './callsite';
-import { BodyCollector, type CapturedBody, asRequestBody, asResponseBody, config, sanitizeHeaders } from './shared';
+import { BodyCollector, type CapturedBody, asRequestBody, asResponseBody, asTrailers, config, sanitizeHeaders } from './shared';
 
 /** The parts of @grpc/grpc-js that matter here, the same ones since version 1.0. */
 interface Metadata {
@@ -148,7 +148,7 @@ function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: Re
     // An answer that is only an error has its headers in the trailers. An
     // error without any was made up on this side: no connection, no time left.
     const answered = call.hasStatus || trailers['content-type'] !== undefined;
-    call.answer({ ...(answered && { status: 200 }), resTrailers: sanitizeHeaders(trailers), grpc });
+    call.answer({ ...(answered && { status: 200 }), resTrailers: asTrailers(trailers), grpc });
     call.end(answered ? { phase: 'end', ...(byApp && { cancelled: true }) } : { phase: 'error', error: details });
   };
 

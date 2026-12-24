@@ -17,6 +17,7 @@ import {
   BodyCollector,
   asRequestBody,
   asResponseBody,
+  asTrailers,
   chunkSize,
   errorText,
   sanitizeHeaders,
@@ -27,8 +28,12 @@ type Headers = Record<string, unknown>;
 type Session = http2Type.ClientHttp2Session;
 type Stream = http2Type.ClientHttp2Stream;
 
+/** The url in the headers of a request. */
+export const urlOfStream = (headers: Headers) =>
+  withoutCredentials(`${headers[':scheme']}://${headers[':authority'] ?? headers.host}${headers[':path'] ?? ''}`);
+
 /** Headers without `:path` and the others that HTTP/2 keeps among them. */
-function withoutPseudo(headers: Headers): Headers {
+export function withoutPseudo(headers: Headers): Headers {
   const out: Headers = {};
   for (const [given, value] of Object.entries(headers)) {
     if (given.startsWith(':')) continue;
@@ -55,7 +60,7 @@ function isGone(session: http2Type.Http2Session | undefined): boolean {
 function instrument(stream: Stream, asked: Headers): void {
   const headers = withoutPseudo(asked);
   const method = String(asked[':method'] ?? 'GET').toUpperCase();
-  const url = withoutCredentials(`${asked[':scheme']}://${asked[':authority'] ?? asked.host}${asked[':path'] ?? ''}`);
+  const url = urlOfStream(asked);
   const sent = new BodyCollector();
   const received = new BodyCollector();
   let answer: Headers = {};
@@ -118,7 +123,7 @@ function instrument(stream: Stream, asked: Headers): void {
       answer = withoutPseudo(args[0]);
       call.answer({ status: Number(args[0][':status']), resHeaders: sanitizeHeaders(answer) });
     } else if (event === 'trailers') {
-      call.answer({ resTrailers: sanitizeHeaders(withoutPseudo(args[0])) });
+      call.answer({ resTrailers: asTrailers(withoutPseudo(args[0])) });
     } else if (event === 'error') {
       byApp ||= args[0]?.name === 'AbortError';
       if (byApp && call.hasStatus) call.end({ phase: 'end', cancelled: true });

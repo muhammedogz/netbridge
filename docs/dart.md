@@ -18,7 +18,7 @@ It needs Dart 2.19 or newer. For apps on a phone see [Flutter](flutter.md).
 - Headers, bodies, status, errors and timing. A response that streams grows in the list as it comes in.
 - The lines of your code that led to the call.
 - The request that your server was handling when it made the call.
-- [Mock rules](../README.md#mocking-backends) of all kinds.
+- [Mock rules](mocks.md) of all kinds.
 
 ## With your framework
 

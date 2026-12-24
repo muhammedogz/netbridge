@@ -27,6 +27,9 @@ const LOAD_MS = 5000;
 const POLL_MS = 200;
 /** How often a phone is asked for news that it didn't tell of. The agent takes longer than that for a sign that netbridge is gone. */
 const PULL_MS = 2000;
+/** How often the service of an app is tried that doesn't let us in, and the time between. */
+const TRIES = 20;
+const RETRY_MS = 500;
 
 /** A file that tells where a service is. One with `keep` in its name has a debugger that lets the app go on. */
 const INFO = /^vm-.*\.(?:json|txt)$/;
@@ -295,9 +298,21 @@ export class DartApps {
     if (!uri || (text.startsWith('{') && !text.endsWith('}'))) return;
     this.infos.set(name, text);
     const session = name.endsWith('.txt') ? new Phone(this.options, () => this.report(new DartStack(process.cwd())), this.phones) : new Paused(this.options, !KEEPS.test(name), this.apps);
-    this.connect(uri, session).catch((err) => {
-      if (process.env.NETBRIDGE_DEBUG) console.error(`[netbridge] ${(err as Error).message}`);
-    });
+    this.keepTrying(uri, session);
+  }
+
+  /** An app that waits would do so forever if nobody came. It is gone once nothing takes the connection. */
+  private async keepTrying(uri: string, session: Paused | Phone): Promise<void> {
+    for (let i = 0; i < TRIES; i++) {
+      try {
+        await this.connect(uri, session);
+        return;
+      } catch (err) {
+        if (process.env.NETBRIDGE_DEBUG) console.error(`[netbridge] ${(err as Error).message}`);
+        if ((err as NodeJS.ErrnoException).code === 'ECONNREFUSED') return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, RETRY_MS).unref());
+    }
   }
 
   private async connect(uri: string, session: Paused | Phone): Promise<void> {
@@ -314,7 +329,12 @@ export class DartApps {
     );
     this.services.add(service);
     for (const event of early) session.onEvent(event);
-    await session.start(service);
+    try {
+      await session.start(service);
+    } catch (err) {
+      service.close();
+      throw err;
+    }
   }
 }
 
@@ -324,6 +344,8 @@ class Paused {
   private readonly seen = new Set<string>();
   private app: App | undefined;
   private isOver = false;
+  /** What came before `app` was known. */
+  private early: Answer[] = [];
 
   constructor(
     private readonly options: Options,
@@ -333,20 +355,22 @@ class Paused {
 
   async start(service: VmService): Promise<void> {
     this.service = service;
-    const [vm] = await Promise.all([
-      service.call('getVM'),
-      service.call('streamListen', { streamId: 'Debug' }),
-      service.call('streamListen', { streamId: 'Isolate' }),
-    ]);
+    this.isOver = false;
+    // In this order: an isolate that starts meanwhile is told of, or in the list, or both.
+    await Promise.all([service.call('streamListen', { streamId: 'Debug' }), service.call('streamListen', { streamId: 'Isolate' })]);
+    const vm = await service.call('getVM');
     const pid = Number(vm.pid);
     this.app = { pid, stack: new DartStack(), isOver: this.isOver };
     this.apps.set(pid, this.app);
+    for (const event of this.early.splice(0)) this.onEvent(event);
     // One that started before is in the list, and may be told of as well.
     for (const { id } of vm.isolates ?? []) this.look(id);
   }
 
-  onEvent({ kind, isolate }: Answer): void {
-    if (!isolate || !this.app) return; // what is there already is in the list
+  onEvent(event: Answer): void {
+    const { kind, isolate } = event;
+    if (!this.app) this.early.push(event);
+    if (!isolate || !this.app) return;
     if (kind === 'PauseStart') this.load(isolate.id);
     if (kind === 'IsolateRunnable') this.look(isolate.id);
   }

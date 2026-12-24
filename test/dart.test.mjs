@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
+import http from 'http';
 import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
@@ -15,7 +16,7 @@ import path from 'path';
 import { CLI, FIXTURES, ROOT, end, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
-const { dartOptions } = require('../dist/dart.js');
+const { DartApps, dartOptions, newFolder } = require('../dist/dart.js');
 const { DartStack } = require('../dist/dartstack.js');
 const { flutterCommand } = require('../dist/flutter.js');
 
@@ -104,6 +105,60 @@ it('reads the stack traces of Dart', () => {
   ].join('\n');
   const lines = new DartStack(os.tmpdir()).lines(trace);
   assert.deepEqual(lines.map(({ line, name }) => [line, name]), [[12, 'Shop.load'], [3, 'main']]);
+});
+
+/**
+ * What an app that waits before main() is for netbridge. The first connection
+ * is dropped, and on the next one the news that the app waits comes in the same
+ * piece as the answers to what was asked before.
+ */
+async function startService(asked) {
+  const frame = (message) => {
+    const text = Buffer.from(JSON.stringify(message));
+    const head = Buffer.from([0x81, 126, 0, 0]);
+    head.writeUInt16BE(text.length, 2);
+    return Buffer.concat([head, text]);
+  };
+  let tries = 0;
+  const server = http.createServer().on('upgrade', (_, socket) => {
+    socket.on('error', () => {});
+    if (++tries === 1) return socket.destroy();
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n');
+    let data = Buffer.alloc(0);
+    socket.on('data', (more) => {
+      data = Buffer.concat([data, more]);
+      const answers = [];
+      while (data.length > 5) {
+        const long = (data[1] & 0x7f) === 126;
+        const from = (long ? 4 : 2) + 4;
+        const to = from + (long ? data.readUInt16BE(2) : data[1] & 0x7f);
+        if (data.length < to) break;
+        const { id, method, params } = JSON.parse(data.subarray(from, to).map((byte, i) => byte ^ data[from - 4 + (i & 3)]).toString());
+        data = data.subarray(to);
+        asked.push([method, params]);
+        answers.push(frame({ id, result: method === 'getVM' ? { pid: 1, isolates: [] } : {} }));
+        if (method === 'getVM') answers.push(frame({ method: 'streamNotify', params: { event: { kind: 'PauseStart', isolate: { id: 'main' } } } }));
+      }
+      if (answers.length) socket.write(Buffer.concat(answers));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return server;
+}
+
+it('has an app go on that waits before main(), however its news come', async () => {
+  const asked = [];
+  const server = await startService(asked);
+  const folder = newFolder();
+  const apps = new DartApps({ folder, agent: folder, port: 1, token: '', mocks: { list: () => [], onChange: () => {} } });
+  try {
+    fs.writeFileSync(path.join(folder, 'vm-x.json'), JSON.stringify({ uri: `http://127.0.0.1:${server.address().port}/code=/` }));
+    await waitFor(() => asked.some(([method, params]) => method === 'resume' && params.isolateId === 'main'), { label: 'the app to go on' });
+  } finally {
+    await apps.close();
+    server.closeAllConnections?.();
+    server.close();
+  }
 });
 
 describe('an app on Dart', { skip: !dart && !given && 'not installed', concurrency: 2 }, () => {
@@ -469,10 +524,13 @@ Future<void> main() async {
   });
 
   it('leaves no files behind', async () => {
-    await sleep(100);
-    const before = new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('netbridge-dart-')));
-    await under([dart, 'run', 'ends.dart', 'exit']);
-    const left = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('netbridge-dart-') && !before.has(name));
-    assert.deepEqual(left, []);
+    // Of its own: the tests next to this one have files too.
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-dart-'));
+    try {
+      await under([dart, 'run', 'ends.dart', 'exit'], { env: { TMPDIR: own, TEMP: own, TMP: own } });
+      assert.deepEqual(fs.readdirSync(own).filter((name) => name.startsWith('netbridge-dart-')), []);
+    } finally {
+      fs.rmSync(own, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
   });
 });

@@ -23,7 +23,7 @@ final orders = await Dio().get('https://api.example.com/orders');
 
 Both are in the list, with headers, bodies, status, timing and the line in `lib/`. So are the calls that the app makes while it starts. Hot reload and hot restart work as ever.
 
-[Mock rules](../README.md#mocking-backends) work too. They can answer a call, delay it or have it fail.
+[Mock rules](mocks.md) work too. They can answer a call, delay it or have it fail.
 
 ### How it gets in
 

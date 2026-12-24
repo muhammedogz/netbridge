@@ -37,7 +37,7 @@ An Actix handler that is done can still stream its body. Calls that are made by 
 
 A Rust program loads nothing at startup, so netbridge has to be there when cargo builds it. It gives cargo a `RUSTC_WRAPPER`, which has rustc compile changed copies of up to seven crates: hyper, hyper-util, reqwest, tokio, tonic, ureq and actix-http. The copies are in your target folder. Your project, your `Cargo.lock` and the crates that cargo has downloaded stay as they are. If you have a `RUSTC_WRAPPER` of your own, such as sccache, netbridge has that one start the compiler.
 
-The first run under netbridge compiles these crates and all that depend on them once more, which can take a minute or longer. Both builds then stay in your target folder, next to each other, so changing between `cargo run` with and without netbridge only links your program again. The folder gets up to twice as big. If a changed copy doesn't compile, your build goes on with the original crate.
+The first run under netbridge compiles all the crates of your app once more, which can take minutes. Both builds then stay in your target folder, next to each other, so changing between `cargo run` with and without netbridge only links your program again. The folder gets up to twice as big. If a changed copy doesn't compile, your build goes on with the original crate.
 
 ## Limits
 

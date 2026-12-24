@@ -18,6 +18,7 @@ import {
   withoutCredentials,
 } from '../capture/shared';
 import { encodeBodyText } from '../charset';
+import { isGrpc } from '../grpc';
 import { REDACTED, otherCharset, tokensInHeaders } from '../protocol';
 import type { BodyEncoding, Entry, NetbridgeEvent } from '../protocol';
 
@@ -106,7 +107,9 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
   const p = payload as Record<string, unknown>;
   const base = p.id != null ? lookup(String(p.id)) : undefined;
   if (p.id != null && !base) return { status: 404, error: `unknown request id: ${String(p.id)}` };
-  if (base?.source === 'grpc') return { status: 400, error: "netbridge can't resend a gRPC call: use grpcurl" };
+  if (base?.source === 'grpc' || (base?.source === 'inbound' && isGrpc(base.reqHeaders?.['content-type']))) {
+    return { status: 400, error: "netbridge can't resend a gRPC call: use grpcurl" };
+  }
   let original = base;
   while (original?.source === 'replay' && original.replayOf) original = lookup(original.replayOf);
 
@@ -292,7 +295,8 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
         timeline.add(chunkSize(chunk));
         received.push(chunk);
       });
-      answer.body.on('end', () => settle('end'));
+      // A stream of HTTP/2 says so as well when its connection is gone, but only once it is destroyed.
+      answer.body.on('end', () => (answer.body.destroyed ? undefined : settle('end')));
       answer.body.on('error', fail);
       answer.body.on('close', () => fail(new Error('the connection closed before the response was complete')));
     };

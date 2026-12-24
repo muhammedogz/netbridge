@@ -90,7 +90,7 @@ export function newInbound(arrival: () => Arrival, ending: () => Ending): Inboun
  * ends it too, after it has said `aborted`. Bun says that of complete ones as
  * well, but not before the app has begun to end them.
  */
-function endingOf(stream: http2Type.ServerHttp2Stream): { onEvent(event: string | symbol): void; ending(): Ending } {
+function endingOf(stream: http2Type.ServerHttp2Stream): { isLast(event: string | symbol): boolean; ending(): Ending } {
   const respond = stream.respond as (...args: any[]) => void;
   const end = stream.end as (...args: any[]) => typeof stream;
   let responding = false;
@@ -111,8 +111,10 @@ function endingOf(stream: http2Type.ServerHttp2Stream): { onEvent(event: string 
     return end.apply(this, args);
   } as typeof stream.end;
   return {
-    onEvent(event) {
+    isLast(event) {
       if (event === 'aborted' && !responding) endedBy ??= 'client';
+      // Bun 1.3 says no `close` of a response without a body.
+      return event === 'close' || (event === 'finish' && onlyHeaders);
     },
     ending() {
       const { sentHeaders, sentTrailers, rstCode } = stream;
@@ -151,7 +153,7 @@ function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): Inb
   // doesn't hear of that.
   keepContext(req, ctx, (event) => event === 'aborted' && !res.socket && ctx.close());
   keepContext(res, ctx, (event) => event === 'close' && ctx.close());
-  if (stream) keepContext(stream, ctx, onStream?.onEvent);
+  if (onStream) keepContext(stream, ctx, (event) => onStream.isLast(event) && ctx.close());
 
   if (overlay) injectOverlay(req, res, ctx.id);
 
@@ -162,12 +164,9 @@ function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): Inb
 function trackStream(stream: http2Type.ServerHttp2Stream, headers: http2Type.IncomingHttpHeaders): InboundContext {
   const method = String(headers[':method']);
   const url = urlOfStream(headers);
-  const { onEvent, ending } = endingOf(stream);
+  const { isLast, ending } = endingOf(stream);
   const ctx = newInbound(() => ({ method, url, headers: withoutPseudo(headers) }), ending);
-  keepContext(stream, ctx, (event) => {
-    onEvent(event);
-    if (event === 'close') ctx.close();
-  });
+  keepContext(stream, ctx, (event) => isLast(event) && ctx.close());
   return ctx;
 }
 

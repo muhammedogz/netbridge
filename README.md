@@ -187,7 +187,7 @@ It groups the calls of a server under the request they were made for. Django, Fl
 
 A few things don't work, or work differently:
 
-- netbridge gets into Python through `PYTHONPATH`. When npm or a tool on Python such as Pipenv, Hatch or honcho sets that variable for your app, netbridge adds its folder to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `PYTHONPATH="src:$PYTHONPATH"` there.
+- netbridge gets into Python through `PYTHONPATH`. When npm or a tool on Python such as Pipenv, Hatch or honcho sets that variable for your app, netbridge adds its folder to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `PYTHONPATH="src:$PYTHONPATH"` there, or `$$PYTHONPATH` in a Makefile.
 - If your app itself reads `PYTHONPATH` from a `.env` file, set it on the command instead: `PYTHONPATH=src netbridge -- python manage.py runserver`. python-dotenv leaves a variable alone that already has a value.
 - `python -I`, `-E` and `-S` keep netbridge out, and so do apps packed with PyInstaller or pex.
 - Calls through C libraries such as pycurl and curl_cffi don't show up. Neither do those of niquests, grpclib and Tornado's `AsyncHTTPClient`.
@@ -211,12 +211,12 @@ It groups the calls of a server under the request they were made for. Rails, Sin
 
 A few things don't work, or work differently:
 
-- netbridge gets into Ruby through `RUBYOPT`. When npm or another program on Node sets that variable for your app, netbridge adds its option to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `RUBYOPT="-W0 $RUBYOPT"` there.
+- netbridge gets into Ruby through `RUBYOPT`. When npm or another program on Node sets that variable for your app, netbridge adds its option to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `RUBYOPT="-W0 $RUBYOPT"` there, or `$$RUBYOPT` in a Makefile.
 - foreman gives your app the variables of a `.env` file. If `RUBYOPT` is one of them, set it on the command instead: `RUBYOPT=-W0 netbridge -- foreman start`.
 - If your app has Spring, it runs `bin/rails runner`, `bin/rake` and the like in a process that may have been there before netbridge. Then the list stays empty. Set `DISABLE_SPRING=1` for these.
 - `ruby --disable=rubyopt` keeps netbridge out. JRuby and TruffleRuby run without it.
 - Calls that don't go through `Net::HTTP` don't show up yet. That goes for excon, httpclient, http.rb, httpx, Typhoeus, Curb and async-http, and for the grpc gem.
-- Calls that a Sidekiq job makes stand on their own, without the request that asked for it.
+- Calls that a Sidekiq job makes stand on their own, without the request that asked for it. Under Falcon that also goes for those of an `Async` block, up to Ruby 3.1.
 - `--overlay` doesn't add its bubble to the pages of a Ruby server.
 - Up to Ruby 3.4 a backtrace can have a few more lines, from files named `<internal:netbridge/…>`.
 

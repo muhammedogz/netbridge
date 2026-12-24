@@ -78,10 +78,10 @@ Check these before suspecting netbridge:
 - It went over a WebSocket: of that you see the handshake at most.
 - The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: under `deno task`, in a shell file, a Makefile or a `bun run` script that something else than netbridge starts, or on Windows under `bun run`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
 - It came from a process on something other than Node, Bun, Deno, Python or Ruby.
-- On Python: `PYTHONPATH` was replaced in a Makefile, a Procfile or a shell file. Write `PYTHONPATH="src:$PYTHONPATH"` there.
+- On Python: `PYTHONPATH` was replaced in a Makefile, a Procfile or a shell file. Write `PYTHONPATH="src:$PYTHONPATH"` there, or `$$PYTHONPATH` in a Makefile.
 - On Python: the process runs with `python -I`, `-E` or `-S`, or was packed with PyInstaller or pex.
 - On Python: it was made through a C library (pycurl, curl_cffi), niquests, grpclib, grpcio before 1.32, httpx before 0.21 or Tornado's `AsyncHTTPClient`.
-- On Ruby: `RUBYOPT` was replaced in a Makefile, a Procfile, a shell file or foreman's `.env`. Write `RUBYOPT="-W0 $RUBYOPT"` there, or for `.env` set it on the command instead.
+- On Ruby: `RUBYOPT` was replaced in a Makefile, a Procfile, a shell file or foreman's `.env`. Write `RUBYOPT="-W0 $RUBYOPT"` there (`$$RUBYOPT` in a Makefile), or for `.env` set it on the command instead.
 - On Ruby: Spring ran the command (`bin/rails runner`, `bin/rake`) in a process it had started earlier. Set `DISABLE_SPRING=1`.
 - On Ruby: it was made by a client that doesn't use `Net::HTTP` (excon, httpclient, http.rb, httpx, Typhoeus, Curb, async-http), or by the grpc gem.
 - On Deno: the server runs with `deno serve`, which loads no preload. Use `DENO_AUTO_SERVE=1 deno run -A <file>`.

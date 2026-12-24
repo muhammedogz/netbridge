@@ -1,11 +1,11 @@
 # Node.js and Next.js
 
 ```bash
-npx netbridge -- next dev
-npx netbridge -- pnpm dev                 # NestJS, Express, Fastify, anything
-npx netbridge -- node server.js
-npx netbridge -- turbo run dev            # a monorepo, in Turborepo's strict env mode too
-npx netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
+npx netbridge next dev
+npx netbridge pnpm dev                 # NestJS, Express, Fastify, anything
+npx netbridge node server.js
+npx netbridge turbo run dev            # a monorepo, in Turborepo's strict env mode too
+npx netbridge node import.js               # a script: the UI stays up after it ends
 ```
 
 This works from Node 18 on. netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API. Response bodies of the latter need undici 7 or later. Calls over [HTTP/2 and gRPC](grpc.md) are in the list too.
@@ -14,7 +14,7 @@ netbridge covers every process that the command starts: a server that a watcher 
 
 ## Your own NODE_OPTIONS
 
-netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge -- bun run dev` or `netbridge -- make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
+netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge bun run dev` or `netbridge make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
 ```bash
 NODE_OPTIONS="$NODE_OPTIONS --inspect" next dev

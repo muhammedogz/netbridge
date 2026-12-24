@@ -24,7 +24,7 @@ const NEEDS_NONE = /^(?:node|npm|npx|corepack|pnpm|pnpx|yarn|yarnpkg|deno)$/;
 /** Files with scripts in them. */
 const SCRIPTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile'];
 
-function isProgram(file: string): boolean {
+export function isProgram(file: string): boolean {
   try {
     fs.accessSync(file, fs.constants.X_OK);
     return fs.statSync(file).isFile();
@@ -34,7 +34,7 @@ function isProgram(file: string): boolean {
 }
 
 /** The first program by this name in the PATH. */
-function find(name: string, PATH: string): string | undefined {
+export function find(name: string, PATH: string): string | undefined {
   return PATH.split(path.delimiter)
     .map((folder) => path.join(folder, name))
     .find(isProgram);

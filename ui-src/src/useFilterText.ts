@@ -3,7 +3,7 @@ import { withExclusions } from './filter';
 import type { ViewConfig } from './types';
 
 const FILTER_KEY = 'netbridge-filter';
-// startedAt of the collector run whose --exclude patterns were last merged in.
+// startedAt of the collector run whose --hide patterns were last merged in.
 const SEEDED_KEY = 'netbridge-filter-seeded';
 
 function read(key: string): string | null {
@@ -39,7 +39,7 @@ export async function loadViewConfig(): Promise<ViewConfig> {
 }
 
 /**
- * The header filter text, persisted across reloads. `--exclude` patterns are
+ * The header filter text, persisted across reloads. `--hide` patterns are
  * merged in once per collector run: a reload keeps whatever the user edited
  * since, and the next `netbridge` start applies them again.
  */

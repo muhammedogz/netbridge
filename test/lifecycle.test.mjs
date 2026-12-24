@@ -324,7 +324,7 @@ describe('--keep-open', () => {
     const [entry] = await nb.waitForRequests((l) => l.length === 1 && l.every(settled));
     assert.equal(entry.status, 200);
     nb.child.kill('SIGINT');
-    assert.equal((await nb.exited).code, 0);
+    assert.equal((await nb.exited).code, 3);
   });
 
   it('ends with the command when it is told to while that runs', { skip: process.platform === 'win32' }, async () => {

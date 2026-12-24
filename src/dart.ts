@@ -80,7 +80,6 @@ interface Options {
   port: number;
   token: string;
   mocks: { list(): MockRule[]; onChange(listener: (rules: MockRule[]) => void): void };
-  onApp?: (pid: number) => void;
 }
 
 /** The connection to the collector that an app would have if it had one. */
@@ -438,7 +437,6 @@ class Paused {
     // What main() starts in, and with it all that the app does.
     if (isLate()) return;
     await this.evaluate(isolateId, libraryOf('dart:async'), 'Zone._current = netbridge as dynamic', { netbridge: zone.id });
-    this.options.onApp?.(this.app?.pid ?? 0);
   }
 
   private async startIn(isolateId: string): Promise<void> {

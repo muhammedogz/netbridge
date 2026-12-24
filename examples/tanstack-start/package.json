@@ -6,7 +6,7 @@
   "description": "Minimal TanStack Start app demonstrating netbridge capture of SSR loader traffic",
   "scripts": {
     "dev": "vite dev --port 3220",
-    "dev:netbridge": "netbridge -- vite dev --port 3220"
+    "dev:netbridge": "netbridge vite dev --port 3220"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.130.0",

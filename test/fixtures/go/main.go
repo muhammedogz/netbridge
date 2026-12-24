@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -302,11 +301,11 @@ var cases = []struct {
 	{"in_a_package", func(name string) string { return shop.Get(at(name, "/json")) }},
 	{"server", serve},
 	{"panics", func(name string) string {
-		var log bytes.Buffer
+		lines := make(chan int, 1)
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if what := recover(); what != nil {
-					fmt.Fprint(&log, strings.Count(string(debug.Stack()), "\n"))
+					lines <- strings.Count(string(debug.Stack()), "\n")
 					panic(what)
 				}
 			}()
@@ -316,7 +315,7 @@ var cases = []struct {
 		server.Start()
 		defer server.Close()
 		_, err := http.Post(server.URL+"/?case="+name, "text/plain", strings.NewReader("x"))
-		return fmt.Sprint(err != nil, " ", log.String())
+		return fmt.Sprint(err != nil, " ", <-lines)
 	}},
 	{"child", func(name string) string {
 		out, err := exec.Command(os.Args[0], "get").CombinedOutput()

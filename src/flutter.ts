@@ -36,10 +36,10 @@ function uriOf(file: string, project: string): string {
 /** In a string of Dart a dollar has a meaning. */
 const quoted = (text: string) => `'${text.replace(/[\\'$]/g, '\\$&')}'`;
 
-/** `flutter run` with our file in place of that of the app, also behind `fvm`. Any other command stays as it is. */
+/** `flutter run` with our file in place of that of the app, also behind `fvm` or `puro`. Any other command stays as it is. */
 export function flutterCommand(command: string[], folder: string, agent: string, cwd = process.cwd()): string[] {
   const at = command.findIndex((word) => /^flutter(?:\.bat)?$/i.test(path.basename(word)));
-  if (at < 0 || at > 1) return command;
+  if (at < 0 || at > 1 || (at === 1 && !/^(?:fvm|puro)(?:\.\w+)?$/i.test(path.basename(command[0])))) return command;
   const run = command.findIndex((word, i) => i > at && !word.startsWith('-'));
   if (command[run] !== 'run') return command;
   const words = command.slice(run + 1);
@@ -58,9 +58,8 @@ import ${quoted(start)} as netbridge;
 import ${quoted(uriOf(main, cwd))} as app;
 
 dynamic main(List<String> args) {
-  netbridge.start(${BODY_LIMIT});
   final Function run = app.main;
-  return run is dynamic Function(List<String>) ? run(args) : run();
+  return netbridge.start(${BODY_LIMIT}, () => run is dynamic Function(List<String>) ? run(args) : run());
 }
 `
   );

@@ -105,8 +105,9 @@ class Report {
       return;
     }
     if (typeof message.trace === 'string') {
-      message.stack = this.stack.lines(message.trace);
+      message.stack = this.stack.lines(message.trace, message.origin);
       delete message.trace;
+      delete message.origin;
     }
     this.req.write(`${JSON.stringify(message)}\n`);
   }
@@ -336,8 +337,6 @@ class Paused {
       service.call('getVM'),
       service.call('streamListen', { streamId: 'Debug' }),
       service.call('streamListen', { streamId: 'Isolate' }),
-      // Only the first isolate has to wait. This comes first, so that no other is stuck if netbridge gets killed.
-      this.mayResume && service.call('setFlag', { name: 'pause_isolates_on_start', value: 'false' }),
     ]);
     const pid = Number(vm.pid);
     this.app = { pid, stack: new DartStack(), isOver: this.isOver };
@@ -375,6 +374,8 @@ class Paused {
     let isLate = false;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise((resolve) => (timer = setTimeout(resolve, LOAD_MS))).then(() => (isLate = true));
+    // Only the first one has to wait. No other is to get stuck if netbridge is killed.
+    if (this.mayResume) this.service.call('setFlag', { name: 'pause_isolates_on_start', value: 'false' }).catch(() => {});
     try {
       await Promise.race([this.install(isolateId, () => isLate), late]);
     } catch (err) {

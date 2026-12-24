@@ -96,6 +96,7 @@ class Call {
       if (rule != null) 'mockAction': rule['fail'] != null ? 'fail' : (rule['response'] != null ? 'response' : 'delay'),
       // What starts netbridge makes lines of it.
       if (trace != null) 'trace': trace,
+      if (trace != null && Zone.current[originKey] is StackTrace) 'origin': '${Zone.current[originKey]}',
       if (headers != null) 'headers': pairs(headers),
     });
   }
@@ -597,4 +598,58 @@ class _Tap implements StreamSubscription<List<int>> {
   void resume() => _inner.resume();
   @override
   bool get isPaused => _inner.isPaused;
+}
+
+// ---------------------------------------------------------------------------
+// The zone of the app
+// ---------------------------------------------------------------------------
+
+/// All that the app does happens in here, so that it is known what a call is made for.
+Zone zoneForMain() => Zone.root.fork(specification: ZoneSpecification(runUnary: _runUnary));
+
+/// Where a call comes from that a client makes later, in the zone in which it does.
+const Symbol originKey = #_netbridgeOrigin;
+final Map<Type, bool> _isState = {};
+
+/// The dio package makes calls behind a chain of futures, where no stack leads
+/// back to the app. It keeps the one that does, in what it hands along the chain.
+StackTrace? _originIn(Object? event) {
+  if (event == null || event is num || event is String || event is List || event is bool) return null;
+  if (!(_isState[event.runtimeType] ??= '${event.runtimeType}'.startsWith('InterceptorState'))) return null;
+  final dynamic data = (event as dynamic).data;
+  if (!'${data.runtimeType}'.startsWith('RequestOptions')) return null;
+  return data.sourceStackTrace as StackTrace?;
+}
+
+/// The id of each request, as several handlers can get to see it.
+final Expando<String> _ids = Expando();
+final Set<int> _ports = {};
+
+/// All that handles events goes through here. One that is a request gets a zone of its own.
+R _runUnary<R, T>(Zone self, ZoneDelegate parent, Zone zone, R Function(T) handle, T event) {
+  if (event is HttpRequest) {
+    final own = quiet(() {
+      final id = _ids[event] ??= _received(event);
+      return zone[requestKey] == id ? null : zone.fork(zoneValues: {requestKey: id});
+    });
+    if (own != null) return parent.runUnary(own, handle, event);
+  } else {
+    final origin = quiet(() => _originIn(event));
+    if (origin != null) return parent.runUnary(zone.fork(zoneValues: {originKey: origin}), handle, event);
+  }
+  return parent.runUnary(zone, handle, event);
+}
+
+String _received(HttpRequest request) {
+  final port = request.connectionInfo?.localPort;
+  if (port != null && _ports.add(port)) link.send({'kind': 'listen', 'pid': pid, 'port': port});
+  final call = Call()..start(request.method, request.requestedUri, source: 'inbound', headers: request.headers);
+  final response = request.response;
+  void end([Object? _, StackTrace? __]) => quiet(() {
+        call.tell('response', {'status': response.statusCode, 'statusText': response.reasonPhrase, 'headers': pairs(response.headers)});
+        call.tell('end', {});
+      });
+  // dart:io listens to it as well, so this hides no error from the app.
+  response.done.then(end, onError: end);
+  return call.id;
 }

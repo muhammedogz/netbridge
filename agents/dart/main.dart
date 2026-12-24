@@ -90,39 +90,5 @@ Zone? start() => quiet(() {
       if (folder == null || port == null) return null;
       link = _Files(folder, port, env['NETBRIDGE_TOKEN'] ?? '', int.tryParse(env['NETBRIDGE_BODY_LIMIT'] ?? '') ?? 256 * 1024);
       install();
-      return Zone.root.fork(specification: ZoneSpecification(runUnary: _runUnary));
+      return zoneForMain();
     });
-
-// ---------------------------------------------------------------------------
-// Inbound requests
-// ---------------------------------------------------------------------------
-
-/// The id of each request, as several handlers can get to see it.
-final Expando<String> _ids = Expando();
-final Set<int> _ports = {};
-
-/// All that handles events goes through here. One that is a request gets a zone of its own.
-R _runUnary<R, T>(Zone self, ZoneDelegate parent, Zone zone, R Function(T) handle, T event) {
-  if (event is HttpRequest) {
-    final own = quiet(() {
-      final id = _ids[event] ??= _received(event);
-      return zone[requestKey] == id ? null : zone.fork(zoneValues: {requestKey: id});
-    });
-    if (own != null) return parent.runUnary(own, handle, event);
-  }
-  return parent.runUnary(zone, handle, event);
-}
-
-String _received(HttpRequest request) {
-  final port = request.connectionInfo?.localPort;
-  if (port != null && _ports.add(port)) link.send({'kind': 'listen', 'pid': pid, 'port': port});
-  final call = Call()..start(request.method, request.requestedUri, source: 'inbound', headers: request.headers);
-  final response = request.response;
-  void end([Object? _, StackTrace? __]) => quiet(() {
-        call.tell('response', {'status': response.statusCode, 'statusText': response.reasonPhrase, 'headers': pairs(response.headers)});
-        call.tell('end', {});
-      });
-  // dart:io listens to it as well, so this hides no error from the app.
-  response.done.then(end, onError: end);
-  return call.id;
-}

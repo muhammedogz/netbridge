@@ -127,9 +127,12 @@ class _Service implements Link {
   }
 }
 
-void start(int bodyLimit) {
-  quiet(() {
+/// Have the app begin, with us in it.
+dynamic start(int bodyLimit, dynamic Function() main) {
+  final zone = quiet(() {
     link = _Service(bodyLimit);
     install();
+    return zoneForMain();
   });
+  return zone == null ? main() : zone.run(main);
 }

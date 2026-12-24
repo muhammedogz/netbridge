@@ -39,8 +39,19 @@ export class DartStack {
 
   constructor(private readonly folder?: string) {}
 
-  /** At most five of the app, the innermost first, or that of the package that made the call. */
-  lines(trace: string): CodeLine[] {
+  /**
+   * At most five of the app, the innermost first. Without any, those that led to
+   * the client that made the call later, or the one of a package.
+   */
+  lines(trace: string, origin = ''): CodeLine[] {
+    const { own, guest } = this.read(trace);
+    if (own.length) return own;
+    const before = this.read(origin);
+    const other = before.guest ?? guest;
+    return before.own.length ? before.own : other ? [other] : [];
+  }
+
+  private read(trace: string): { own: CodeLine[]; guest?: CodeLine } {
     const own: CodeLine[] = [];
     let guest: CodeLine | undefined;
     for (const text of trace.split('\n')) {
@@ -54,7 +65,7 @@ export class DartStack {
       if (CACHE.test(file)) guest ??= found;
       else if (own.length < MAX_LINES && !(own.length && own[own.length - 1].file === file && own[own.length - 1].line === found.line)) own.push(found);
     }
-    return own.length ? own : guest ? [guest] : [];
+    return { own, guest };
   }
 
   private fileOf(uri: string): string | undefined {

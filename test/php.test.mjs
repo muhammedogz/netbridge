@@ -527,7 +527,7 @@ foreach ($fails as $name => $fail) {
     $fail(); is_file(__DIR__ . '/traces-none.php') || require 'traces-lib.php'; echo preg_last_error(), PHP_EOL;
 }
 $ch = curl_init('http://127.0.0.1:1/'); curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-curl_exec($ch); $copy = curl_copy_handle($ch); echo curl_errno($ch), curl_error($ch), curl_errno($copy);
+curl_exec($ch); $copy = curl_copy_handle($ch); echo curl_errno($ch), preg_replace('/after \\d+ ms/', '', curl_error($ch)), curl_errno($copy);
 curl_exec($copy); echo curl_errno($copy), json_encode(curl_getinfo($copy, CURLINFO_HEADER_OUT));
 echo json_encode(get_defined_functions()['user']), json_encode(array_slice(get_declared_classes(), -1)), json_encode(preg_grep('/netbridge/i', get_declared_classes()));
 `);

@@ -18,14 +18,25 @@ end
 
 # The app's own way leads through these. They pass on what they are given, and leave all else to others.
 IN_THE_WAY = [
-  /^\.(quiet|look|now|trouble)$/, # which guard the others
+  /^\.(quiet|look|now|reason|trouble)$/, # which guard the others
   /^Context\./,
   /^(StandIn|NetHttp::(Through|PutOff)|Inbound::(App|Body))#/,
   /^Inbound\.handle$/,
   /^Exchange#(over\?|diverted\?|rule)$/,
-  /^NetHttp\.(divert|hold_back|reason|variable)$/,
+  /^NetHttp\.(refuse|hold_back|variable)$/,
+  /^Grpc::(Rpc#streams|Served#(interrupted|cancelled|closed))$/,
   /^Mocks\.delay$/,
 ].freeze
+
+# Which cases a method can have nothing to do with, or too little for the time that they take.
+def others(shown)
+  case shown
+  when /^(NetHttp|Servers|StandIn|Wire|Mocks)\b/ then /^grpc/
+  when /^(Grpc|Protos)\b/ then /^(?!grpc|get_response)/
+  when /^Call\b/ then /^$/
+  else /^grpc_half_way$/
+  end
+end
 
 class Fault < StandardError
 end
@@ -33,9 +44,9 @@ end
 # A connection that takes nothing at first, so that a thread has to write the rest.
 class Busy < Socket
   %i[__sendmsg_nonblock write_nonblock].each do |name|
-    define_method(name) do |data, *rest|
+    define_method(name) do |data, *rest, **options|
       @busy = !@busy && !data.start_with?('POST')
-      @busy ? :wait_writable : super(data, *rest)
+      @busy ? :wait_writable : super(data, *rest, **options)
     end
   end
 end
@@ -76,6 +87,10 @@ def start_over(is_busy)
   Link.const_set(:Socket, Busy) if is_busy
 end
 
+# Windows keeps the port of a closed connection for two minutes, and has 16,000 of them. With all
+# cases for every method they would run out. So each gets a third of the cases there.
+SHARE = Gem.win_platform? ? 3 : 1
+
 # Net::HTTP waits for a while on Windows if nobody listens at a port.
 names = CASES.keys.reject { |name| Gem.win_platform? && name.to_s.end_with?('refused') }
 part, parts = ARGV.empty? ? [0, 1] : ARGV.map(&:to_i)
@@ -84,16 +99,20 @@ jobs = methods_of(AGENT).reject { |_, _, shown| shown.match?(Regexp.union(IN_THE
 jobs = jobs.flat_map { |job| job[2].start_with?('Link') ? [[*job, false], [*job, true]] : [[*job, false]] }
 idle = []
 tried = 0
-jobs.each_slice(parts).map { |some| some[part] }.compact.each do |owner, name, shown, is_busy|
+jobs.each_slice(parts).map { |some| some[part] }.compact.each_with_index do |(owner, name, shown, is_busy), turn|
   start_over(is_busy)
   $hits = 0
-  seen = without(owner, name) { names.map { |one| [one, seen_in(one)] }.to_h }
+  some = names.grep_v(others(shown)).select.with_index { |one, i| (i + turn) % SHARE == 0 || one == :get_response }
+  seen = without(owner, name) { some.map { |one| [one, seen_in(one)] }.to_h }
   tried += 1
   idle << shown if $hits.zero?
   seen[:get_response] = seen_in(:get_response) if seen[:get_response] == expected[:get_response] # once more, with nothing broken
   seen.each { |one, what| puts "#{shown} fails: #{one} is #{what[0, 200]}, not #{expected[one][0, 200]}" if what != expected[one] }
 end
 start_over(false)
-again = names.map { |name| [name, seen_in(name)] }.to_h
-puts "tried #{tried} methods, #{idle.size} of them are not called in the cases#{', and left something broken' if again != expected}"
+names.each do |name|
+  seen = seen_in(name)
+  puts "after all of that #{name} is #{seen[0, 200]}, not #{expected[name][0, 200]}" if seen != expected[name]
+end
+puts "tried #{tried} methods, #{idle.size} of them are not called in the cases"
 $stderr.puts(idle.join(' ')) if ENV['SHOW']

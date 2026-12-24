@@ -1,7 +1,7 @@
 /** Server-sent events: the live feed the web UI subscribes to. */
 import type * as http from 'http';
 import type { Entry, MockRule } from '../protocol';
-import { drained } from './http-util';
+import { drained, writeText } from './http-util';
 
 const HEARTBEAT_MS = 15_000;
 /** Target size of one snapshot event; many small ones instead of one giant. */
@@ -50,7 +50,7 @@ export class SseHub {
     req.on('close', cleanup);
     // Without an 'error' listener a late write error would crash the process.
     res.on('error', cleanup);
-    res.write(named('mocks', mocks));
+    writeText(res, named('mocks', mocks));
     // As the entries are now. What changes them while they are being sent
     // follows as events, and must not show in both.
     const now = backlog.map((entry) => ({ ...entry }));
@@ -73,7 +73,7 @@ export class SseHub {
     let chars = 0;
     const flush = async () => {
       // Always at least one snapshot event, so the UI knows it is in sync.
-      const ok = res.write(`event: snapshot\ndata: [${batch.join(',')}]\n\n`);
+      const ok = writeText(res, `event: snapshot\ndata: [${batch.join(',')}]\n\n`);
       batch = [];
       chars = 0;
       if (!ok) await drained(res);
@@ -119,7 +119,7 @@ export class SseHub {
       return;
     }
     try {
-      res.write(payload);
+      writeText(res, payload);
     } catch {
       this.drop(client);
     }

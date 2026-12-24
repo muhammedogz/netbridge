@@ -24,6 +24,7 @@ HOOKS = {
   '/sinatra/base.rb' => :Servers,
   '/concurrent/executor/ruby_executor_service.rb' => :Tasks,
   '/concurrent/executor/serialized_execution.rb' => :Tasks,
+  '/src/ruby/lib/grpc.rb' => :Grpc,
 }.freeze
 ENDS = HOOKS.keys.freeze
 
@@ -32,6 +33,7 @@ FILES = {
   NetHttp: %w[json link stack context calls mocks wire exchange stand_in on_net_http],
   Servers: %w[json link stack context calls stand_in inbound on_tasks on_servers],
   Tasks: %w[context on_tasks],
+  Grpc: %w[json link stack context calls mocks wire exchange protos stand_in inbound on_tasks on_grpc],
 }.freeze
 
 # Kept from the start, as Timecop and the like put something of their own in its place.
@@ -93,6 +95,11 @@ class << self
   def trouble(error)
     text = "[netbridge] error in the Ruby agent: #{error.message} (#{error.class})\n#{error.backtrace.join("\n")}\n"
     IO.for_fd(2, 'w', autoclose: false).syswrite(text) if ENV['NETBRIDGE_DEBUG']
+  end
+
+  # Why the app doesn't get what it asked for. Nil if Ruby throws a timeout, which is no error yet.
+  def reason
+    Thread.current.status == 'aborting' ? 'the thread was stopped' : $!
   end
 
   # What changes over time. Each Ractor has its own: it can't use the variables of a module.

@@ -88,7 +88,7 @@ describe('the live feed', () => {
     // A client that takes in a snapshot only when told to.
     const res = Object.assign(new EventEmitter(), {
       writeHead() {},
-      write: (text) => written.push(text) && !text.startsWith('event: snapshot'),
+      write: (bytes) => written.push(bytes) && !String(bytes).startsWith('event: snapshot'),
     });
     const req = new EventEmitter();
     const store = new RequestStore();
@@ -107,6 +107,8 @@ describe('the live feed', () => {
     }
     await waitFor(() => written.length === 5, { label: 'all that was written' });
     req.emit('close');
+    // As text it could wait for a 'drain' that never comes, see writeText.
+    assert.ok(written.every(Buffer.isBuffer));
     const [mocks, first, second, ...live] = written.map((text) => [/^event: (.*)$/m.exec(text)?.[1], JSON.parse(/^data: (.*)$/m.exec(text)[1])]);
     assert.deepEqual(mocks, ['mocks', [{ id: 'm1' }]]);
     assert.deepEqual([first[0], first[1].map((e) => e.id)], ['snapshot', ['large']]);
@@ -421,6 +423,27 @@ describe('collector', () => {
         assert.deepEqual(await get('/api/requests'), []);
       });
     });
+  });
+
+  it('sends the whole list to a client that is slow, whatever letters are in it', async () => {
+    // Text that is long in bytes, and half as long in characters.
+    const ids = Array.from({ length: 80 }, (_, i) => `slow-${i}`);
+    const full = await startCollector(0, { token: TOKEN });
+    const base = `http://127.0.0.1:${full.port}`;
+    const agent = new http.Agent();
+    try {
+      const body = ids.map((id) => line(id, 'end', { resBody: 'ü'.repeat(40_000) })).join('');
+      await fetch(`${base}/ingest`, { method: 'POST', headers: { 'x-netbridge-token': TOKEN }, body });
+      const res = await new Promise((resolve, reject) => http.get(`${base}/api/requests`, { agent }, resolve).on('error', reject));
+      await sleep(200);
+      let text = '';
+      res.setEncoding('utf8').on('data', (piece) => (text += piece));
+      await waitFor(() => res.complete, { label: 'the rest of the list' });
+      assert.deepEqual(JSON.parse(text).map((entry) => entry.id), ids);
+    } finally {
+      agent.destroy();
+      await full.close();
+    }
   });
 
   it('close() waits for what its processes still have to say', async () => {

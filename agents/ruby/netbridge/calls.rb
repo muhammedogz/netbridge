@@ -13,7 +13,8 @@ class Call
 
   attr_reader :id, :over
 
-  # `more`: `rule`, `source`, `http2`, and `began` for when it did, if that was earlier.
+  # `more`: `rule`, `source`, `http2`, `streams` for whether the requests and
+  # the responses are one, and `began` for when it did, if that was earlier.
   def initialize(method, url, headers, more = {})
     # A forked process has the rest from its parent.
     @id = "#{Process.pid}-#{Random.urandom(8).unpack1('H*')}"
@@ -28,6 +29,7 @@ class Call
     message[:stack] = inbound ? [] : Stack.lines
     message[:source] = more[:source] if more[:source]
     message[:http2] = true if more[:http2]
+    message[:requestStream], message[:responseStream] = more[:streams] if more[:streams]
     request = Context.current unless inbound
     message[:parentId] = request.id if request
     if (rule = more[:rule])
@@ -63,6 +65,16 @@ class Call
     finish('error', { error: error.is_a?(Exception) ? describe(error) : error })
   end
 
+  # One message of a gRPC call. That counts even if it is empty. `type`: the full name of its type, if it has one.
+  quietly def message(phase, type, data)
+    piece(phase, data, type ? { type: type } : {})
+  end
+
+  # The end, with more to say of it.
+  quietly def finished(phase, message)
+    finish(phase, message)
+  end
+
   private
 
   def tell(phase, message, at = nil)
@@ -73,19 +85,20 @@ class Call
     Link.tell(message)
   end
 
-  def piece(phase, data)
+  # `more`: what else there is to say of it, if it counts by itself.
+  def piece(phase, data, more = nil)
     size = data.bytesize
-    return if @over || size.zero?
+    return if @over || (size.zero? && more.nil?)
     part = data.byteslice(0, @room[phase])
     @room[phase] -= part.bytesize
     size += @counted[phase]
-    if part.empty? && (@since_1970 + AGENT.now) * 1000 - @told_at < COUNT_EVERY
+    if size > 0 && part.empty? && (@since_1970 + AGENT.now) * 1000 - @told_at < COUNT_EVERY
       @counted[phase] = size
       return
     end
     @counted[phase] = 0
-    message = {}
-    message[:body] = [part].pack('m0') unless part.empty?
+    message = more || {}
+    message[:body] = [part].pack('m0') if size.zero? || !part.empty?
     message[:size] = size if size > part.bytesize
     tell(phase, message)
   end

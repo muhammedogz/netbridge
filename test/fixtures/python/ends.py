@@ -56,9 +56,14 @@ def with_a_call_at_the_end():
 
 
 def with_a_call_that_goes_on():
-    thread = threading.Thread(target=lambda: urllib.request.urlopen(ORIGIN + '/slow?goes-on').read(), daemon=True)
-    thread.start()
-    time.sleep(0.3)
+    answered = threading.Event()
+
+    def go_on():
+        response = urllib.request.urlopen(ORIGIN + '/slow?goes-on')
+        answered.set()
+        response.read()
+    threading.Thread(target=go_on, daemon=True).start()
+    answered.wait(30)
 
 
 def with_children():

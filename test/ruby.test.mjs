@@ -8,11 +8,13 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
+import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
 import path from 'path';
 import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
 
+const { grpcCodeName } = createRequire(import.meta.url)('../dist/grpc.js');
 const windows = process.platform === 'win32';
 const given = process.env.NETBRIDGE_TEST_RUBY;
 
@@ -35,12 +37,18 @@ const AGENT = path.join(ROOT, 'dist', 'agents', 'ruby', '_netbridge.rb');
 const same = (text) =>
   text.replaceAll('\r\n', '\n').replace(/^.*<internal:netbridge\/.*\n/gm, '').replace(/0x[0-9a-f]+/gi, '0x').replace(/\bpid=\d+/g, 'pid=');
 
+/**
+ * A port for a server that is started next. The system gives none of these to
+ * anyone who asks for any port, which other tests do hundreds of times. And as
+ * the server needs a while to take it, no port is given out twice, nor by two
+ * runs of these tests that are started together.
+ */
+let nextPort = 20_000 + (process.pid % 1000) * 10;
 const freePort = () =>
   new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
+    const port = nextPort++;
+    const server = net.createServer().on('error', () => resolve(freePort()));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)));
   });
 
 describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurrency: 3 }, () => {
@@ -49,7 +57,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
   before(async () => {
     assert.ok(ruby, `${given} is no Ruby that netbridge works with`);
     // Not all of them are there for each version, or for Windows.
-    const wanted = ['concurrent-ruby', 'faraday', 'httparty', 'net-http-persistent', 'puma', 'railties', 'rest-client', 'sinatra', 'webrick'];
+    const wanted = ['concurrent-ruby', 'faraday', 'grpc', 'httparty', 'net-http-persistent', 'puma', 'railties', 'rest-client', 'sinatra', 'webrick'];
     if (!windows && ruby.version >= 303) wanted.push('falcon');
     if (!windows && ruby.version < 400) wanted.push('unicorn');
     if (given) assert.deepEqual(wanted.filter((gem) => !has(gem)), [], 'missing gems');
@@ -67,7 +75,8 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     fs.writeFileSync(file, text);
     return file;
   };
-  const envOf = (env) => ({ ORIGIN: origin.url, LANG: 'C.UTF-8', ...env });
+  // What gRPC logs is another matter each time.
+  const envOf = (env) => ({ ORIGIN: origin.url, LANG: 'C.UTF-8', GRPC_VERBOSITY: 'NONE', ...env });
 
   /** Run Ruby to its end, without netbridge. */
   async function alone(args, { env, cwd = dir } = {}) {
@@ -102,6 +111,9 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     const JSON_ = 'GET /json > 200 OK {"route":"json","ok":true}';
     const GZIP = 'GET /gzip > 200 OK {"route":"gzip","compressed":true}';
     const TERSE = 'GET /terse > 200 {"route":"terse"}';
+    const SHOP = 'POST /shop.v1.Shop';
+    const SHOE = '{"id":"7","name":"Shoe ü","price":{"cents":"9007199254740993","currency":"EUR"},"tags":["new","red"],"kind":"SHOE","weight":0.5,"image":"AP8=","sizes":{"m":3}}';
+    const TWO = '[{"id":"1"},{"id":"2"}]';
     const echo = (body) => `POST /echo ${body} > 200 OK ${JSON.stringify({ echoed: body })}`;
     // The calls of each case of cases.rb: what was sent, and what came of it.
     const EXPECTED = {
@@ -139,12 +151,42 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       sinatra_alone: [JSON_],
       rails: [JSON_],
       falcon: [JSON_, JSON_, TERSE],
+      grpc: [
+        `${SHOP}/GetProduct {"id":"7"} > 200 OK ${SHOE}`,
+        `${SHOP}/GetProduct {"id":"none"} > 200 NOT_FOUND no such product: ü`,
+        `${SHOP}/GetProduct {"id":"oops"} > 200 UNKNOWN RuntimeError: a bug of the server`,
+        `${SHOP}/ListProducts {} > 200 OK ${TWO}`,
+        `${SHOP}/AddProducts ${TWO} > 200 OK {"count":2}`,
+        `${SHOP}/Chat ${TWO} > 200 OK ${TWO}`,
+        `${SHOP}/Chat > 200 OK`,
+      ],
+      grpc_half_way: [
+        ...Array(3).fill(`${SHOP}/ListProducts {"id":"endless"} > 200 CANCELLED [{"id":"1"}] cancelled`),
+        `${SHOP}/AddProducts [{"id":"1"}] > KeyError: a bug of the app`,
+        /^POST .shop.v1.Shop.GetProduct > NoMethodError: undefined method .encode'/,
+        `${SHOP}/GetProduct {"id":"late"} > DEADLINE_EXCEEDED Deadline Exceeded`,
+      ],
+      grpc_refused: [
+        `${SHOP}/GetProduct {"id":"7"} > UNAVAILABLE refused`,
+        `${SHOP}/ListProducts {"id":"8"} > UNAVAILABLE refused`,
+        // The messages may have got as far as the queue.
+        /^POST .shop.v1.Shop.AddProducts (\[{"id":"9"}\] )?> UNAVAILABLE refused$/,
+        /^POST .shop.v1.Shop.Chat (\[{"id":"10"}\] )?> UNAVAILABLE refused$/,
+        `${SHOP}/GetProduct {} > ArgumentError: 'X-Upper' is an invalid header key, must match [a-z0-9-_.]+`,
+        `${SHOP}/GetProduct > RuntimeError: closed!`,
+      ],
     };
-    const caseOf = ({ source, url }) => (source === 'inbound' ? null : new URL(url).searchParams.get('case'));
-    const told = ({ method, url, reqBody, status, statusText, resBody, cancelled, error }) => {
-      const how = /refused/i.test(error) ? 'refused' : error;
+    // The url of a gRPC call has no room for the name of its case. But no two of them are at the same line.
+    const caseOf = ({ source, url, stack }) => {
+      if (source !== 'grpc') return source === 'inbound' ? null : new URL(url).searchParams.get('case');
+      return SOURCE.slice(0, stack[0].line).findLast((text) => text.startsWith('a_case ')).match(/def (\w+)/)[1];
+    };
+    const told = ({ method, url, reqBody, status, statusText, grpc, resBody, cancelled, error }) => {
+      const how = /refused|failed to connect/i.test(error) ? 'refused' : error;
+      // With some versions of the gem there is a message even if all is well.
+      const said = grpc ? [status, grpcCodeName(grpc.code), !error && grpc.code !== 0 && grpc.message] : [status, statusText];
       const answer = resBody?.replace(/^(x+|b+)$/, (all) => all[0]);
-      return [method, new URL(url).pathname, reqBody, '>', status, statusText, answer === 'x' ? '' : answer, cancelled && 'cancelled', how].filter(Boolean).join(' ');
+      return [method, new URL(url).pathname, reqBody, '>', ...said, answer === 'x' ? '' : answer, cancelled && 'cancelled', how].filter(Boolean).join(' ');
     };
 
     before(async () => {
@@ -163,8 +205,14 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       assert.deepEqual(names.filter((name) => !(name in EXPECTED)), []);
       assert.ok(names.length >= 19, seen.plain.stdout);
       for (const name of names) {
-        const found = calls.filter((call) => caseOf(call) === name).map(told).sort();
-        assert.deepEqual(found, EXPECTED[name].map((wanted, i) => (wanted instanceof RegExp && wanted.test(found[i]) ? found[i] : wanted)), name);
+        // What a gRPC server calls is looked at below.
+        const found = calls.filter((call) => caseOf(call) === name && (call.source === 'grpc') === name.startsWith('grpc')).map(told);
+        const missing = EXPECTED[name].filter((wanted) => {
+          const i = wanted instanceof RegExp ? found.findIndex((one) => wanted.test(one)) : found.indexOf(wanted);
+          if (i >= 0) found.splice(i, 1);
+          return i < 0;
+        });
+        assert.deepEqual({ missing, others: found }, { missing: [], others: [] }, name);
       }
     });
 
@@ -172,7 +220,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       for (const call of calls.filter(caseOf)) {
         const [{ file, line, name }] = call.stack;
         assert.equal(file, 'test/fixtures/ruby/cases.rb');
-        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient/, `${call.url} is from line ${line}`);
+        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
         if (call.parentId) continue;
         const first = SOURCE.findIndex((text) => new RegExp(`^a_case .*def ${caseOf(call)}\\(`).test(text));
         const end = SOURCE.indexOf('end', first);
@@ -203,6 +251,55 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         }
       }
     });
+
+    it('has the calls of a gRPC server under the request they were made for', { skip: !has('grpc') && 'not installed' }, () => {
+      const requests = (name) => calls
+        .filter((call) => call.source === 'inbound' && call.reqHeaders['x-case'] === name)
+        .map(({ id, url, grpc, error }) => {
+          const made = calls.filter((call) => call.parentId === id).map(pathOf);
+          return [new URL(url).pathname.split('/').pop(), grpc ? grpcCodeName(grpc.code) : error, ...made].join(' ');
+        });
+      const products = ['OK', 'NOT_FOUND', 'UNKNOWN'].map((code) => `GetProduct ${code} /json`);
+      assert.deepEqual(requests('grpc'), [...products, 'ListProducts OK /terse /terse', 'AddProducts OK /gzip']);
+      // The server hears of it at some time that nobody waits for it anymore.
+      const cut = requests('grpc_half_way').sort();
+      const gone = 'closed before the response was complete';
+      assert.equal(cut.length, 5, cut.join('\n'));
+      assert.match(cut[0], /^AddProducts .+ \/gzip$/);
+      assert.equal(cut[1], `GetProduct ${gone} /json`);
+      for (const list of cut.slice(2)) assert.match(list, new RegExp(`^ListProducts ${gone}( /terse){1,2}$`));
+      const portsOf = (source) => calls.filter((call) => call.source === source && call.reqHeaders['x-case'] === 'grpc').map((call) => new URL(call.url).port);
+      assert.equal(new Set([...portsOf('grpc'), ...portsOf('inbound')]).size, 1);
+    });
+
+    it('has the metadata of gRPC calls', { skip: !has('grpc') && 'not installed' }, () => {
+      const metadata = ({ reqHeaders, resHeaders, resTrailers }) => ({ 'x-bin': reqHeaders['x-bin'], resHeaders, resTrailers });
+      const wanted = { 'x-bin': 'AP8=', resHeaders: { 'x-server': 'one', 'x-bin': 'AP8=' }, resTrailers: { 'x-took': '3ms' } };
+      for (const source of ['grpc', 'inbound']) {
+        const [first, missing] = calls.filter((call) => call.source === source && call.reqHeaders['x-case'] === 'grpc');
+        assert.deepEqual(metadata(first), wanted, source);
+        assert.deepEqual(missing.resTrailers, { 'x-reason': 'unknown' }, source);
+      }
+    });
+  });
+
+  it('has the names of fields even if there was too much to tell before', { skip: !has('grpc') && 'not installed' }, async () => {
+    const file = write('too_much.rb', `
+$LOAD_PATH.push(ARGV[0])
+require 'shop_services_pb'
+link = NetbridgeAgent::Link
+shop = Shop::V1::Shop::Stub.new('127.0.0.1:9', :this_channel_is_insecure)
+link.rules # which connects
+[3 * link::MAX_UNSENT, 0].each do |waiting|
+  link.current.instance_variable_set(:@waiting, waiting)
+  shop.get_product(Shop::V1::ProductRequest.new(id: '7'))
+rescue GRPC::Unavailable => error
+  puts error.class
+end
+`);
+    const { stdout, stderr, calls } = await under([file, path.join(FIXTURES, 'ruby')]);
+    assert.deepEqual([stdout, stderr], ['GRPC::Unavailable\nGRPC::Unavailable\n', '']);
+    assert.deepEqual(calls.map((call) => call.reqBody), ['{"id":"7"}'], 'of the first one nothing is told');
   });
 
   it('has the line of the app for a call that a gem makes, if that can be found', async () => {
@@ -240,8 +337,8 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     const file = write('faults.json', JSON.stringify(rules.map((rule) => ({ enabled: true, method: '', ...rule }))));
     const runs = await Promise.all(Array.from({ length: parts }, (_, i) => under([fixture('faults.rb'), String(i), String(parts)], { options: ['--mocks', file] })));
     for (const { stdout, stderr, ended } of runs) {
-      assert.match(stdout, /^tried \d\d+ methods, \d+ of them are not called in the cases\n$/);
       assert.doesNotMatch(stderr, /hangs|Fault/);
+      assert.match(stdout, /^tried \d\d+ methods, \d+ of them are not called in the cases\n$/);
       assert.equal(ended, 'exit code 0');
     }
   });
@@ -335,8 +432,10 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
         // In a handler for a signal some versions of Ruby can't have a timeout, and so no connection.
         const works = !plain.stderr.includes("can't be called from trap context");
         for (const { url, status, cancelled } of calls) {
+          // Windows drops what a process has just sent when it ends like that.
+          if (windows && ['by_force', 'at_once'].includes(way) && !status) continue;
           const isCancelled = /goes-on|open$/.test(url) ? true : undefined;
-          assert.deepEqual({ url, status, cancelled }, { url, status: works || url.endsWith('before') ? 200 : undefined, cancelled: isCancelled });
+          assert.deepEqual({ url, status, cancelled }, { url, status: works || url.endsWith('before') ? 200 : undefined, cancelled: isCancelled }, way);
         }
       }
     }));
@@ -480,10 +579,10 @@ puts $CHILD_STATUS.exitstatus, $LOAD_PATH.grep(/my folder|cher/).size, Net::HTTP
           assert.deepEqual(await ask('/nothing'), [204, '']);
           assert.deepEqual(await ask('/nothing', 'HEAD'), [200, '']);
           const list = await nb.waitForRequests((all) => all.length >= 10 && all.every(settled), `its calls\n${nb.output}`);
+          // Workers each tell of their own requests, so the order can be another one.
           const requests = list.filter((call) => call.source === 'inbound');
-          assert.deepEqual(requests.map((request) => request.url), ['/now?a=%20b', '/later', '/error', '/nothing', '/nothing'].map((target) => `http://127.0.0.1:${port}${target}`));
-          const made = requests.map((request) => pathOf(list.find((call) => call.parentId === request.id)));
-          assert.deepEqual(made, ['/json', '/terse', '/gzip', '/json', '/json']);
+          const seen = requests.map((request) => `${request.url} ${pathOf(list.find((call) => call.parentId === request.id))}`).sort();
+          assert.deepEqual(seen, ['/error /gzip', '/later /terse', '/nothing /json', '/nothing /json', '/now?a=%20b /json'].map((line) => `http://127.0.0.1:${port}${line}`));
           assert.deepEqual(requests.filter((request) => !request.url.endsWith('/error')).map((request) => request.state), Array(4).fill('done'));
           for (const { stack } of list.filter((call) => call.parentId)) assert.equal(path.basename(stack[0].file), 'app.ru');
         } finally {
@@ -672,7 +771,9 @@ STDIN.gets
       assert.deepEqual(app.calls(), []);
     });
 
-    it('ends by itself if a Ractor has made the call', { skip: ruby?.version < 400 && 'Net::HTTP does not work in one' }, async () => {
+    // On Windows one can hang by itself, see cases.rb.
+    const noRactor = ruby?.version < 400 ? 'Net::HTTP does not work in one' : windows && 'Ractors hang on Windows';
+    it('ends by itself if a Ractor has made the call', { skip: noRactor }, async () => {
       const code = `
 require 'net/http'
 puts Array.new(3) { |i| Ractor.new("#{ENV['ORIGIN']}/json?#{i}".freeze) { |url| Net::HTTP.get(URI(url)).size } }.sum(&:value)

@@ -66,6 +66,7 @@ module NetHttp
         patch_io(net::BufferedIO)
         patch_request(net::HTTPGenericRequest) if RUBY_VERSION < '3.1'
       end
+      prepare(::TCPSocket) if RUBY_VERSION >= '4.0'
     end
 
     # The exchange for a request that is about to be made. None for one that is not to be told.
@@ -122,17 +123,23 @@ module NetHttp
       raise net_of(io)::ReadTimeout.new(io.io) if limit && delay > limit
     end
 
-    # Why the app doesn't get what it asked for. Nil if Ruby throws a timeout, which is no error yet.
-    def reason
-      Thread.current.status == 'aborting' ? 'the thread was stopped' : $!
-    end
-
     # Up to Ruby 2.7 there is a warning if one doesn't exist.
     def variable(object, name)
       object.instance_variable_get(name) if object.instance_variable_defined?(name)
     end
 
     private
+
+    # With its first call `TCPSocket.new` puts down the names of its options, one
+    # by one. A Ractor that calls it at the same time fails, as it knows only some
+    # of them. That is rare, but not once all have waited for our first list of
+    # rules. So the first call is this one. It ends before there is a connection.
+    def prepare(socket)
+      init = socket.instance_method(:initialize)
+      init.bind_call(socket.allocate, nil, nil, netbridge: nil) unless init.source_location
+    rescue ArgumentError
+      nil
+    end
 
     def patchable?(owner, method)
       (owner.method_defined?(method) || owner.private_method_defined?(method)) && !Patch.kept?(owner, method)
@@ -213,7 +220,7 @@ module NetHttp
           @_netbridge_connected = [began, AGENT.now]
           result
         ensure
-          AGENT.quiet { NetHttp.not_connected(self, block, began, NetHttp.reason) } if began && !connected
+          AGENT.quiet { NetHttp.not_connected(self, block, began, AGENT.reason) } if began && !connected
         end
         private :do_start
 
@@ -227,7 +234,7 @@ module NetHttp
           AGENT.quiet { NetHttp.follow(@socket, exchange) }
           result
         ensure
-          exchange.failed(NetHttp.reason) if exchange && !ready
+          exchange.failed(AGENT.reason) if exchange && !ready
         end
         private :begin_transport
       end
@@ -257,7 +264,7 @@ module NetHttp
           result
         ensure
           if exchange && !written
-            $!.is_a?(Errno::EPIPE) ? exchange.interrupted($!) : exchange.failed(NetHttp.reason)
+            $!.is_a?(Errno::EPIPE) ? exchange.interrupted($!) : exchange.failed(AGENT.reason)
           end
         end
         private :write0
@@ -278,7 +285,7 @@ module NetHttp
           result
         ensure
           if exchange && !filled
-            $!.is_a?(EOFError) ? exchange.cut_off($!) : exchange.failed(NetHttp.reason)
+            $!.is_a?(EOFError) ? exchange.cut_off($!) : exchange.failed(AGENT.reason)
           end
         end
         private :rbuf_fill

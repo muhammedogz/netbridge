@@ -283,6 +283,133 @@ a_case 'falcon', 'async/http/endpoint', def falcon(url)
   end
 end
 
+# ---------------------------------------------------------------------------
+# gRPC, with a server in this process
+# ---------------------------------------------------------------------------
+
+HAS_GRPC = there?('grpc')
+
+if HAS_GRPC
+  # Made of ../shop.proto by grpc_tools_ruby_protoc.
+  $LOAD_PATH.push(__dir__)
+  require 'shop_services_pb'
+  Product, Wanted = Shop::V1::Product, Shop::V1::ProductRequest
+  SHOE = Product.new(
+    id: '7', name: 'Shoe ü', price: Shop::V1::Price.new(cents: 9_007_199_254_740_993, currency: 'EUR'), tags: %w[new red],
+    kind: :SHOE, weight: 0.5, image: "\x00\xff".b, sizes: { 'm' => 3 }
+  )
+
+  class ShopServer < Shop::V1::Shop::Service
+    def initialize(url)
+      super()
+      @url = url
+    end
+
+    def get_product(request, call)
+      Net::HTTP.get(@url['/json'])
+      case request.id
+      when 'none' then raise GRPC::NotFound.new('no such product: ü', { 'x-reason' => 'unknown' })
+      when 'oops' then raise 'a bug of the server'
+      when 'late' then sleep([call.deadline.to_time - Time.now, 0].max + 0.1) # which goes on if the clock is set
+      end
+      call.output_metadata['x-took'] = '3ms'
+      call.send_initial_metadata('x-server' => 'one', 'x-bin' => "\x00\xff".b)
+      request.id == '7' ? SHOE : Product.new(id: request.id)
+    end
+
+    # The server makes the calls while it sends.
+    def list_products(request, _call)
+      Enumerator.new do |products|
+        %w[1 2].each do |id|
+          Net::HTTP.get(@url['/terse'])
+          products << Product.new(id: id)
+        end
+        # It only notices that the client is gone when it has more to send.
+        (3..500).each { |i| sleep(0.01) && products << Product.new(id: i.to_s) } if request.id == 'endless'
+      end
+    end
+
+    def add_products(call)
+      count = call.each_remote_read.sum { 1 }
+      Thread.new { Net::HTTP.get(@url['/gzip']) }.join
+      Shop::V1::Summary.new(count: count)
+    end
+
+    def chat(products, _call)
+      products
+    end
+  end
+end
+
+def with_shop(url)
+  # Enough threads for streams that the client has left and the server is still at.
+  server = GRPC::RpcServer.new(pool_size: 16, poll_period: 1)
+  port = server.add_http2_port('127.0.0.1:0', :this_port_is_insecure)
+  server.handle(ShopServer.new(url))
+  running = Thread.new { server.run }
+  server.wait_till_running
+  yield Shop::V1::Shop::Stub.new("127.0.0.1:#{port}", :this_channel_is_insecure)
+ensure
+  server.stop
+  running.join
+end
+
+def status_of
+  yield
+rescue GRPC::BadStatus => error
+  [error.class.name, error.code, error.details, error.metadata.reject { |name, _| name.start_with?('grpc') }]
+end
+
+a_case HAS_GRPC, def grpc(url)
+  mine = { metadata: { 'x-case' => 'grpc', 'x-bin' => "\x00\xff".b } }
+  with_shop(url) do |shop|
+    call = shop.get_product(Wanted.new(id: '7'), return_op: true, **mine)
+    [
+      call.execute == SHOE, call.metadata, call.trailing_metadata, call.status.code,
+      status_of { shop.get_product(Wanted.new(id: 'none'), mine) },
+      status_of { shop.get_product(Wanted.new(id: 'oops'), mine) },
+      shop.list_products(Wanted.new, mine).map(&:id),
+      shop.add_products(%w[1 2].map { |id| Product.new(id: id) }, mine).count,
+      shop.chat(%w[1 2].map { |id| Product.new(id: id) }, mine).map(&:id),
+      shop.chat([], mine).to_a,
+    ]
+  end
+end
+
+# Calls that end before their time, or don't get to the server.
+a_case HAS_GRPC, def grpc_half_way(url)
+  mine = { metadata: { 'x-case' => 'grpc_half_way' } }
+  broken = Enumerator.new do |products|
+    products << Product.new(id: '1')
+    raise KeyError, 'a bug of the app'
+  end
+  with_shop(url) do |shop|
+    begun = shop.list_products(Wanted.new(id: 'endless'), return_op: true, **mine)
+    [
+      shop.list_products(Wanted.new(id: 'endless'), mine).first.id,
+      [begun.execute.next.id, begun.cancel.class, begun.cancelled?],
+      error_of { shop.list_products(Wanted.new(id: 'endless'), mine) { raise 'a bug of the app' } },
+      error_of { shop.add_products(broken, mine) },
+      error_of { shop.get_product('no message', mine) },
+      status_of { shop.get_product(Wanted.new(id: 'late'), deadline: Time.now + 0.2, **mine) }[0, 2],
+    ]
+  end
+end
+
+a_case HAS_GRPC, def grpc_refused(_url)
+  mine = { metadata: { 'x-case' => 'grpc_refused' } }
+  channel = GRPC::Core::Channel.new("#{NOBODY.host}:#{NOBODY.port}", {}, :this_channel_is_insecure)
+  shop = Shop::V1::Shop::Stub.new('another name', :this_channel_is_insecure, channel_override: channel)
+  [
+    status_of { shop.get_product(Wanted.new(id: '7'), mine) }[0, 2],
+    status_of { shop.list_products(Wanted.new(id: '8'), mine).to_a }[0, 2],
+    status_of { shop.add_products([Product.new(id: '9')], mine) }[0, 2],
+    status_of { shop.chat([Product.new(id: '10')], mine).to_a }[0, 2],
+    error_of { shop.get_product(Wanted.new, metadata: { 'X-Upper' => 'no' }) },
+    [channel.close, error_of { shop.get_product(Wanted.new, mine) }],
+  ]
+end
+
 # Before Ruby 4.0 Net::HTTP doesn't work in there. It is the last one, as with a
 # Ractor `require` gets a part of its own, which Zeitwerk doesn't expect when it is loaded.
 # On Windows a Ractor hangs as soon as it has to stop the others, for a garbage

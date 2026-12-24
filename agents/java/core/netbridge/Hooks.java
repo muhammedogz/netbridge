@@ -18,7 +18,6 @@ public final class Hooks {
     public static Object before(int number, Object self, Object[] args) throws Throwable {
         Object[] given = args.clone();
         try {
-            if (Agent.isBusy()) return null;
             return all[number].before(self, args);
         } catch (Hook.Thrown thrown) {
             throw thrown.getCause();
@@ -48,7 +47,6 @@ public final class Hooks {
 
     public static Object after(Object result, int number, Object state, Object self, Object[] args) throws Throwable {
         try {
-            if (Agent.isBusy()) return result;
             return all[number].after(state, self, args, result);
         } catch (Hook.Thrown thrown) {
             throw thrown.getCause();
@@ -60,7 +58,6 @@ public final class Hooks {
 
     public static void failed(Throwable error, int number, Object state, Object self, Object[] args) {
         try {
-            if (Agent.isBusy()) return;
             all[number].failed(state, self, args, error);
         } catch (Throwable trouble) {
             Quiet.trouble(trouble);

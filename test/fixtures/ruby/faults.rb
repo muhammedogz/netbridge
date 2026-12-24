@@ -101,7 +101,7 @@ end
 # cases for every method they would run out. So each gets a third of the cases there.
 SHARE = Gem.win_platform? ? 3 : 1
 
-# Net::HTTP waits for a while on Windows if nobody listens at a port.
+# On Windows it takes a while until a client knows that nobody listens at a port.
 names = CASES.keys.reject { |name| Gem.win_platform? && name.to_s.end_with?('refused') }
 part, parts = ARGV.empty? ? [0, 1] : ARGV.map(&:to_i)
 expected = names.map { |name| [name, seen_in(name)] }.to_h

@@ -178,7 +178,6 @@ end
 
 a_case 'excon', def excon_fails(url)
   [
-    error_of { Excon.get("#{NOBODY}?case=excon_fails") },
     error_of { Excon.get(url['/boom'].to_s) },
     error_of { Excon.get(url['/boom'].to_s, idempotent: true, retry_limit: 2) },
     error_of { Excon.get(url['/slow'].to_s, timeout: 0.05) },
@@ -186,6 +185,11 @@ a_case 'excon', def excon_fails(url)
     error_of { Excon.get(url['/nowhere'].to_s, expects: 200) }[0],
     error_of { Excon.get(url['/big?kb=2000'].to_s, response_block: ->(*) { raise 'a bug of the app' }) },
   ]
+end
+
+# On Windows excon doesn't notice, and waits for as long as it may.
+a_case 'excon', def excon_refused(_)
+  Excon.get("#{NOBODY}?case=excon_refused", connect_timeout: 1)
 end
 
 # The way to Docker.
@@ -223,13 +227,16 @@ end
 
 a_case 'http', def http_rb_fails(url)
   [
-    error_of { HTTP.get("#{NOBODY}?case=http_rb_fails") },
     error_of { HTTP.get(url['/boom']) },
     error_of { HTTP.timeout(connect: 5, read: 0.03).post(url['/slow']).to_s },
     error_of { HTTP.timeout(0.2).get(url['/slow']).to_s }[0],
     error_of { Timeout.timeout(0.05) { HTTP.post(url['/slow']).to_s } },
     HTTP::Client.new.then { |http| [http.get(url['/big?kb=2000']).body.readpartial[0], http.close] },
   ]
+end
+
+a_case 'http', def http_rb_refused(_)
+  HTTP.get("#{NOBODY}?case=http_rb_refused")
 end
 
 a_case 'httpclient', def httpclient(url)
@@ -253,13 +260,16 @@ a_case 'httpclient', def httpclient_fails(url)
   hasty = HTTPClient.new.tap { |client| client.receive_timeout = 0.03 }
   test = HTTPClient.new.tap { |client| client.test_loopback_http_response << "HTTP/1.0 200 OK\r\n\r\nmade up" }
   [
-    error_of { HTTPClient.get(NOBODY, case: 'httpclient_fails') },
     error_of { HTTPClient.post(url['/boom']) }[0],
     error_of { hasty.post(url['/slow']) },
     error_of { Timeout.timeout(0.05) { HTTPClient.post(url['/slow']) } },
     error_of { HTTPClient.get_content(url['/big?kb=2000']) { raise 'a bug of the app' } },
     test.get(url['/json']).body,
   ]
+end
+
+a_case 'httpclient', def httpclient_refused(_)
+  HTTPClient.get(NOBODY, case: 'httpclient_refused')
 end
 
 # ---------------------------------------------------------------------------

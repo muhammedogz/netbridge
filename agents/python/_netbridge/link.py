@@ -74,6 +74,17 @@ def is_own(url):
     return url.startswith(_ITS_URLS)
 
 
+def _file_of(socket, fstat=os.fstat):
+    """What the system knows a socket by, whatever its number is. Windows can't tell."""
+    if os.name == 'nt':
+        return None
+    try:
+        stat = fstat(socket.fileno())
+        return stat.st_dev, stat.st_ino
+    except OSError:
+        return None
+
+
 class Clock(object):
     """Milliseconds since 1970. The time never jumps, as that of the system does whenever it is set."""
 
@@ -88,6 +99,8 @@ class _Link(object):
     def __init__(self):
         self.lock = allocate_lock()
         self.socket = None
+        #: What the system knows it by.
+        self.file = None
         #: Whether the first list of rules has come. Only the collector sends one, and nobody else is told anything.
         self.is_known = False
         #: The app doesn't wait for the collector any longer than until then.
@@ -132,7 +145,7 @@ class _Link(object):
 
     def write(self):
         """Write what the system takes. True if a thread has the rest, and the lock with it."""
-        if not self.socket and not self.connect():
+        if not self.is_connected() and not self.connect():
             self.discard()
             return False
         try:
@@ -187,6 +200,15 @@ class _Link(object):
         self.unsent = bytearray()
         self.waiting = 0
 
+    def is_connected(self):
+        # Programs that go on in the background may close all files. What the app
+        # opens next gets the number of ours: that one is not to be written to, nor closed.
+        if self.socket and self.file != _file_of(self.socket):
+            self.socket.detach()
+            self.socket = None
+            self.is_known = False
+        return self.socket is not None
+
     def connect(self, clock=time.monotonic):
         if self.over or not PORT or clock() < self.retry_at:
             return False
@@ -206,11 +228,12 @@ class _Link(object):
         self.received = b''
         self.files = set()
         self.wait_until = clock() + _LONG_PATIENCE
+        self.file = _file_of(link)
         self.socket = link
         return True
 
     def disconnect(self, clock=time.monotonic):
-        if self.socket:
+        if self.is_connected():
             self.socket.close()
         self.socket = None
         self.rules = []  # nobody is there who could answer for them
@@ -259,7 +282,7 @@ class _Link(object):
         # The first list is waited for, by all threads that make a call.
         if self.lock.acquire(True, 0 if self.is_known else self.patience() if self.socket else _LONG_PATIENCE):
             try:
-                if self.socket or self.connect():
+                if self.is_connected() or self.connect():
                     self.meet(self.patience())
                     while True:
                         self.read()
@@ -279,7 +302,7 @@ class _Link(object):
             return
         self.over = True
         try:
-            if self.socket:
+            if self.is_connected():
                 self.meet(self.patience())
                 self.write_all(self.patience())
                 self.socket.settimeout(self.patience())
@@ -298,7 +321,7 @@ _link = _Link()
 
 def _start_over():
     """In a process that was forked: the connection is the one of its parent."""
-    inherited = _link.socket
+    inherited = _link.socket if _link.is_connected() else None
     _link.__init__()
     if inherited:
         inherited.close()

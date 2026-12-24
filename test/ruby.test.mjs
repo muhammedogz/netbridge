@@ -60,6 +60,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     assert.ok(ruby, `${given} is no Ruby that netbridge works with`);
     // Not all of them are there for each version, or for Windows.
     const wanted = ['concurrent-ruby', 'faraday', 'grpc', 'httparty', 'net-http-persistent', 'puma', 'railties', 'rest-client', 'sinatra', 'webrick'];
+    if (!windows) wanted.push('curb', 'typhoeus');
     if (!windows && ruby.version >= 303) wanted.push('falcon');
     if (!windows && ruby.version < 400) wanted.push('unicorn');
     if (given) assert.deepEqual(wanted.filter((gem) => !has(gem)), [], 'missing gems');
@@ -114,6 +115,8 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     const JSON_ = 'GET /json > 200 OK {"route":"json","ok":true}';
     const GZIP = 'GET /gzip > 200 OK {"route":"gzip","compressed":true}';
     const TERSE = 'GET /terse > 200 {"route":"terse"}';
+    // Newer versions of libcurl don't tell of the body if they follow a redirect.
+    const MOVED = /^GET \/moved > 302 Found( it is somewhere else)?$/;
     const SHOP = 'POST /shop.v1.Shop';
     const SHOE = '{"id":"7","name":"Shoe ü","price":{"cents":"9007199254740993","currency":"EUR"},"tags":["new","red"],"kind":"SHOE","weight":0.5,"image":"AP8=","sizes":{"m":3}}';
     const TWO = '[{"id":"1"},{"id":"2"}]';
@@ -208,6 +211,42 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         /^POST \/refused > Protocol::HTTP/,
         /^POST \/half > 200 half/,
       ],
+      typhoeus: [
+        JSON_, JSON_, echo('a=%C3%BC'), echo('ü').replace('POST', 'PUT'), 'HEAD /json > 200 OK', MOVED, JSON_, GZIP, GZIP,
+        'GET /big > 200 OK b',
+      ],
+      // The words for it aren't the same in each version of libcurl.
+      typhoeus_refused: [/^GET \/ > couldnt_connect: \w/],
+      typhoeus_fails: [
+        'GET /boom > got_nothing: Server returned nothing (no headers, no data)',
+        /^POST \/slow > (200 OK )?operation_timedout: Timeout was reached$/,
+        /^POST \/slow > (200 OK )?Timeout::Error: execution expired$/,
+        'GET /nowhere > 404 Not Found',
+        'GET /big > 200 OK b RuntimeError: a bug of the app',
+        'GET /big > 200 OK b cancelled',
+      ],
+      typhoeus_http2: [
+        'GET /json > 200 {"from":"origin"}', 'POST /echo ab > 201 ["POST","7","ab"]', 'GET /trailers > 200 with trailers',
+        /^POST \/refused > \w+: /,
+        /^POST \/half > 200 half \w+: /,
+      ],
+      curb: [
+        JSON_, JSON_, echo('a=b'), echo('ü').replace('POST', 'PUT'), echo('one&two'), 'HEAD /json > 200 OK', MOVED, JSON_, GZIP, GZIP,
+        'GET /big > 200 OK b',
+      ],
+      curb_refused: [/^GET \/ > (refused|Curl::Err::ConnectionFailedError: \w.*)$/],
+      curb_fails: [
+        /^GET \/boom > Curl::Err::GotNothingError: /,
+        /^POST \/slow > (200 OK )?Curl::Err::TimeoutError: /,
+        ...(ruby.version < 300 ? [] : [/^POST \/slow > (200 OK )?Timeout::Error: execution expired$/]),
+        'GET /nowhere > 404 Not Found',
+        ...Array(2).fill(/^GET \/big > 200 OK b /),
+      ],
+      curb_http2: [
+        'GET /json > 200 {"from":"origin"}', 'POST /echo ab > 201 ["POST","7","ab"]', 'GET /trailers > 200 with trailers',
+        /^POST \/refused > Curl::Err::/,
+        /^POST \/half > 200 half Curl::Err::/,
+      ],
       in_threads: [JSON_, JSON_],
       in_an_enumerator: [JSON_],
       in_a_pool: [JSON_],
@@ -288,7 +327,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       for (const call of calls.filter(caseOf)) {
         const [{ file, line, name }] = call.stack;
         assert.equal(file, 'test/fixtures/ruby/cases.rb');
-        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|Excon|connection\.|HTTP\b|http|client\.|HTTPClient|hasty|HTTPX|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
+        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|Excon|connection\.|HTTP\b|http|client\.|HTTPClient|hasty|HTTPX|Typhoeus|hydra\.|big\.|buggy\.|enough\.|Curl|easy\.|multi\.|over\[|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
         if (call.parentId) continue;
         const first = SOURCE.findIndex((text) => new RegExp(`^a_case .*def ${caseOf(call)}\\(`).test(text));
         const end = SOURCE.indexOf('end', first);
@@ -429,7 +468,8 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     assert.deepEqual([...ends].filter((end) => !/^(none|Strike: struck|Async::\w+(: .*)?)$/.test(end)), []);
     for (const client of clients) {
       const cut = struck.filter((call) => call.error && queryOf(call).startsWith(`by=${client}&`));
-      assert.ok(cut.length > 20, `${client}: ${cut.length}`);
+      // libcurl may have the whole response before it lets a timeout strike.
+      assert.ok(cut.length > (/typhoeus|curb/.test(client) ? 0 : 20), `${client}: ${cut.length}`);
     }
   });
 
@@ -472,6 +512,9 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
       http_rb: ['HTTP::ConnectionError', 'HTTP::TimeoutError'],
       httpclient: ['Errno::ECONNREFUSED', 'HTTPClient::ReceiveTimeoutError'],
       httpx: ['HTTPX::ConnectionError', 'HTTPX::ReadTimeoutError'],
+      typhoeus: ['couldnt_connect', 'operation_timedout'],
+      hydra: ['couldnt_connect', 'operation_timedout'],
+      curb: ['Curl::Err::ConnectionFailedError', 'Curl::Err::TimeoutError'],
       async_http: ['Errno::ECONNREFUSED', `${ruby.version >= 300 ? 'IO' : 'Async'}::TimeoutError`],
     };
     const lines = stdout.trim().split('\n');
@@ -537,6 +580,42 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
           assert.deepEqual({ url, status, cancelled }, { url, status: works || url.endsWith('before') ? 200 : undefined, cancelled: isCancelled }, way);
         }
       }
+    }));
+  });
+
+  it('ends well with requests of Curb under way', { skip: !has('curb') && 'not installed' }, async () => {
+    // libcurl tells what it does when Ruby frees a handle, and calling Ruby at that time crashes it.
+    const file = write('curb_ends.rb', `
+require 'curb'
+def open_ones(name, &setup)
+  Curl::Multi.new.tap { |multi| 3.times { |i| multi.add(Curl::Easy.new("#{ENV['ORIGIN']}/slow?#{name}-#{i}", &setup)) } }
+end
+def left(multi)
+  turns = 0
+  multi.perform { raise 'enough' if (turns += 1) > 5 }
+rescue RuntimeError
+  multi
+end
+case ARGV[0]
+when 'added' then $kept = open_ones('added')
+when 'left' then $kept = left(open_ones('left'))
+when 'thrown-away'
+  left(open_ones('thrown-away')) && nil
+  20.times { GC.start && Array.new(1000) { 'x' * 100 } }
+when 'in-a-thread'
+  begun = Queue.new
+  Thread.new { open_ones('in-a-thread') { |easy| easy.on_header { |line| line.tap { begun << 1 if line == "\\r\\n" }.bytesize } }.perform }
+  3.times { begun.pop }
+end
+puts 'the end'
+exit 3
+`);
+    const ways = { added: undefined, left: 'RuntimeError: enough', 'thrown-away': 'RuntimeError: enough', 'in-a-thread': true };
+    await Promise.all(Object.entries(ways).map(async ([way, how]) => {
+      const { calls, ...run } = await under([file, way]);
+      assert.deepEqual(run, { stdout: 'the end\n', stderr: '', ended: 'exit code 3' }, way);
+      // libcurl sends them at the same time, in any order.
+      assert.deepEqual(calls.map((call) => [queryOf(call), call.cancelled ?? call.error]).sort(), how ? [0, 1, 2].map((i) => [`${way}-${i}`, how]) : [], way);
     }));
   });
 

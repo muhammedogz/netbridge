@@ -375,6 +375,113 @@ a_case 'async/http', def async_http_http2(url)
 end
 
 # ---------------------------------------------------------------------------
+# Clients that have libcurl do it
+# ---------------------------------------------------------------------------
+
+a_case 'typhoeus', def typhoeus(url)
+  size = 0
+  big = Typhoeus::Request.new(url['/big?kb=100']).tap { |request| request.on_body { |piece| size += piece.bytesize } }
+  hydra = Typhoeus::Hydra.new
+  one, two = %w[/json /gzip].map { |path| Typhoeus::Request.new(url[path]) }
+  hydra.queue(one)
+  hydra.queue(two)
+  [
+    Typhoeus.get(url['/json'], params: { a: 'ü' }).then { |response| [response.code, response.status_message, response.headers['content-type'], response.body] },
+    Typhoeus.post(url['/echo'], body: { a: 'ü' }, headers: { 'X-Mine' => 'yes' }).body,
+    Typhoeus.put(url['/echo'], body: 'ü').body,
+    Typhoeus.head(url['/json']).then { |response| [response.code, response.body] },
+    Typhoeus.get(url['/moved'], followlocation: true).then { |response| [response.redirect_count, response.effective_url, response.body] },
+    Typhoeus.get(url['/gzip'], accept_encoding: 'gzip').body,
+    [big.run.code, size],
+    [hydra.run, one.response.body, two.response.body.bytesize],
+  ]
+end
+
+a_case 'typhoeus', def typhoeus_fails(url)
+  # It would send a request again that got nothing from a connection it had used before.
+  fresh = { fresh_connect: true }
+  seen = ->(response) { [response.return_code, response.return_message] }
+  buggy, enough = ['a bug of the app', nil].map do |error|
+    Typhoeus::Request.new(url['/big?kb=2000']).tap { |request| request.on_body { error ? raise(error) : :abort } }
+  end
+  [
+    seen[Typhoeus.get(url['/boom'], fresh)],
+    seen[Typhoeus.post(url['/slow?times=100'], timeout_ms: 50)],
+    error_of { Timeout.timeout(0.05) { Typhoeus.post(url['/slow?times=100']) } },
+    Typhoeus.get(url['/nowhere']).then { |response| [response.code, response.success?] },
+    error_of { buggy.run },
+    seen[enough.run],
+  ]
+end
+
+a_case 'typhoeus', def typhoeus_refused(_)
+  Typhoeus.get("#{NOBODY}?case=typhoeus_refused").then { |response| [response.code, response.return_code] }
+end
+
+a_case 'typhoeus', def typhoeus_http2(url)
+  json, echo, trailers, refused, half = %w[/json /echo /trailers /refused /half].map { |path| over_http2(url[path]) }
+  over = { http_version: :httpv2_prior_knowledge }
+  [
+    Typhoeus.get(json, over).then { |response| [response.code, response.http_version, response.body] },
+    Typhoeus.post(echo, headers: { 'x-id' => '7' }, body: 'ab', **over).body,
+    Typhoeus.get(trailers, over).body,
+    [refused, half].map { |one| Typhoeus.post(one, over).then { |response| [response.return_code, response.body] } },
+  ]
+end
+
+a_case 'curb', def curb(url)
+  size = 0
+  easy = Curl::Easy.new
+  multi = Curl::Multi.new
+  one, two = %w[/json /gzip].map { |path| Curl::Easy.new(url[path].to_s) }
+  multi.add(one)
+  multi.add(two)
+  [
+    Curl.get(url['/json'].to_s, a: 'ü').then { |response| [response.response_code, response.content_type, response.body_str, response.header_str.lines.first] },
+    Curl.post(url['/echo'].to_s, a: 'b').body_str,
+    Curl.put(url['/echo'].to_s, 'ü').body_str,
+    easy.tap { easy.url = url['/echo'].to_s }.http_post('one', 'two') && easy.body_str,
+    easy.tap { easy.url = url['/json'].to_s }.http_head && [easy.response_code, easy.body_str],
+    Curl::Easy.perform(url['/moved'].to_s) { |curl| curl.follow_location = true }.then { |curl| [curl.redirect_count, curl.last_effective_url, curl.body_str] },
+    Curl::Easy.perform(url['/gzip'].to_s) { |curl| curl.encoding = 'gzip' }.body_str,
+    Curl::Easy.perform(url['/big?kb=100'].to_s) { |curl| curl.on_body { |piece| piece.bytesize.tap { |more| size += more } } }.response_code,
+    size,
+    [multi.perform, one.body_str, two.body_str.bytesize],
+  ]
+end
+
+a_case 'curb', def curb_fails(url)
+  slow = url['/slow?times=100'].to_s
+  told = []
+  tell = %i[on_success on_failure on_missing on_complete]
+  [
+    error_of { Curl::Easy.new(url['/boom'].to_s).perform },
+    error_of { Curl::Easy.new(slow).tap { |curl| curl.timeout_ms = 50 }.http_post }[0],
+    # Up to 1.2 it doesn't end after that, and neither does the process.
+    Curl::CURB_VERSION >= '1.3' && error_of { Timeout.timeout(0.05) { Curl::Easy.new(slow).http_post } },
+    error_of { Curl::Easy.new(url['/nowhere'].to_s).tap { |curl| tell.each { |name| curl.__send__(name) { told << name } } }.perform },
+    told,
+    error_of { Curl::Easy.perform(url['/big?kb=2000'].to_s) { |curl| curl.on_body { 0 } } }[0],
+    error_of { Curl::Easy.perform(url['/big?kb=2000'].to_s) { |curl| curl.on_body { raise 'a bug of the app' } } },
+  ]
+end
+
+a_case 'curb', def curb_refused(_)
+  error_of { Curl::Easy.perform("#{NOBODY}?case=curb_refused") }[0]
+end
+
+a_case 'curb', def curb_http2(url)
+  # 5: without asking first whether the server can do it, for which Curb has no name.
+  over = ->(path) { Curl::Easy.new(over_http2(url[path]).to_s) { |curl| curl.setopt(Curl::CURLOPT_HTTP_VERSION, 5) } }
+  [
+    over['/json'].tap { |easy| easy.perform }.then { |easy| [easy.response_code, easy.body_str, easy.header_str.lines.first] },
+    over['/echo'].tap { |easy| easy.headers['x-id'] = '7' }.tap { |easy| easy.http_post('ab') }.body_str,
+    over['/trailers'].tap { |easy| easy.perform }.body_str,
+    %w[/refused /half].map { |path| error_of { over[path].http_post }[0] },
+  ]
+end
+
+# ---------------------------------------------------------------------------
 # Threads, fibers and tasks
 # ---------------------------------------------------------------------------
 

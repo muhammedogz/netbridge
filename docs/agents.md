@@ -136,7 +136,7 @@ The README describes [the fields of a rule](../README.md#mocking-backends). In t
 
 - `delayMs`: hold back the answer for this long. On its own it lets the call go out at once. A timeout that the app has set still applies.
 - `fail`: fail with the error of a refused connection, with this text in it.
-- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend.
+- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend. An agent that can't change the headers of a call, like the one for libcurl, puts `?token=<token>` at the end of that URL. The headers of the backend may stay then.
 
 What the app sees, such as the url of the response, is still that of the real backend.
 

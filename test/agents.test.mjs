@@ -279,6 +279,30 @@ describe('an agent', () => {
     assert.deepEqual([call.mocked, call.mockAction], [mocked, 'response']);
   });
 
+  it('may have the token in the URL of a mocked call, along with the headers of the backend', async () => {
+    const mock = { id: 'by-url', url: '*/by-url', response: { status: 418, headers: { 'x-a': 'b' }, body: 'short and stout' } };
+    const saved = await fetch(`${api}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mock) });
+    assert.ok(saved.ok, await saved.text());
+    const ask = (target, headers, method = 'POST') =>
+      new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: collector.port, method, path: target, headers, agent: false }, async (res) => {
+          let text = '';
+          for await (const chunk of res) text += chunk;
+          resolve([res.statusCode, text]);
+        });
+        req.on('error', reject).end('sent');
+      });
+    const foreign = { host: 'api.test', origin: 'https://app.test' };
+    assert.deepEqual(await ask(`/__mock/by-url?token=${TOKEN}`, foreign), [418, 'short and stout']);
+    for (const target of ['/__mock/by-url', '/__mock/by-url?token=guess', '/__mock/by-url?token=']) assert.equal((await ask(target, foreign))[0], 403, target);
+    assert.equal((await ask('/__mock/by-url?token=guess', {}))[0], 401);
+    // It opens nothing else, whatever the path looks like.
+    for (const target of ['/api/requests', '/api/mocks', '/__mock/../api/requests', '/ingest']) {
+      const [status] = await ask(`${target}?token=${TOKEN}`, foreign, 'GET');
+      assert.ok(status === 403 || status === 404, `${target}: ${status}`);
+    }
+  });
+
   it('may send what makes no sense', async () => {
     const agent = await connect();
     agent.req.write('not json\n[1]\nnull\n"text"\n{"kind":"other"}\n{"id":"no-time","phase":"start"}\n');

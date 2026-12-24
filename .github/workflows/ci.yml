@@ -210,6 +210,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # Curb is compiled, and needs the headers of libcurl.
+      - name: Get libcurl
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}

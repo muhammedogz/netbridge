@@ -458,6 +458,35 @@ describe('collector', () => {
   });
 });
 
+describe('the port of the collector', () => {
+  const { listen } = http.Server.prototype;
+  after(() => delete http.Server.prototype.listen);
+
+  /** Has the system refuse these ports, the way Windows does with those that it keeps for itself. */
+  function refuse(ports) {
+    http.Server.prototype.listen = function (port, ...rest) {
+      if (!ports.includes(port)) return listen.call(this, port, ...rest);
+      const error = Object.assign(new Error(`listen EACCES: permission denied 127.0.0.1:${port}`), { code: 'EACCES' });
+      process.nextTick(() => this.emit('error', error));
+      return this;
+    };
+  }
+
+  it('is the next one if the system keeps the first for itself', async () => {
+    const free = await startCollector(0, { token: TOKEN });
+    free.close();
+    refuse([free.port - 2, free.port - 1]);
+    const collector = await startCollector(free.port - 2, { token: TOKEN });
+    collector.close();
+    assert.ok(collector.port >= free.port, `${collector.port}`);
+  });
+
+  it('is no other than a low one that was asked for', async () => {
+    refuse([80]);
+    await assert.rejects(startCollector(80, { token: TOKEN }), { code: 'EACCES' });
+  });
+});
+
 describe('the --mocks file', () => {
   let dir;
   let file;

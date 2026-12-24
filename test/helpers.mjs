@@ -54,6 +54,7 @@ export async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 100, label 
  *   /slow   headers now, body trickles over ~1s
  *   /slow-ish  answers after 50 ms
  *   /big?kb=N  N KiB of text
+ *   /moved  a redirect to /json, with a body
  *   /terse  JSON without a status text
  */
 export async function startOrigin() {
@@ -62,6 +63,9 @@ export async function startOrigin() {
     if (route === '/json') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'json', ok: true }));
+    } else if (route === '/moved') {
+      res.writeHead(302, { location: req.url.replace(route, '/json') });
+      res.end('it is somewhere else');
     } else if (route === '/terse') {
       res.writeHead(200, '', { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'terse' }));

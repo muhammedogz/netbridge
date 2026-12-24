@@ -3,7 +3,7 @@
 # HTTP/1.1 as it is on the wire, as far as it is needed to find the bodies.
 module Wire
   HEAD = /\A.*?\r?\n\r?\n/mn.freeze
-  STATUS = /\AHTTP(?:\/\d+\.\d+)?\s+(\d\d\d)(?:[ \t]+([^\r\n]*))?/n.freeze
+  STATUS = /\AHTTP(?:\/\d+(?:\.\d+)?)?\s+(\d\d\d)(?:[ \t]+([^\r\n]*))?/n.freeze
 
   class << self
     # Takes the header block out of the front of `data`. Returns nil if it goes on.

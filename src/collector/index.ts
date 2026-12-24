@@ -21,7 +21,7 @@
 import * as http from 'http';
 import { PORT_RANGE, mergeEvent, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
-import { refusal, tokenMatches } from './guard';
+import { hasMockToken, refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
 import { BODY_LIMIT } from '../limits';
 import { packageVersion } from '../version';
@@ -200,9 +200,6 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = req.url || '/';
     const method = req.method;
-    const refused = refusal(req, listeningPort, options.token, options.allowedHosts);
-    if (refused) return jsonError(res, refused.status, refused.error);
-
     let parsed: URL;
     try {
       parsed = new URL(url, 'http://collector');
@@ -210,10 +207,13 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       return jsonError(res, 400, 'invalid url');
     }
     const { pathname, searchParams } = parsed;
+    const inUrl = hasMockToken(parsed, options.token);
+    const refused = !inUrl && refusal(req, listeningPort, options.token, options.allowedHosts);
+    if (refused) return jsonError(res, refused.status, refused.error);
 
     // Only the app processes netbridge launched hold the token.
     if (pathname === '/api/mocks/stream' || pathname.startsWith('/__mock/')) {
-      if (!tokenMatches(req.headers['x-netbridge-token'], options.token)) {
+      if (!inUrl && !tokenMatches(req.headers['x-netbridge-token'], options.token)) {
         return jsonError(res, 401, 'missing or invalid token');
       }
       if (pathname === '/api/mocks/stream') return mocks.subscribe(req, res);
@@ -290,7 +290,10 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         server.removeListener('listening', onListening);
         // Stop before 65536: server.listen() throws a synchronous RangeError on
         // an out-of-range port, which would escape this handler uncaught.
-        if (err.code === 'EADDRINUSE' && attempts < PORT_RANGE && port < 65535) {
+        // Windows keeps ranges of ports for itself, and has EACCES for those. For
+        // the ports below 1024 that means what it says.
+        const isTaken = err.code === 'EADDRINUSE' || (err.code === 'EACCES' && port >= 1024);
+        if (isTaken && attempts < PORT_RANGE && port < 65535) {
           tryListen(port + 1);
         } else {
           reject(err);

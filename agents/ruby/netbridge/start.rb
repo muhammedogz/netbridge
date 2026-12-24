@@ -30,6 +30,9 @@ HOOKS = {
   '/lib/httpclient.rb' => :OnHttpclient,
   '/lib/httpx.rb' => :OnHttpx,
   '/lib/async/http/client.rb' => :OnAsyncHttp,
+  '/lib/ethon.rb' => :OnEthon,
+  '/lib/typhoeus.rb' => :OnEthon,
+  '/lib/curl.rb' => :OnCurb,
 }.freeze
 ENDS = HOOKS.keys.freeze
 
@@ -44,6 +47,8 @@ FILES = {
   OnHttpclient: %w[json link stack context calls mocks wire attempt exchange watch on_httpclient],
   OnHttpx: %w[json link stack context calls mocks wire attempt watch on_httpx],
   OnAsyncHttp: %w[json link stack context calls mocks attempt watch on_async_http],
+  OnEthon: %w[json link stack context calls mocks wire attempt exchange watch transfer on_ethon],
+  OnCurb: %w[json link stack context calls mocks wire attempt exchange watch transfer on_curb],
 }.freeze
 
 # Kept from the start, as Timecop and the like put something of their own in its place.
@@ -174,7 +179,7 @@ class << self
   end
 
   def close
-    quiet { const_get(:Link).close if const_defined?(:Link, false) }
+    %i[OnCurb Link].each { |name| quiet { const_get(name).close if const_defined?(name, false) } }
   end
 
   private

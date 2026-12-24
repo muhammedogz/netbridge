@@ -83,7 +83,7 @@ Check these before suspecting netbridge:
 - On Python: it was made through a C library (pycurl, curl_cffi), niquests, grpclib, grpcio before 1.32, httpx before 0.21 or Tornado's `AsyncHTTPClient`.
 - On Ruby: `RUBYOPT` was replaced in a Makefile, a Procfile, a shell file or foreman's `.env`. Write `RUBYOPT="-W0 $RUBYOPT"` there (`$$RUBYOPT` in a Makefile), or for `.env` set it on the command instead.
 - On Ruby: Spring ran the command (`bin/rails runner`, `bin/rake`) in a process it had started earlier. Set `DISABLE_SPRING=1`.
-- On Ruby: it was made by a client that doesn't use `Net::HTTP` (excon, httpclient, http.rb, httpx, Typhoeus, Curb, async-http), or by the grpc gem before 1.28.
+- On Ruby: it was made by a client that netbridge doesn't know, like Patron or em-http-request, or by an old version of one that it does (httpx before 1.4, async-http before 0.56, the grpc gem before 1.28).
 - On Deno: the server runs with `deno serve`, which loads no preload. Use `DENO_AUTO_SERVE=1 deno run -A <file>`.
 - On Deno: it was made in a `Worker`.
 - On Bun: it was made by a program that `bun build --compile` made, or before Bun 1.5 through node-fetch, undici or `Bun.fetch()`.

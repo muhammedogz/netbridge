@@ -14,7 +14,8 @@ class Call
   attr_reader :id, :over
 
   # `more`: `rule`, `source`, `http2`, `streams` for whether the requests and
-  # the responses are one, and `began` for when it did, if that was earlier.
+  # the responses are one, `began` for when it did, if that was earlier, and
+  # `from` for the lines and the request that it is from, if that was elsewhere.
   def initialize(method, url, headers, more = {})
     # A forked process has the rest from its parent.
     @id = "#{Process.pid}-#{Random.urandom(8).unpack1('H*')}"
@@ -26,11 +27,11 @@ class Call
     @counted = { 'request' => 0, 'body' => 0 }
     message = { pid: Process.pid, method: method.to_s, url: url, headers: pairs(headers) }
     inbound = more[:source] == 'inbound'
-    message[:stack] = inbound ? [] : Stack.lines
+    lines, request = more[:from] || [Stack.lines, Context.current] unless inbound
+    message[:stack] = lines || []
     message[:source] = more[:source] if more[:source]
     message[:http2] = true if more[:http2]
     message[:requestStream], message[:responseStream] = more[:streams] if more[:streams]
-    request = Context.current unless inbound
     message[:parentId] = request.id if request
     if (rule = more[:rule])
       message[:mocked] = rule['id']

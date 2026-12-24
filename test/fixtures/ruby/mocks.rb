@@ -88,6 +88,31 @@ def by_async_http(url, body, timeout)
   seen.is_a?(StandardError) ? raise(seen) : seen
 end
 
+def by_typhoeus(url, body, timeout)
+  Typhoeus.get("#{ORIGIN}/json") if used?(url)
+  response = Typhoeus.post(url, body: body, timeout_ms: (timeout * 1000).to_i)
+  return [response.return_code] unless response.return_code == :ok
+  [response.code, response.headers['x-mock'], response.body]
+end
+
+def by_hydra(url, body, timeout)
+  Typhoeus.get("#{ORIGIN}/json") if used?(url)
+  request = Typhoeus::Request.new(url, method: :post, body: body, timeout_ms: (timeout * 1000).to_i)
+  Typhoeus::Hydra.new.tap { |hydra| hydra.queue(request) }.run
+  response = request.response
+  return [response.return_code] unless response.return_code == :ok
+  [response.code, response.headers['x-mock'], response.body]
+end
+
+def by_curb(url, body, timeout)
+  easy = Curl::Easy.new("#{ORIGIN}/json")
+  easy.perform if used?(url)
+  easy.url = url.to_s
+  easy.timeout_ms = (timeout * 1000).to_i
+  easy.http_post(body)
+  [easy.response_code, easy.header_str[/^x-mock: (\w+)/i, 1], easy.body_str]
+end
+
 CLIENTS = {
   net_http: true,
   persistent: defined?(Net::HTTP::Persistent),
@@ -99,6 +124,9 @@ CLIENTS = {
   httpclient: defined?(HTTPClient),
   httpx: defined?(HTTPX),
   async_http: defined?(Async::HTTP),
+  typhoeus: defined?(Typhoeus),
+  hydra: defined?(Typhoeus),
+  curb: defined?(Curl::Easy),
 }.select { |_, there| there }.keys
 
 CLIENTS.each do |name|

@@ -93,7 +93,8 @@ export async function startOrigin() {
     } else if (route === '/slow-ish') {
       setTimeout(() => res.end('ok'), 50);
     } else if (route === '/boom') {
-      req.socket.destroy();
+      // Not before it has the whole request: the client gets another error if some of that is still on its way.
+      req.resume().on('end', () => req.socket.destroy());
     } else if (route === '/big') {
       const kb = Number(new URL(req.url, 'http://x').searchParams.get('kb')) || 1;
       res.writeHead(200, { 'content-type': 'text/plain' });

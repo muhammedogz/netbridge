@@ -86,6 +86,9 @@ jobs:
           grep -q "dist/agents/dotnet/netbridge-agent.dll" pack.txt
           grep -q "dist/agents/java/netbridge-agent.jar" pack.txt
           grep -q "dist/agents/java/netbridge-core.jar" pack.txt
+          grep -q "dist/agents/rust/rustc-[0-9a-f]*.sh" pack.txt
+          grep -q "dist/agents/rust/agent/mod.rs" pack.txt
+          grep -q "dist/agents/rust/patches/hyper/mod.rs" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
 
@@ -328,3 +331,40 @@ jobs:
         env:
           NETBRIDGE_TEST_JAVA: ${{ steps.app.outputs.path }}/bin/java
         run: node test/run.mjs java
+
+  # Apps in Rust: with the crates of today, and with older ones, which is what
+  # the oldest version can compile. Windows has no wrapper for rustc yet.
+  rust:
+    name: Rust ${{ matrix.rust }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        rust: [stable]
+        apps: ['new,old']
+        include:
+          - os: ubuntu-latest
+            rust: '1.75.0'
+            apps: old
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Get Rust
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal && rustup default ${{ matrix.rust }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps in Rust
+        env:
+          NETBRIDGE_TEST_RUST: ${{ matrix.apps }}
+        run: node test/run.mjs rust

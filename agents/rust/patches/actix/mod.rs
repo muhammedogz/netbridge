@@ -1,7 +1,7 @@
 //! Added to actix-http 3 by netbridge: what its patched files call.
 #![allow(dead_code, missing_docs)]
 
-use crate::{Request, Response};
+use crate::{HttpMessage, Request, Response};
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{self, Poll};

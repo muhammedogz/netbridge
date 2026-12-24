@@ -322,8 +322,9 @@ const UREQ_3: Patch = {
 };
 
 /** The server of Actix Web. Its client, awc, is not covered. */
+// The ones before 3.3 don't depend on tokio themselves, which is where the agent is.
 const ACTIX: Patch = {
-  versions: /^3\./,
+  versions: /^3\.(?!([0-2])\.)/,
   added: { __netbridge: ['patches/actix'] },
   files: {
     'src/lib.rs': [{ find: /^mod builder;/m, to: '$& mod __netbridge;' }],

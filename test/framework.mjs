@@ -51,6 +51,12 @@ function processesOf(mark) {
 }
 
 /**
+ * Some dev servers do other things if a coding agent starts them, by what
+ * agents set: `astro dev` goes on in the background then.
+ */
+const NO_AGENT = Object.fromEntries(Object.keys(process.env).filter((name) => /^(CLAUDE|CODEX|CURSOR|GEMINI|OPENCODE|COPILOT|AI_AGENT|AGENT$)/.test(name)).map((name) => [name, undefined]));
+
+/**
  * What the app answers, without what is different each time. Of a page that is
  * what it has in `<pre id="shop">`: around it are scripts with names of their own.
  */
@@ -123,7 +129,7 @@ async function alone({ command, cwd, env }, port, work) {
  */
 export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true }) {
   const port = await freePort();
-  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...env, ORIGIN: origin.url, PORT: String(port) } };
+  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) } };
   const url = `http://127.0.0.1:${port}${route}`;
   const source = path.join(cwd, file);
   const expected = await alone(run, port, (of) => firstAnswer(url, of));

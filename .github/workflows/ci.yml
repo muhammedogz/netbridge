@@ -78,6 +78,7 @@ jobs:
           grep -q "ui/overlay.html" pack.txt
           grep -q "ui/overlay.js" pack.txt
           grep -q "dist/mcp.js" pack.txt
+          grep -q "dist/phone.js" pack.txt
           grep -q "dist/agents/python/sitecustomize.py" pack.txt
           grep -q "dist/agents/python/_netbridge/link.py" pack.txt
           grep -q "dist/agents/ruby/_netbridge.rb" pack.txt
@@ -328,3 +329,43 @@ jobs:
         env:
           NETBRIDGE_TEST_JAVA: ${{ steps.app.outputs.path }}/bin/java
         run: node test/run.mjs java
+
+  # Apps on a phone. There is no phone here: a stand-in for one runs the
+  # bundle that the real Metro makes. The versions of Expo and of React Native
+  # go by the same calendar, so one job takes a pair of them.
+  react-native:
+    name: react-native ${{ matrix.react-native }}, expo ${{ matrix.expo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - react-native: '0.76'
+            expo: '52'
+          - react-native: '0.89'
+            expo: '58'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Make the projects
+        run: |
+          node test/fixtures/react-native/project.mjs react-native ${{ matrix.react-native }} "$RUNNER_TEMP/bare"
+          node test/fixtures/react-native/project.mjs expo ${{ matrix.expo }} "$RUNNER_TEMP/expo"
+
+      - name: Test apps on React Native and Expo
+        env:
+          NETBRIDGE_REACT_NATIVE: ${{ runner.temp }}/bare
+          NETBRIDGE_EXPO: ${{ runner.temp }}/expo
+        run: node test/run.mjs react-native

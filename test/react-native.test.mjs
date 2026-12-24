@@ -377,15 +377,17 @@ describe('Metro under netbridge', () => {
 // The real Metro
 // ---------------------------------------------------------------------------
 
+// Without npx: a signal to that one leaves Metro running, with netbridge or without.
 const PROJECTS = [
-  { name: 'React Native', folder: process.env.NETBRIDGE_REACT_NATIVE, command: (port) => ['npx', 'react-native', 'start', '--port', port, '--max-workers', '2'] },
-  { name: 'Expo', folder: process.env.NETBRIDGE_EXPO, command: (port) => ['npx', 'expo', 'start', '--port', port, '--max-workers', '2'] },
+  { name: 'React Native', folder: process.env.NETBRIDGE_REACT_NATIVE, bin: 'react-native/cli.js' },
+  { name: 'Expo', folder: process.env.NETBRIDGE_EXPO, bin: 'expo/bin/cli' },
 ];
 
-for (const { name, folder, command } of PROJECTS) {
+for (const { name, folder, bin } of PROJECTS) {
   describe(`${name}, with its own Metro`, { skip: !folder && 'there is no project' }, () => {
     const env = { CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1', ORIGIN: '' };
     const isExpo = name === 'Expo';
+    const command = (port) => [process.execPath, path.join(folder, 'node_modules', bin), 'start', '--port', port, '--max-workers', '2'];
 
     /** Its version, which the native code has to have too. */
     const version = () => JSON.parse(fs.readFileSync(path.join(folder, 'node_modules/react-native/package.json'), 'utf8')).version.split('.')[1];
@@ -401,13 +403,14 @@ for (const { name, folder, command } of PROJECTS) {
       env.ORIGIN = origin.url;
       const port = await freePort();
       const [file, ...args] = command(port);
-      const metro = spawn(file, args, { cwd: folder, env: { ...process.env, ...env }, stdio: 'ignore', detached: true });
+      const metro = spawn(file, args, { cwd: folder, env: { ...process.env, ...env }, stdio: 'ignore' });
+      started.push(metro);
       let alone;
       try {
         await isUp(port);
         alone = await runPhone(port, { env: { PHONE_RN: version() } });
       } finally {
-        process.kill(-metro.pid, 'SIGTERM');
+        end(metro);
       }
 
       const other = await freePort();
@@ -431,8 +434,10 @@ for (const { name, folder, command } of PROJECTS) {
       assert.equal(lineOf(call('/json?n=13')), 'libraries.js');
       assert.match(call('/echo?n=14').reqBody, /query Products/);
       if (isExpo) {
+        assert.equal(lineOf(call('/json?n=20')), 'expo.js');
+        assert.ok(settled(call('/slow?times=6')));
         const api = call('/json?n=api');
-        assert.match(lineOf(api), /app\/api\/orders\+api\.ts/);
+        assert.match(lineOf(api), /app\/api\/orders\+api\.[jt]s/);
         assert.match(list.find((r) => r.id === api.parentId).url, /\/api\/orders$/);
       }
       await cli.stop();

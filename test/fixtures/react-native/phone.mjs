@@ -323,6 +323,10 @@ const modules = {
   DevSettings: { addMenuItem: noop, reload: noop, addListener: noop, removeListeners: noop },
   NativeMicrotasksCxx: { queueMicrotask: globalThis.queueMicrotask },
   LogBox: { show: noop, hide: noop },
+  // Up to 0.76 the timers need to be told that these two are on.
+  NativeReactNativeFeatureFlagsCxx: { enableMicrotasks: () => true, useModernRuntimeScheduler: () => true },
+  // Only older versions ask for this one without looking whether it answers.
+  NativePerformanceObserverCxx: { getSupportedPerformanceEntryTypes: () => [] },
 };
 
 // ---------------------------------------------------------------------------
@@ -338,10 +342,11 @@ const app = {
   breakIt: process.env.PHONE_BREAK && (() => vm.runInThisContext(process.env.PHONE_BREAK)),
   report: (name, value) => process.stdout.write(`${JSON.stringify([name, value])}\n`),
   done: () => later(() => process.exit(0), Number(process.env.PHONE_STAYS ?? 300)),
-  console: quiet,
+  console: { ...quiet, assert: noop },
   requestAnimationFrame: later,
   cancelAnimationFrame: clearTimeout,
   HermesInternal: { hasPromise: () => true, getRuntimeProperties: () => ({}), enablePromiseRejectionTracker: noop },
+  __nativeComponentRegistry__hasComponent: () => false,
   RN$Bridgeless: true,
   RN$registerCallableModule: (name, make) => {
     callables[name] = make;
@@ -353,7 +358,7 @@ const app = {
   nativeFabricUIManager: new Proxy({}, { get: () => noop }),
   nativeModules: modules,
   nativePerformanceNow: () => performance.now(),
-  expo: { modules: { ExpoFetchModule: { NativeRequest, NativeResponse } }, EventEmitter: Emitter, SharedObject, SharedRef: SharedObject, NativeModule, expoModulesCoreVersion: { version: '58.0.0', major: 58, minor: 0, patch: 0 }, uuidv4: () => randomBytes(16).toString('hex'), uuidv5: () => '', getViewConfig: () => null, reloadAppAsync: noop },
+  expo: { modules: { ExpoFetchModule: { NativeRequest, NativeResponse }, ExpoAsset: {} }, EventEmitter: Emitter, SharedObject, SharedRef: SharedObject, NativeModule, expoModulesCoreVersion: { version: '58.0.0', major: 58, minor: 0, patch: 0 }, uuidv4: () => randomBytes(16).toString('hex'), uuidv5: () => '', getViewConfig: () => null, reloadAppAsync: noop },
 };
 // What no engine of a phone brings along.
 for (const name of ['fetch', 'Headers', 'Request', 'Response', 'FormData', 'WebSocket', 'EventSource', 'Blob', 'File', 'navigator', 'process', 'Buffer']) delete globalThis[name];

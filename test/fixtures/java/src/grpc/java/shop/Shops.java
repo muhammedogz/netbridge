@@ -8,6 +8,9 @@ import io.grpc.ClientInterceptor;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Metadata;
+import io.grpc.NameResolver;
+import io.grpc.NameResolverProvider;
+import io.grpc.NameResolverRegistry;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
 import io.grpc.ServerCall;
@@ -20,6 +23,7 @@ import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.okhttp.OkHttpChannelBuilder;
 import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.StreamObserver;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -319,9 +323,42 @@ final class Shops {
         return with(ManagedChannelBuilder.forTarget("127.0.0.1:9"), (channel) -> errorOf(() -> stub(channel, "grpcRefused").getProduct(ProductRequest.newBuilder().setId("7").build())));
     }
 
+    /** Never knows where a server is. */
+    private static final class Never extends NameResolverProvider {
+        @Override
+        public NameResolver newNameResolver(URI target, NameResolver.Args args) {
+            return new NameResolver() {
+                @Override
+                public String getServiceAuthority() {
+                    return "shop.test";
+                }
+
+                @Override
+                public void shutdown() {
+                }
+            };
+        }
+
+        @Override
+        protected boolean isAvailable() {
+            return true;
+        }
+
+        @Override
+        protected int priority() {
+            return 5;
+        }
+
+        @Override
+        public String getDefaultScheme() {
+            return "never";
+        }
+    }
+
     /** Given up before the channel has found the server. */
     static Object grpcCancelled() throws Exception {
-        return with(ManagedChannelBuilder.forTarget("nowhere.invalid:9"), (channel) -> {
+        NameResolverRegistry.getDefaultRegistry().register(new Never());
+        return with(ManagedChannelBuilder.forTarget("never:///shop"), (channel) -> {
             ClientCall<ProductRequest, Product> call = channel.newCall(ShopGrpc.getGetProductMethod(), CallOptions.DEFAULT);
             CountDownLatch done = new CountDownLatch(1);
             List<String> seen = new ArrayList<>();

@@ -2,7 +2,8 @@
  * Gets the libraries of the fixture from Maven Central, and compiles it. There
  * are several versions of some of them, which no single project could have.
  *
- * `node build.mjs` prints the arguments that `java` needs for each app.
+ * `node build.mjs` prints the arguments that `java` needs for each app. `weaver`
+ * makes an agent that can be told to fail.
  */
 import { spawn } from 'child_process';
 import fs from 'fs';
@@ -12,6 +13,8 @@ import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cache = path.join(here, '..', '..', '..', 'node_modules', '.cache', 'netbridge', 'jars');
 const bin = path.join(here, 'bin');
+/** The agent as it was built. */
+const CORE = path.join(here, '..', '..', '..', 'dist', 'agents', 'java', 'netbridge-core.jar');
 
 const jars = (group, version, ...names) => names.map((name) => `${group}:${name}:${version}`);
 
@@ -111,7 +114,7 @@ export async function build() {
   fs.rmSync(bin, { recursive: true, force: true });
   const classes = (name) => path.join(bin, name);
   const compile = (name, release, sources, list, ...others) =>
-    run(jdk('javac'), ['--release', String(release), '-Xlint:-options', '-g', '-encoding', 'UTF-8', '-d', classes(name), '-cp', [pathOf(list), ...others.map(classes)].join(path.delimiter), ...sources.flatMap(filesIn)]);
+    run(jdk('javac'), ['--release', String(release), '-Xlint:-options', '-g', '-encoding', 'UTF-8', '-d', classes(name), '-cp', [pathOf(list), ...others.map((other) => path.resolve(bin, other))].join(path.delimiter), ...sources.flatMap(filesIn)]);
   const source = (name) => path.join(here, 'src', name, 'java');
   // The same app for the new names of the packages.
   const jakarta = path.join(bin, 'sources', 'jakarta');
@@ -126,12 +129,15 @@ export async function build() {
   const certificate = run(jdk('keytool'), ['-genkeypair', '-alias', 'app', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=localhost', '-ext', 'san=dns:localhost', '-storetype', 'PKCS12', '-keystore', keys, '-storepass', 'netbridge']);
   await Promise.all([protoc(generated), certificate, compile('main', 8, [source('main')], [...OKHTTP_4, ...APACHE_4, ...APACHE_5])]);
   await Promise.all([
+    compile('faults', 8, [source('faults')], [], CORE),
     compile('java11', 11, [source('java11')], [], 'main'),
     compile('javax', 8, [source('javax')], APPS.javax.jars, 'main'),
     compile('jakarta', 17, [source('jakarta'), jakarta], [...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], 'main'),
     compile('grpc', 8, [source('grpc'), generated], GRPC, 'main'),
   ]);
-  return Object.fromEntries(Object.entries(APPS).map(([name, app]) => [name, [`-Dshop.keys=${keys}`, '-cp', [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]]));
+  const weaver = ['-cp', [classes('faults'), CORE].join(path.delimiter), 'shop.FaultWeaver', CORE];
+  const apps = Object.entries(APPS).map(([name, app]) => [name, [`-Dshop.keys=${keys}`, '-cp', [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]]);
+  return { weaver, ...Object.fromEntries(apps) };
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) console.log(JSON.stringify(await build(), null, 2));

@@ -33,15 +33,15 @@ final class Forwarder {
         return server.getLocalPort();
     }
 
-    private interface Job {
-        void run() throws IOException;
+    interface Job {
+        void run() throws Exception;
     }
 
-    private static void background(Job job) {
+    static void background(Job job) {
         Thread thread = new Thread(() -> {
             try {
                 job.run();
-            } catch (IOException error) {
+            } catch (Exception error) {
                 // One side has closed it.
             }
         });

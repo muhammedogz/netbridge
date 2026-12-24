@@ -33,8 +33,14 @@ public final class Cases {
     }
 
     public static void run(String[] names) throws Exception {
+        for (Map.Entry<String, Case> one : named(names).entrySet()) System.out.println(one.getKey() + " " + seenIn(one.getValue()));
+    }
+
+    /** All if there are no names. */
+    static Map<String, Case> named(String[] names) throws Exception {
         Map<String, Case> all = all();
-        for (String name : names.length > 0 ? namesIn(all.keySet(), names) : all.keySet()) System.out.println(name + " " + seenIn(all.get(name)));
+        if (names.length > 0) all.keySet().retainAll(namesIn(all.keySet(), names));
+        return all;
     }
 
     /** `ok*` is for all that begin so. */

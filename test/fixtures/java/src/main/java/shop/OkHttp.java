@@ -163,7 +163,7 @@ final class OkHttp {
 
     static Object okWebSocket() throws Exception {
         CompletableFuture<Object> result = new CompletableFuture<>();
-        CLIENT.newWebSocket(to(url("/socket")).build(), new WebSocketListener() {
+        CLIENT.newWebSocket(to(Talker.url("/socket?case=okWebSocket")).build(), new WebSocketListener() {
             @Override
             public void onFailure(WebSocket socket, Throwable error, Response response) {
                 result.complete(new Object[] {error, response == null ? null : response.code()});

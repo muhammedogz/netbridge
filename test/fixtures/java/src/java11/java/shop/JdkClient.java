@@ -89,7 +89,7 @@ final class JdkClient {
         return CLIENT.send(to(url("/boom")).POST(BodyPublishers.ofString("x")).build(), BodyHandlers.ofString());
     }
 
-    static Object jdkTooSlow() throws Exception {
+    static Object jdkGivenUp() throws Exception {
         HttpResponse<InputStream> response = CLIENT.send(to(url("/slow?times=600")).build(), BodyHandlers.ofInputStream());
         InputStream in = response.body();
         int first = in.read();
@@ -169,7 +169,7 @@ final class JdkClient {
 
     static Object jdkWebSocket() throws Exception {
         CompletableFuture<String> heard = new CompletableFuture<>();
-        String url = url("/socket").replace("http:", "ws:");
+        String url = Talker.url("/socket?case=jdkWebSocket").replace("http:", "ws:");
         try {
             WebSocket socket = CLIENT.newWebSocketBuilder().buildAsync(URI.create(url), new WebSocket.Listener() {
                 @Override

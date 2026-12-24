@@ -1,0 +1,91 @@
+package shop;
+
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/**
+ * Has the methods of the agent fail, one after the other, and compares what the app sees in the cases that come by that
+ * method with what it sees otherwise. The agent for this is one that FaultWeaver has gone over, and the file has the
+ * names that it printed: `Faults <file> <part> <of parts> cases…`, or `Faults <file> <name of a method> cases…`.
+ */
+public final class Faults {
+    /** The app's own way leads through these. All that they do is to catch what goes wrong in the others. */
+    private static final String[] IN_THE_WAY = {"Hooks.before(", "Hooks.after(", "Hooks.failed(", "Hooks.runs(", "Hooks.isResult(", "Hooks.resultOf(", "Quiet.", "StandIn.invoke(", "StandIn.pass(", "JdkHttp$Tell.accept("};
+
+    private static final ExecutorService POOL = Executors.newCachedThreadPool((job) -> {
+        Thread thread = new Thread(job);
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private Faults() {
+    }
+
+    private static String see(Cases.Case one) throws Exception {
+        try {
+            // Not in this thread, which would wait too if one does.
+            return POOL.submit(() -> Cases.seenIn(one)).get(10, TimeUnit.SECONDS);
+        } catch (TimeoutException error) {
+            return "waiting forever";
+        }
+    }
+
+    private static boolean isInTheWay(String method) {
+        for (String one : IN_THE_WAY) if (method.startsWith(one)) return true;
+        return false;
+    }
+
+    public static void run(String[] args) throws Exception {
+        List<String> methods = Files.readAllLines(Paths.get(args[0]));
+        boolean isOne = !args[1].matches("\\d+");
+        Map<String, Cases.Case> cases = Cases.named(Arrays.copyOfRange(args, isOne ? 2 : 3, args.length));
+        Class<?> fault = Class.forName("netbridge.Fault", true, null);
+        Field current = fault.getField("current"), called = fault.getField("called");
+
+        // The first time some of it is only getting ready.
+        for (Cases.Case one : cases.values()) see(one);
+        Map<String, String> expected = new LinkedHashMap<>();
+        Map<String, boolean[]> ways = new LinkedHashMap<>();
+        for (Map.Entry<String, Cases.Case> one : cases.entrySet()) {
+            boolean[] way = new boolean[methods.size() + 1];
+            called.set(null, way);
+            expected.put(one.getKey(), see(one.getValue()));
+            ways.put(one.getKey(), way);
+        }
+        called.set(null, null);
+
+        int tried = 0, idle = 0;
+        for (int i = 0; i < methods.size(); i++) {
+            String method = methods.get(i);
+            if (isOne ? !method.startsWith(args[1]) : i % Integer.parseInt(args[2]) != Integer.parseInt(args[1]) || isInTheWay(method)) continue;
+            boolean isCalled = false;
+            for (String name : cases.keySet()) {
+                if (!ways.get(name)[i + 1]) continue;
+                isCalled = true;
+                current.set(null, i + 1);
+                String seen = see(cases.get(name));
+                current.set(null, 0);
+                if (!seen.equals(expected.get(name))) System.out.println(method + " fails: " + name + " is " + seen + ", not " + expected.get(name));
+            }
+            tried++;
+            if (!isCalled) {
+                idle++;
+                if (System.getenv("FAULTS") != null) System.out.println("idle: " + method);
+            }
+        }
+        for (String name : cases.keySet()) {
+            String seen = see(cases.get(name));
+            if (!seen.equals(expected.get(name))) System.out.println("in the end " + name + " is " + seen + ", not " + expected.get(name));
+        }
+        System.out.println("tried " + tried + " methods, " + idle + " of them are not called in the cases");
+    }
+}

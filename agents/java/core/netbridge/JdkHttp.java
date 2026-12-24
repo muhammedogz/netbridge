@@ -80,20 +80,14 @@ final class JdkHttp {
 
         /** Is asked for a BodySubscriber once there are a status and headers. `args` has these. */
         @Override
-        Object called(Method method, Object[] args) throws Throwable {
-            Object subscriber = pass(method, args);
+        Object after(Method method, Object[] args, Object subscriber) throws Exception {
             if (!method.getName().equals("apply") || subscriber == null || call == null) return subscriber;
-            try {
-                respond(call, args[0]);
-                Class<?> type = method.getReturnType();
-                Object watched = new Receiving(subscriber, call).as(Its.isA(subscriber, OWN + "ResponseSubscribers$TrustedSubscriber")
-                    ? new Class<?>[] {Class.forName(OWN + "ResponseSubscribers$TrustedSubscriber", false, subscriber.getClass().getClassLoader()), type} : new Class<?>[] {type});
-                CALLS.put(watched, call);
-                return watched;
-            } catch (Exception error) {
-                Quiet.trouble(error);
-                return subscriber;
-            }
+            respond(call, args[0]);
+            Class<?> type = method.getReturnType();
+            Object watched = new Receiving(subscriber, call).as(Its.isA(subscriber, OWN + "ResponseSubscribers$TrustedSubscriber")
+                ? new Class<?>[] {Class.forName(OWN + "ResponseSubscribers$TrustedSubscriber", false, subscriber.getClass().getClassLoader()), type} : new Class<?>[] {type});
+            CALLS.put(watched, call);
+            return watched;
         }
     }
 
@@ -107,14 +101,13 @@ final class JdkHttp {
         }
 
         @Override
-        Object called(Method method, Object[] args) throws Throwable {
+        void before(Method method, Object[] args) {
             switch (method.getName()) {
                 case "onSubscribe":
                     args[0] = new StandIn(args[0]) {
                         @Override
-                        Object called(Method method, Object[] args) throws Throwable {
+                        void before(Method method, Object[] args) {
                             if (method.getName().equals("cancel")) call.end(true, null, null);
-                            return pass(method, args);
                         }
                     }.as(method.getParameterTypes()[0]);
                     break;
@@ -132,7 +125,6 @@ final class JdkHttp {
                     break;
                 default:
             }
-            return pass(method, args);
         }
     }
 
@@ -197,13 +189,26 @@ final class JdkHttp {
     }
 
     /** If it fails, the call has failed too. Errors after which the client tries once more aren't seen here. */
-    private static <T> CompletableFuture<T> watched(final Sending sending, CompletableFuture<T> result) {
-        BiConsumer<T, Throwable> tell = new BiConsumer<T, Throwable>() {
-            @Override
-            public void accept(T response, Throwable error) {
+    private static final class Tell implements BiConsumer<Object, Throwable> {
+        private final Sending sending;
+
+        Tell(Sending sending) {
+            this.sending = sending;
+        }
+
+        /** The app may get what comes after this one, so an error in here would be one for the app. */
+        @Override
+        public void accept(Object response, Throwable error) {
+            try {
                 if (error != null && sending.call != null) sending.call.fail(reasonOf(error));
+            } catch (Throwable trouble) {
+                Quiet.trouble(trouble);
             }
-        };
+        }
+    }
+
+    private static <T> CompletableFuture<T> watched(Sending sending, CompletableFuture<T> result) {
+        Tell tell = new Tell(sending);
         if (!result.isDone()) return result.whenComplete(tell);
         result.whenComplete(tell);
         return result;

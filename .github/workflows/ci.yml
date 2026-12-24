@@ -329,13 +329,6 @@ jobs:
           NETBRIDGE_TEST_JAVA: ${{ steps.app.outputs.path }}/bin/java
         run: node test/run.mjs java
 
-  # Apps on the frameworks that people use, in their newest versions, each
-  # started by its command for development. What they need is installed apart
-  # from the rest.
-  frameworks:
-    name: frameworks on ${{ matrix.language }}
-    runs-on: ubuntu-latest
-
   # Apps on Dart: the oldest version that works, one in between, and the newest.
   dart:
     name: Dart ${{ matrix.dart }} (${{ matrix.os }})
@@ -344,10 +337,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [node, python, ruby]
-    env:
-      BUNDLE_GEMFILE: ${{ github.workspace }}/test/fixtures/frameworks/ruby/Gemfile
-
         os: [ubuntu-latest, windows-latest, macos-latest]
         dart: [stable]
         include:
@@ -355,6 +344,41 @@ jobs:
             dart: 2.19.6
           - os: ubuntu-latest
             dart: 3.5.4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.dart }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on Dart
+        env:
+          NETBRIDGE_TEST_DART: dart
+        run: node test/run.mjs dart
+
+  # Apps on the frameworks that people use, in their newest versions, each
+  # started by its command for development. What they need is installed apart
+  # from the rest.
+  frameworks:
+    name: frameworks on ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [node, python, ruby]
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/test/fixtures/frameworks/ruby/Gemfile
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -371,10 +395,6 @@ jobs:
         with:
           ruby-version: '4.0'
           bundler-cache: true
-
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: ${{ matrix.dart }}
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -395,8 +415,3 @@ jobs:
           NETBRIDGE_TEST_FRAMEWORKS: ${{ matrix.language }}
           NETBRIDGE_TEST_PYTHON: python
         run: ${{ matrix.language == 'ruby' && 'bundle exec' || '' }} node test/run.mjs frameworks
-
-      - name: Test apps on Dart
-        env:
-          NETBRIDGE_TEST_DART: dart
-        run: node test/run.mjs dart

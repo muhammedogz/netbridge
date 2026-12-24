@@ -165,10 +165,18 @@ class Transfer
       "http://127.0.0.1:#{Link::PORT}"
     end
 
-    # A port that belongs to this process, and that nobody listens at.
+    # A port that belongs to this process, and that nobody listens at. It is the one of
+    # a connection, as macOS doesn't answer at all at a port that was only bound.
     def nobody
-      AGENT.state[:nobody] ||= ::Socket.new(:INET, :STREAM).tap { |socket| socket.bind(::Addrinfo.tcp('127.0.0.1', 0)) }
-      AGENT.state[:nobody].local_address.ip_port
+      AGENT.state[:nobody] ||= begin
+        server = ::Socket.new(:INET, :STREAM).tap { |socket| socket.bind(::Addrinfo.tcp('127.0.0.1', 0)) }
+        server.listen(1)
+        client = ::Socket.new(:INET, :STREAM).tap { |socket| socket.connect(server.local_address) }
+        [client, server.accept[0]]
+      ensure
+        server&.close
+      end
+      AGENT.state[:nobody][0].local_address.ip_port
     end
   end
 end

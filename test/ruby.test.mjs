@@ -115,6 +115,8 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     const JSON_ = 'GET /json > 200 OK {"route":"json","ok":true}';
     const GZIP = 'GET /gzip > 200 OK {"route":"gzip","compressed":true}';
     const TERSE = 'GET /terse > 200 {"route":"terse"}';
+    // Newer versions of libcurl don't tell of the body if they follow a redirect.
+    const MOVED = /^GET \/moved > 302 Found( it is somewhere else)?$/;
     const SHOP = 'POST /shop.v1.Shop';
     const SHOE = '{"id":"7","name":"Shoe ü","price":{"cents":"9007199254740993","currency":"EUR"},"tags":["new","red"],"kind":"SHOE","weight":0.5,"image":"AP8=","sizes":{"m":3}}';
     const TWO = '[{"id":"1"},{"id":"2"}]';
@@ -210,7 +212,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         /^POST \/half > 200 half/,
       ],
       typhoeus: [
-        JSON_, JSON_, echo('a=%C3%BC'), echo('ü').replace('POST', 'PUT'), 'HEAD /json > 200 OK', 'GET /moved > 302 Found it is somewhere else', JSON_, GZIP, GZIP,
+        JSON_, JSON_, echo('a=%C3%BC'), echo('ü').replace('POST', 'PUT'), 'HEAD /json > 200 OK', MOVED, JSON_, GZIP, GZIP,
         'GET /big > 200 OK b',
       ],
       // The words for it aren't the same in each version of libcurl.
@@ -229,7 +231,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         /^POST \/half > 200 half \w+: /,
       ],
       curb: [
-        JSON_, JSON_, echo('a=b'), echo('ü').replace('POST', 'PUT'), echo('one&two'), 'HEAD /json > 200 OK', 'GET /moved > 302 Found it is somewhere else', JSON_, GZIP, GZIP,
+        JSON_, JSON_, echo('a=b'), echo('ü').replace('POST', 'PUT'), echo('one&two'), 'HEAD /json > 200 OK', MOVED, JSON_, GZIP, GZIP,
         'GET /big > 200 OK b',
       ],
       curb_refused: [/^GET \/ > (refused|Curl::Err::ConnectionFailedError: \w.*)$/],
@@ -466,7 +468,8 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     assert.deepEqual([...ends].filter((end) => !/^(none|Strike: struck|Async::\w+(: .*)?)$/.test(end)), []);
     for (const client of clients) {
       const cut = struck.filter((call) => call.error && queryOf(call).startsWith(`by=${client}&`));
-      assert.ok(cut.length > 5, `${client}: ${cut.length}`);
+      // libcurl may have the whole response before it lets a timeout strike.
+      assert.ok(cut.length > (/typhoeus|curb/.test(client) ? 0 : 20), `${client}: ${cut.length}`);
     }
   });
 

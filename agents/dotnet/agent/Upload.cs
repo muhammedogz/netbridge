@@ -12,8 +12,11 @@ internal sealed class Upload
 {
     private readonly HttpContent? content;
     private readonly Seen sent;
-    private readonly int delay;
     private readonly Exception? failure;
+    /// <summary>Milliseconds. Only the first time that it is sent.</summary>
+    private int delay;
+    /// <summary>Bytes that were told of. If the server wants to have a password, the client sends it all once more.</summary>
+    private long told;
 
     public Upload(HttpContent? content, Seen sent, int delay, Exception? failure)
     {
@@ -23,23 +26,37 @@ internal sealed class Upload
         this.failure = failure;
     }
 
+    private WatchedWrites Watched(Stream stream)
+    {
+        var at = 0L;
+        return new WatchedWrites(stream, data =>
+        {
+            var known = Math.Min(Math.Max(told - at, 0), data.Length);
+            at += data.Length;
+            told = Math.Max(told, at);
+            sent(data[(int)known..]);
+        });
+    }
+
     public async Task SendAsync(Stream stream, TransportContext? context, CancellationToken token)
     {
-        if (content != null) await content.CopyToAsync(new WatchedWrites(stream, sent), context, token).ConfigureAwait(false);
+        if (content != null) await content.CopyToAsync(Watched(stream), context, token).ConfigureAwait(false);
         if (delay == 0) return;
         if (failure == null) await stream.FlushAsync(token).ConfigureAwait(false);
         await Task.Delay(delay, token).ConfigureAwait(false);
         if (failure != null) throw failure;
+        delay = 0;
     }
 
     public void Send(Stream stream, TransportContext? context, CancellationToken token)
     {
-        content?.CopyTo(new WatchedWrites(stream, sent), context, token);
+        content?.CopyTo(Watched(stream), context, token);
         if (delay == 0) return;
         if (failure == null) stream.Flush();
         token.WaitHandle.WaitOne(delay);
         token.ThrowIfCancellationRequested();
         if (failure != null) throw failure;
+        delay = 0;
     }
 
     /// <summary>The content that stands in for the app's has the headers of that. They tell the length too.</summary>

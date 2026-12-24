@@ -30,15 +30,22 @@ internal sealed class Rule
         Action = !string.IsNullOrEmpty(fail) ? "fail" : Get("response") != null ? "response" : "delay";
     }
 
-    public static Rule[] ListIn(string json)
+    /// <summary>Most of the time there are none, and nothing that reads JSON has to be loaded.</summary>
+    public static Rule[] ListIn(string json) => json == "[]" ? Array.Empty<Rule>() : Parse(json);
+
+    private static Rule[] Parse(string json)
     {
-        if (json == "[]") return Array.Empty<Rule>();
         using var list = JsonDocument.Parse(json);
         return list.RootElement.EnumerateArray().Select(rule => new Rule(rule)).ToArray();
     }
 
     /// <summary>The first rule that applies to a call.</summary>
-    public static Rule? For(string method, string url) => Link.Rules().FirstOrDefault(rule => rule.Matches(method.ToUpperInvariant(), url));
+    public static Rule? For(string method, string url)
+    {
+        var rule = Link.Rules().FirstOrDefault(one => one.Matches(method.ToUpperInvariant(), url));
+        // The app would get an error of ours if nobody were there to answer.
+        return rule is { Action: "response" } && !Link.TakesCalls() ? null : rule;
+    }
 
     private bool Matches(string ofCall, string url)
     {

@@ -73,12 +73,13 @@ public static class Shops
         var call = shop.GetProductAsync(new ProductRequest { Id = "7" }, Of("GrpcUnary"));
         var product = await call;
         var headers = await call.ResponseHeadersAsync;
+        var unknown = await Cases.ErrorOf(async () => await shop.GetProductAsync(new ProductRequest { Id = "none" }, Of("GrpcUnary")));
+        var failed = await Cases.ErrorOf(async () => await shop.GetProductAsync(new ProductRequest { Id = "oops" }, Of("GrpcUnary")));
+        var synchronous = shop.GetProduct(new ProductRequest { Id = "8" }, Of("GrpcUnary"));
         return new object[]
         {
             JsonFormatter.Default.Format(product), headers.GetValue("x-server")!, headers.GetValueBytes("x-bin")!, call.GetTrailers().Select(entry => entry.Key).ToArray(), $"{call.GetStatus()}",
-            await Cases.ErrorOf(async () => await shop.GetProductAsync(new ProductRequest { Id = "none" }, Of("GrpcUnary"))),
-            await Cases.ErrorOf(async () => await shop.GetProductAsync(new ProductRequest { Id = "oops" }, Of("GrpcUnary"))),
-            JsonFormatter.Default.Format(shop.GetProduct(new ProductRequest { Id = "8" }, Of("GrpcUnary"))),
+            unknown, failed, JsonFormatter.Default.Format(synchronous),
         };
     });
 

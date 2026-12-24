@@ -249,6 +249,55 @@ public static class Cases
         public override bool CanSeek => false;
     }
 
+    /// <summary>It is sent, and then once more with the password that the server asks for.</summary>
+    private static async Task<object?> Password() => await With(builder => builder.WebHost.UseUrls("http://127.0.0.1:0"), app => app.MapPost("/secret", async context =>
+    {
+        using var reader = new StreamReader(context.Request.Body);
+        var body = await reader.ReadToEndAsync();
+        context.Response.StatusCode = context.Request.Headers.Authorization.Count > 0 ? 200 : 401;
+        if (context.Response.StatusCode == 401) context.Response.Headers.WWWAuthenticate = "Basic realm=here";
+        else await context.Response.WriteAsync($"{context.Request.Headers.Authorization} {body}");
+    }), async url =>
+    {
+        using var client = new HttpClient(new HttpClientHandler { Credentials = new NetworkCredential("me", "secret") });
+        using var response = await client.PostAsync($"{url}/secret?case=Password", new StringContent("once"));
+        return (object?)new object[] { (int)response.StatusCode, await response.Content.ReadAsStringAsync() };
+    });
+
+    /// <summary>The server has closed the connection that the client still has, so that the client makes another one and starts over.</summary>
+    private static async Task<object?> OnceMore()
+    {
+        var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var serving = Task.Run(async () =>
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                using var connection = await server.AcceptTcpClientAsync();
+                using var reader = new StreamReader(connection.GetStream());
+                while (await reader.ReadLineAsync() is not (null or "")) { }
+                await connection.GetStream().WriteAsync("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"u8.ToArray());
+                // One more request on the first connection, and no answer.
+                while (i == 0 && await reader.ReadLineAsync() is not (null or "")) { }
+            }
+        });
+        using var client = new HttpClient();
+        var url = $"http://{server.LocalEndpoint}/once-more?case=OnceMore";
+        var seen = new[] { await client.GetStringAsync(url), await client.GetStringAsync(url) };
+        await serving;
+        server.Stop();
+        return seen;
+    }
+
+    /// <summary>The body waits for the server to say that it wants it.</summary>
+    private static async Task<object?> Expects()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url("/echo")) { Content = new StringContent("wanted") };
+        request.Headers.ExpectContinue = true;
+        using var response = await Client.SendAsync(request);
+        return await response.Content.ReadAsStringAsync();
+    }
+
     // ASP.NET Core, and what it calls
 
     /// <summary>A server of the app on a port of its own.</summary>

@@ -164,6 +164,42 @@ internal sealed class WatchedReads : Stream
         return Got(buffer.Span, count);
     }
 
+    // Not left to what Stream has for this: if the body ends too early, .NET words that in another way here.
+    public override void CopyTo(Stream destination, int bufferSize)
+    {
+        ValidateCopyToArguments(destination, bufferSize);
+        try
+        {
+            stream.CopyTo(new WatchedWrites(destination, got), bufferSize);
+        }
+        catch (Exception error)
+        {
+            body.Failed(error);
+            throw;
+        }
+        body.Complete();
+    }
+
+    public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken token)
+    {
+        ValidateCopyToArguments(destination, bufferSize);
+        return Copy();
+
+        async Task Copy()
+        {
+            try
+            {
+                await stream.CopyToAsync(new WatchedWrites(destination, got), bufferSize, token).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                body.Failed(error);
+                throw;
+            }
+            body.Complete();
+        }
+    }
+
     protected override void Dispose(bool isDisposing)
     {
         if (isDisposing) stream.Dispose();

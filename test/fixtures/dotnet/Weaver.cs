@@ -5,8 +5,9 @@ using Mono.Cecil.Rocks;
 namespace Fixtures;
 
 /// <summary>
-/// Makes a copy of the agent whose methods can be told to fail: `app weaver netbridge-agent.dll copy.dll`. Each begins
-/// with `if (Fault.Current == number) { Fault.Hits++; throw new Exception("a fault"); }`.
+/// Makes a copy of the agent whose methods can be told to fail, and prints their names:
+/// `app weaver netbridge-agent.dll copy.dll`. Each begins with
+/// `if (Fault.Current == number) { Fault.Hits++; throw new Exception("a fault"); }`.
 /// </summary>
 public static class Weaver
 {
@@ -67,7 +68,7 @@ public static class Weaver
         fault.Methods.Add(start);
         module.Types.Add(fault);
         module.Write(args[1]);
-        Console.WriteLine($"{methods.Count} methods");
+        Console.WriteLine(string.Join("\n", methods));
         return Task.FromResult(0);
     }
 

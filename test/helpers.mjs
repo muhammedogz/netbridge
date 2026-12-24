@@ -101,6 +101,7 @@ export async function startOrigin() {
           res.end();
         }
       }, 100);
+      res.on('close', () => clearInterval(t));
     } else {
       res.writeHead(404).end();
     }

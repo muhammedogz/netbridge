@@ -17,13 +17,19 @@ public static class Agent
 {
     private static IDisposable? listeners;
 
+    /// <summary>Every program on .NET comes by here, and most make no call. All that takes time waits for the first one.</summary>
     public static void Start()
     {
+        if (listeners != null) return; // the hook is there twice
         listeners = DiagnosticListener.AllListeners.Subscribe(new Listeners());
-        // The app may crash while messages still wait for the collector.
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => Quiet.Run(Link.WriteAll);
-        End.Watch();
-        Lines.Watch();
+        AppDomain.CurrentDomain.AssemblyLoad += Loaded;
+    }
+
+    private static void Loaded(object? sender, AssemblyLoadEventArgs loaded)
+    {
+        if (loaded.LoadedAssembly.GetName().Name != "System.Net.Http") return;
+        AppDomain.CurrentDomain.AssemblyLoad -= Loaded;
+        Quiet.Run(Lines.Watch);
     }
 
     /// <summary>The names of the events that are of use, and who gets them.</summary>
@@ -78,8 +84,16 @@ public static class Agent
 internal static class End
 {
     private static readonly EventHandler Handler = (_, _) => Quiet.Run(() => Link.Close(IsLast));
+    private static bool isWatched;
 
-    public static void Watch() => AppDomain.CurrentDomain.ProcessExit += Handler;
+    /// <summary>There is something that the collector is to know before.</summary>
+    public static void Watch()
+    {
+        if (isWatched) return;
+        isWatched = true;
+        AppDomain.CurrentDomain.ProcessExit += Handler;
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => Quiet.Run(Link.WriteAll);
+    }
 
     /// <summary>
     /// Handlers run in the order they came in. One of the app may still make calls, or wait until all it does is done.

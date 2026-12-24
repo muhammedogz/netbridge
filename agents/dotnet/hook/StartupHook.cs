@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Reflection;
-using System.Text.RegularExpressions;
 
 /// <summary>
 /// What DOTNET_STARTUP_HOOKS names. .NET looks for a class of this name in there and calls it before the app's Main.
@@ -28,8 +27,13 @@ internal static class StartupHook
         }
         catch (Exception error)
         {
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NETBRIDGE_DEBUG"))) Console.Error.WriteLine("[netbridge] the .NET agent did not start: " + error);
+            Trouble(error);
         }
+    }
+
+    private static void Trouble(Exception error)
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NETBRIDGE_DEBUG"))) Console.Error.WriteLine("[netbridge] the .NET agent did not start: " + error);
     }
 
     private static string Self => typeof(StartupHook).Assembly.Location;
@@ -43,7 +47,11 @@ internal static class StartupHook
     /// </summary>
     private static bool IsOfSdk(string folder)
     {
-        var sdk = Regex.Match(folder, @"^.*[\\/]sdk[\\/]\d+\.\d+\.\d+[^\\/]*[\\/]");
-        return sdk.Success && File.Exists(Path.Combine(sdk.Value, "dotnet.dll"));
+        // As in /usr/share/dotnet/sdk/10.0.101/Roslyn/bincore/.
+        for (string? up = Path.GetDirectoryName(folder); up != null; up = Path.GetDirectoryName(up))
+        {
+            if (Path.GetFileName(Path.GetDirectoryName(up)) == "sdk" && File.Exists(Path.Combine(up, "dotnet.dll"))) return true;
+        }
+        return false;
     }
 }

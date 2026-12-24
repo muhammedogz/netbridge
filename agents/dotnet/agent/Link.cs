@@ -46,9 +46,9 @@ internal static class Link
 
     /// <summary>Whoever has it may use the connection. A thread can pass it on to another.</summary>
     private static readonly SemaphoreSlim Lock = new(1, 1);
-    private static Socket? socket;
+    private static volatile Socket? socket;
     /// <summary>Whether the first list of rules has come. Only the collector sends one, and nobody else is told anything.</summary>
-    private static bool isKnown;
+    private static volatile bool isKnown;
     /// <summary>The app doesn't wait for the collector any longer than until then.</summary>
     private static long waitUntil;
     private static int retry = Retry;
@@ -226,6 +226,9 @@ internal static class Link
     {
         if (socket != null) return true;
         if (isOver || Now < retryAt) return false;
+        End.Watch();
+        // First of all: once there is a socket, others go by this.
+        waitUntil = Now + LongPatience;
         try
         {
             socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true, Blocking = false };
@@ -247,7 +250,6 @@ internal static class Link
         }
         Received.Clear();
         lock (Files) Files.Clear();
-        waitUntil = Now + LongPatience;
         return true;
     }
 
@@ -332,6 +334,26 @@ internal static class Link
         }
         Flush();
         return rules;
+    }
+
+    /// <summary>
+    /// Whether the collector would answer a call for a mock rule. Before it ends, it takes no more connections, but still
+    /// listens to those it has.
+    /// </summary>
+    public static bool TakesCalls()
+    {
+        // One that is reset leaves nothing behind that takes up a port for a while.
+        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { LingerState = new LingerOption(true, 0) };
+        try
+        {
+            probe.Connect(IPAddress.Loopback, Port);
+            return true;
+        }
+        catch (SocketException)
+        {
+            rules = Array.Empty<Rule>();
+            return false;
+        }
     }
 
     /// <summary>The app is about to crash. Write what is left.</summary>

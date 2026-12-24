@@ -70,7 +70,7 @@ describe('an agent', () => {
     const jwt = `${part({ alg: 'none' })}.${part({ sub: 'user-1' })}.c2ln`;
     const zipped = zlib.gzipSync('{"ok":"yes ✓"}');
     const id = agent.tell([
-      ['start', 0, start({ method: 'post', url: 'https://me:secret@api.test/items?q=1', stack: [{ file: path.join(CWD, 'app', 'views.py'), line: 12, name: 'index' }] })],
+      ['start', 0, start({ method: 'post', url: 'https://me:secret@api.test/items?q=1', stack: [{ file: path.join(CWD, 'app', 'views.py'), line: 12, name: 'index' }, { file: path.join(CWD, 'app', 'package.dll') }] })],
       ['request', 1, { headers: [['Authorization', `Bearer ${jwt}`], ['Content-Type', 'application/json'], ['X-Twice', 'a'], ['x-twice', 'b']] }],
       ['request', 2, { body: base64('{"name":') }],
       ['request', 3, { body: base64('"ü"}') }],
@@ -92,7 +92,7 @@ describe('an agent', () => {
       ttfbMs: 40,
       status: 201,
       statusText: 'Created',
-      stack: [{ file: 'app/views.py', line: 12, name: 'index' }],
+      stack: [{ file: 'app/views.py', line: 12, name: 'index' }, { file: 'app/package.dll' }],
       reqBody: '{"name":"ü"}',
       reqBodyEncoding: 'utf8',
       resBody: '{"ok":"yes ✓"}',

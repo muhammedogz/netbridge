@@ -67,6 +67,7 @@ Examples:
   netbridge --keep-open -- node scripts/import.js
   netbridge -- python manage.py runserver
   netbridge -- bin/rails server
+  netbridge -- dotnet watch
   netbridge --port 5000 -- node server.js
   netbridge --exclude localhost:4318 -- pnpm dev
 

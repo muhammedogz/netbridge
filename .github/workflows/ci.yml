@@ -82,6 +82,8 @@ jobs:
           grep -q "dist/agents/python/_netbridge/link.py" pack.txt
           grep -q "dist/agents/ruby/_netbridge.rb" pack.txt
           grep -q "dist/agents/ruby/netbridge/link.rb" pack.txt
+          grep -q "dist/agents/dotnet/netbridge-hook.dll" pack.txt
+          grep -q "dist/agents/dotnet/netbridge-agent.dll" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
 
@@ -229,3 +231,42 @@ jobs:
         env:
           NETBRIDGE_TEST_RUBY: ruby
         run: bundle exec node test/run.mjs ruby
+
+  # Apps on .NET: the oldest version that most of them run on, the one with
+  # long support, and the newest.
+  dotnet:
+    name: .NET ${{ matrix.dotnet }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        dotnet: ['10.0']
+        include:
+          - os: ubuntu-latest
+            dotnet: '8.0'
+          - os: ubuntu-latest
+            dotnet: '11.0'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ matrix.dotnet }}.x
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on .NET
+        env:
+          NETBRIDGE_TEST_DOTNET: dotnet
+          NETBRIDGE_TEST_DOTNET_FRAMEWORK: net${{ matrix.dotnet }}
+        run: node test/run.mjs dotnet

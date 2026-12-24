@@ -114,12 +114,15 @@ internal static class Lines
             }
             else if (guest == null && !code.IsOfClient)
             {
-                guest = new Message().Add("file", type.Assembly.Location).Add("line", 0).Add("name", NameOf(method, type));
+                guest = new Message().Add("file", FileOf(type.Assembly)).Add("name", NameOf(method, type));
             }
         }
         if (own.Count == 0 && guest != null) own.Add(guest);
         return own;
     }
+
+    /// <summary>What was published as a single file has no file of its own.</summary>
+    private static string FileOf(Assembly assembly) => assembly.Location is { Length: > 0 } file ? file : assembly.GetName().Name + ".dll";
 
     private static (string File, int Line)? LineOf(Code code, MethodBase method, int offset)
     {

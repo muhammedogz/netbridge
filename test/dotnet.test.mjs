@@ -3,7 +3,8 @@
  * the list, each under the request it was made for. The app for that is built
  * here. Without an SDK on this machine, or without what it needs from NuGet,
  * the tests are left out, unless NETBRIDGE_TEST_DOTNET names the `dotnet` that
- * has to work, see ci.yml.
+ * has to work, see ci.yml. NETBRIDGE_TEST_DOTNET_FRAMEWORK can say which version
+ * the app runs on, such as net10.0.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,20 +22,21 @@ const { dotnetAgent } = require('../dist/dotnet.js');
 const windows = process.platform === 'win32';
 const given = process.env.NETBRIDGE_TEST_DOTNET;
 const dotnet = given ?? 'dotnet';
+const framework = process.env.NETBRIDGE_TEST_DOTNET_FRAMEWORK;
 const HOOK = dotnetAgent(path.join(ROOT, 'dist'));
 const FIXTURE = path.join(FIXTURES, 'dotnet');
 
 // An SDK that greets, looks for updates or leaves servers behind is of no use here. And errors are to be in English.
 Object.assign(process.env, { DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_CLI_UI_LANGUAGE: 'en', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true' });
-// The app is built for .NET 8, and runs on the newest one that is there. DOTNET_ROLL_FORWARD can say something else.
-process.env.DOTNET_ROLL_FORWARD ??= 'LatestMajor';
+// The app is built for .NET 8 if nobody says something else, and runs on the newest one that is there.
+process.env.DOTNET_ROLL_FORWARD = framework ? 'Minor' : 'LatestMajor';
 
 /** Why there are no tests, if there are none. */
 let missing = !HOOK && 'netbridge was built without the agent';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-dotnet-'));
 const APP = path.join(dir, 'app', 'app.dll');
 if (HOOK || given) {
-  const { status, stdout, error } = spawnSync(dotnet, ['build', FIXTURE, '-o', path.dirname(APP), '-v', 'q', '-nr:false', '-p:UseSharedCompilation=false'], { encoding: 'utf8' });
+  const { status, stdout, error } = spawnSync(dotnet, ['build', FIXTURE, '-o', path.dirname(APP), '-v', 'q', '-nr:false', '-p:UseSharedCompilation=false', ...(framework ? [`-p:TargetFramework=${framework}`] : [])], { encoding: 'utf8' });
   if (status !== 0) missing = `the app can't be built: ${error?.message ?? stdout}`;
 }
 if (given) assert.ok(!missing, missing);

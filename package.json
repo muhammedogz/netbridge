@@ -1,7 +1,7 @@
 {
   "name": "netbridge",
   "version": "0.9.0",
-  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP and gRPC traffic (fetch, axios, ky, got, grpc-js) in Next.js and any Node.js, Bun, Deno, Python or Ruby app, bodies included.",
+  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP and gRPC traffic (fetch, axios, ky, got, grpc-js) in Next.js and any Node.js, Bun, Deno, Python, Ruby or .NET app, bodies included.",
   "keywords": [
     "debug",
     "devtools",
@@ -17,6 +17,9 @@
     "python",
     "ruby",
     "rails",
+    "dotnet",
+    "aspnetcore",
+    "csharp",
     "fetch",
     "axios",
     "server-side",

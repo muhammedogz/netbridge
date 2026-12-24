@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <!-- The tests run it on this version and on newer ones, with DOTNET_ROLL_FORWARD. -->
+    <!-- It also runs on newer ones, and can be built for them, see dotnet.test.mjs. -->
     <TargetFramework>net8.0</TargetFramework>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <AssemblyName>app</AssemblyName>

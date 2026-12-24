@@ -1,13 +1,13 @@
 # Agents for other languages
 
-netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. There is one for [Python](../agents/python) and one for [Ruby](../agents/ruby).
+netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. There is one for [Python](../agents/python), one for [Ruby](../agents/ruby) and one for [.NET](../agents/dotnet).
 
 This page is for people who change an agent or write a new one. It says what an agent has to do and what it sends.
 
 ## What an agent does
 
-1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, and for Ruby `RUBYOPT`, with an option that loads a file. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own.
-2. It wraps the HTTP clients of the language.
+1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, for Ruby `RUBYOPT`, with an option that loads a file, and for .NET `DOTNET_STARTUP_HOOKS`, with the path of a DLL. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own.
+2. It wraps the HTTP clients of the language. If the language itself reports what they do, as .NET does through a `DiagnosticListener`, it listens to that instead.
 3. It knows which request the app's server is handling when a call is made.
 4. It applies the mock rules.
 
@@ -36,7 +36,7 @@ When the process ends, send the last chunk and read until the collector closes t
 
 The answer has status 200 and a body that never ends. Its first line is the list of mock rules, a JSON array. Whenever the rules change, the whole list comes again as another line. Of a `response` it has the `status` only, the collector keeps the headers and the body.
 
-The answer takes a few milliseconds, or longer on a busy machine. Until it comes, an agent can't know that it is the collector that listens there, so it holds its messages back. The first call waits for the rules, or one with a mock rule would reach the real backend. The agents for Python and Ruby have it wait for two seconds at most, and only once in a process. After that a thread waits for the answer and writes what has come up in the meantime. The end of the process waits for that too, again for two seconds at most.
+The answer takes a few milliseconds, or longer on a busy machine. Until it comes, an agent can't know that it is the collector that listens there, so it holds its messages back. The first call waits for the rules, or one with a mock rule would reach the real backend. The agents have it wait for two seconds at most, and only once in a process. After that a thread waits for the answer and writes what has come up in the meantime. The end of the process waits for that too, again for two seconds at most.
 
 These variables are set in every process:
 
@@ -74,7 +74,7 @@ Every message has these three:
 | `pid`, `method`, `url` | |
 | `headers` | a list of names and values, with what the client adds by itself. A name can be in there more than once |
 | `body` | the first piece of the body in base64, if there is one already |
-| `stack` | the lines of the app that led to the call, the innermost first, at most five. Each has the full path of its `file`, the `line` and the `name` of the function. Leave out the client's own code. If no line is the app's, name that of the package that made the call |
+| `stack` | the lines of the app that led to the call, the innermost first, at most five. Each has the full path of its `file`, the `line` and the `name` of the function. Leave out what isn't known, except for the `file`. Leave out the client's own code. If no line is the app's, name that of the package that made the call |
 | `parentId` | the `id` of the inbound request the app was handling |
 | `mocked`, `mockAction` | the `id` of the mock rule that applied, and what it did: `response`, `fail` or `delay` |
 | `source` | `inbound` for a request that the app's own server got, `grpc` for [a gRPC call](#grpc) |
@@ -136,7 +136,7 @@ The README describes [the fields of a rule](../README.md#mocking-backends). In t
 
 - `delayMs`: hold back the answer for this long. On its own it lets the call go out at once. A timeout that the app has set still applies.
 - `fail`: fail with the error of a refused connection, with this text in it.
-- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend. An agent that can't change the headers of a call, like the one for libcurl, puts `?token=<token>` at the end of that URL. The headers of the backend may stay then.
+- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend. An agent that can't change the headers of a call without the app noticing, like the ones for libcurl and .NET, puts `?token=<token>` at the end of that URL. The headers of the backend may stay then.
 
 What the app sees, such as the url of the response, is still that of the real backend.
 
@@ -146,4 +146,4 @@ An app can read the list of its calls or change the mock rules through [the HTTP
 
 ## Tests
 
-[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs) and [test/ruby.test.mjs](../test/ruby.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.
+[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs), [test/ruby.test.mjs](../test/ruby.test.mjs) and [test/dotnet.test.mjs](../test/dotnet.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.

@@ -25,6 +25,8 @@ const FOLDER = path.join(FIXTURES, 'frameworks');
  * compiler of Kotlin would have one more.
  */
 const daemons = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-gradle-'));
+// Also if no app is tried.
+process.on('exit', () => fs.rmSync(daemons, { recursive: true, force: true }));
 const GRADLE = ['gradle', `-Dorg.gradle.daemon.registry.base=${daemons}`, '-Dorg.gradle.daemon.idletimeout=600000', '-Pkotlin.compiler.execution.strategy=in-process', '--console=plain'];
 
 const watch = (...options) => ['dotnet', 'watch', '--non-interactive', ...options, 'run', '--urls', 'http://127.0.0.1:PORT'];
@@ -106,7 +108,6 @@ describe('an app on a framework of the JVM or .NET', { skip: process.platform ==
   after(async () => {
     await origin?.close();
     if (fs.readdirSync(daemons).length > 0) spawnSync(GRADLE[0], [...GRADLE.slice(1), '--stop']);
-    fs.rmSync(daemons, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   /** Runs `work` in a copy of the app. */

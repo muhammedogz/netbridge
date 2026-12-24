@@ -125,6 +125,13 @@ describe('copy a call over HTTP/2 or gRPC', () => {
     const flags = (over) => formatRequestCurl(entry(over)).match(/--http2\S*/)?.[0];
     assert.deepEqual([flags(), flags({ source: 'http2' })], [undefined, '--http2']);
     assert.equal(flags({ source: 'http2', url: 'http://127.0.0.1:8080/' }), '--http2-prior-knowledge');
+    assert.equal(flags({ source: 'replay', http2: true, url: 'http://127.0.0.1:8080/' }), '--http2-prior-knowledge');
+  });
+
+  it('over a Unix socket: names it the way each tool wants it', () => {
+    const curl = formatRequestCurl(entry({ url: "http://unix:/run/Jo's app.sock:/containers/json?all=1", reqHeaders: {} }));
+    assert.deepEqual(shellArgs(curl), ['http://localhost/containers/json?all=1', '--unix-socket', "/run/Jo's app.sock"]);
+    assert.match(formatRequestGrpcurl(rpc({ url: 'http://unix:/run/shop.sock:/a.B/C' })), / -unix \\\n.* {2}\/run\/shop\.sock a\.B\/C\n/s);
   });
 
   it('as grpcurl: the method, the metadata of the app and the messages', () => {
@@ -142,6 +149,8 @@ describe('copy a call over HTTP/2 or gRPC', () => {
     const stream = formatRequestGrpcurl(rpc({ url: 'https://api.test/a.B/C', reqBody: '[{"id":1},{"id":2}]' }));
     assert.match(stream, /-d '\{"id":1\}\n\{"id":2\}' \\\n {2}api\.test:443 a\.B\/C\n/);
     assert.match(formatRequestGrpcurl(onWire()), /-d '\{"1":"Shoe"\}'.*# put the names of the fields in place of their numbers/s);
+    const odd = formatRequestGrpcurl(rpc({ url: "http://127.0.0.1:50051/a;id;'$(id)'/C" }));
+    assert.match(odd, /\n {2}127\.0\.0\.1:50051 'a;id;'\\''\$\(id\)'\\''\/C'\n/);
   });
 
   it('as Markdown, JSON and a prompt: how it ended and what was in it', () => {

@@ -6,6 +6,8 @@ import {
   cacheText,
   codePlace,
   hasRedacted,
+  isHttp2,
+  overSocket,
   readableBody,
   responseSize,
   sideOf,
@@ -418,11 +420,17 @@ function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+/** The same, but only for what a shell reads anything into. */
+const shellWord = (s: string) => (/^[\w./:@%+=,-]+$/.test(s) ? s : shellQuote(s));
+
 export function formatRequestCurl(r: CapturedRequest): string {
-  const parts: string[] = [`curl ${shellQuote(r.url)}`];
+  const { socket, path } = overSocket(r.url) ?? {};
+  const url = socket ? `http://localhost${path}` : r.url;
+  const parts: string[] = [`curl ${shellQuote(url)}`];
+  if (socket) parts.push(`--unix-socket ${shellWord(socket)}`);
   // curl reads [1-3] and {a,b} in a url as patterns.
-  if (/[[\]{}]/.test(r.url)) parts.push('--globoff');
-  if (r.source === 'http2') parts.push(r.url.startsWith('https:') ? '--http2' : '--http2-prior-knowledge');
+  if (/[[\]{}]/.test(url)) parts.push('--globoff');
+  if (isHttp2(r)) parts.push(url.startsWith('https:') ? '--http2' : '--http2-prior-knowledge');
   const method = r.method || 'GET';
   const body = textBody(r);
   if (method === 'HEAD') parts.push('--head');
@@ -448,15 +456,18 @@ const GRPC_HEADERS = /^(?:content-type|te|user-agent|grpc-.*|x-grpc-web|x-user-a
 
 export function formatRequestGrpcurl(r: CapturedRequest): string {
   const u = new URL(r.url);
+  const { socket, path = u.pathname } = overSocket(r.url) ?? {};
   const m = messageOf(r, 'request');
   const parts = ['grpcurl'];
   if (u.protocol === 'http:') parts.push('-plaintext');
+  if (socket) parts.push('-unix');
   for (const [name, value] of codeHeaders(r)) if (!GRPC_HEADERS.test(name)) parts.push(`-H ${shellQuote(`${name}: ${value}`)}`);
   // A stream takes its messages one after the other, not as a list.
   const text = readableBody(m);
   const messages = text === undefined ? undefined : losslessJson(text);
   if (text) parts.push(`-d ${shellQuote(Array.isArray(messages) ? messages.map((one) => JSON.stringify(one)).join('\n') : text)}`);
-  parts.push(`${u.host}${u.port ? '' : u.protocol === 'http:' ? ':80' : ':443'} ${u.pathname.slice(1)}`);
+  const target = socket ?? `${u.host}${u.port ? '' : u.protocol === 'http:' ? ':80' : ':443'}`;
+  parts.push(`${shellWord(target)} ${shellWord(path.slice(1))}`);
   const notes = ['if the server has no reflection, add -import-path <folder> -proto <file>.proto'];
   if (numbersNote(m)) notes.push('put the names of the fields in place of their numbers');
   if (m.truncated) notes.push(`body truncated at capture: ${cutNote(m)}`);
@@ -654,7 +665,7 @@ Mock the app's backends (no app change, takes effect immediately):
 
 Example: \`curl -s ${origin}/api/requests\` shows exactly what the server sent and received. Use it to verify outbound calls, inspect payloads, and diagnose failures (entries with state "error", or status >= 400).
 
-Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. stack lists the lines of the app's code that made the call, the innermost first: { file, line, column, name }, with file as seen from cwd in /api/health and name the function. grpc says how a gRPC call ended: { code, message }, with 0 for OK, whatever its HTTP status is; resTrailers has the headers that came after the body. The body of a gRPC call is JSON when it was made with @grpc/grpc-js, a list of messages for a stream, and otherwise the protobuf bytes in base64. Entries with source "cache" are calls that Next.js answered without a request: cache is "hit" (from its cache, cacheReason says why) or "shared" (the response to an equal call of the same render). reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
+Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. stack lists the lines of the app's code that made the call, the innermost first: { file, line, column, name }, with file as seen from cwd in /api/health and name the function. grpc says how a gRPC call ended: { code, message }, with 0 for OK, whatever its HTTP status is; resTrailers has the headers that came after the body. The body of a gRPC call is JSON when it was made with @grpc/grpc-js, a list of messages for a stream, and otherwise the protobuf bytes in base64. Entries with source "cache" are calls that Next.js answered without a request: cache is "hit" (from its cache, cacheReason says why) or "shared" (the response to an equal call of the same render). reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id, and http2: true says that it came over HTTP/2. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
 
 An MCP server with the same abilities: \`claude mcp add netbridge -- npx -y netbridge mcp\`.`;
 }
@@ -685,7 +696,7 @@ function harEntry(r: CapturedRequest): object {
   const time = r.durationMs ?? 0;
   const req = messageOf(r, 'request');
   const res = messageOf(r, 'response');
-  const httpVersion = r.source === 'http2' || r.source === 'grpc' ? 'HTTP/2.0' : 'HTTP/1.1';
+  const httpVersion = isHttp2(r) ? 'HTTP/2.0' : 'HTTP/1.1';
   return {
     startedDateTime: new Date(startedAt(r)).toISOString(),
     time,

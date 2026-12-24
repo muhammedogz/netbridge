@@ -346,6 +346,7 @@ export function DetailPane({
             )}
             <span className="fact" title="what made the call, and the process it ran in">
               {r.source || ''}
+              {r.http2 && ' over HTTP/2'}
               {r.pid != null && ` · pid ${r.pid}`}
             </span>
             {r.parentId && (

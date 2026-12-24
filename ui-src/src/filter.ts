@@ -90,7 +90,7 @@ function haystack(r: CapturedRequest): string {
  * whenever a request comes in; reading every body each time would freeze a
  * long session. A row changes in place, and one that did starts over.
  */
-const searched = new WeakMap<CapturedRequest, { of: unknown[]; hits: Map<string, boolean> }>();
+const searched = new WeakMap<CapturedRequest, { of: unknown[]; hits: Map<string, boolean>; hay?: string }>();
 
 function contains(r: CapturedRequest, text: string, hay: () => string): boolean {
   const of = [r.state, r.status, r.url, r.error, r.reqHeaders, r.resHeaders, r.resTrailers, r.reqBody, r.resBody];
@@ -99,7 +99,13 @@ function contains(r: CapturedRequest, text: string, hay: () => string): boolean 
   let hit = known.hits.get(text);
   if (hit === undefined) {
     // While a term is being typed: what doesn't contain `ord` has no `order`.
-    hit = known.hits.get(text.slice(0, -1)) !== false && hay().includes(text);
+    if (known.hits.get(text.slice(0, -1)) === false) hit = false;
+    else {
+      const whole = known.hay ?? hay();
+      // Protobuf takes a while to read, unlike text, which would only be there twice.
+      if ([r.reqBodyEncoding, r.resBodyEncoding].includes('base64')) known.hay = whole;
+      hit = whole.includes(text);
+    }
     if (known.hits.size >= 100) known.hits.clear();
     known.hits.set(text, hit);
   }

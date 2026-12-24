@@ -287,6 +287,17 @@ test('free text follows a row that changes in place', () => {
   eq([hit('done'), hit('don'), hit('done!')], [true, true, false], 'found once the body is in');
 });
 
+test('protobuf is read once, however much is typed', (t) => {
+  const decode = t.mock.method(globalThis, 'atob');
+  const headers = { 'content-type': 'application/x-protobuf' };
+  const r = row('export', { url: 'http://localhost:4318/v1/traces', reqHeaders: headers, reqBody: btoa('\x0a\x05hello'), reqBodyEncoding: 'base64' });
+  const hit = (query) => matchesFilter(r, parseFilter(query));
+  eq([hit('h'), hit('he'), hit('hello'), hit('help'), hit('ell')], [true, true, true, false, true], 'what is in it is found');
+  eq(decode.mock.callCount(), 1, 'read once');
+  r.reqBody = btoa('\x0a\x05hills');
+  eq([hit('hills'), hit('hello')], [true, false], 'and again when it changed');
+});
+
 test('from: matches the code a call was made from', () => {
   const api = { file: 'lib/api.ts', line: 6, column: 21, name: 'getJson' };
   const rows = [

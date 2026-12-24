@@ -129,9 +129,11 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
       loads_a_library: { stdout: 'the other thread went on\nfast\n', calls: [JSON_] },
     };
     for (const [name, wanted] of Object.entries(programs)) {
-      it(`goes on as always: ${name}`, async () => {
+      it(`goes on as always: ${name}`, async (t) => {
         const more = { ...env, PLUGIN: plugin, ASAN_OPTIONS: 'detect_leaks=0' };
         const plain = await alone([cases, name], { env: more });
+        // libcurl 8.5 can't go on with a handle whose multi handle is gone.
+        if (name === 'left_in_multi' && /^SIG/.test(plain.ended)) return t.skip('this libcurl crashes by itself');
         assert.equal(plain.ended, 'exit code 0');
         const run = await under([cases, name], { env: more, options });
         assert.deepEqual([run.stdout, run.stderr, run.ended], [wanted.stdout ?? plain.stdout, '', plain.ended]);

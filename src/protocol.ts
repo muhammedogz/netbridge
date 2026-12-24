@@ -5,13 +5,16 @@
  * it must stay free of Node APIs and runtime dependencies.
  */
 
+import { grpcAsHttp, grpcCodeName, outcomeOf, readMessages } from './grpc';
+import type { GrpcOutcome } from './grpc';
+
 /**
- * Where an entry came from: an outbound call through fetch, the http module or
- * undici's own API, one that Next.js answered without sending it, a replay
- * sent by the collector, or an inbound request the app's server received
- * (recorded once it makes calls of its own).
+ * Where an entry came from: an outbound call through fetch, the http or http2
+ * module, gRPC or undici's own API, one that Next.js answered without sending
+ * it, a replay sent by the collector, or an inbound request the app's server
+ * received (recorded once it makes calls of its own).
  */
-export type Source = 'fetch' | 'http' | 'undici' | 'cache' | 'replay' | 'inbound';
+export type Source = 'fetch' | 'http' | 'http2' | 'grpc' | 'undici' | 'cache' | 'replay' | 'inbound';
 export type BodyEncoding = 'utf8' | 'base64';
 export type EntryState = 'pending' | 'done' | 'error';
 
@@ -60,6 +63,10 @@ export interface NetbridgeEvent {
   resBodySize?: number;
   /** Like `reqBodyCharset`. */
   resBodyCharset?: string;
+  /** Headers that came after the body. */
+  resTrailers?: Record<string, string>;
+  /** How a gRPC call ended. Unless the client itself has told, the response does: see mergeEvent(). */
+  grpc?: GrpcOutcome;
   /** The app stopped reading before the body ended: `resBody` is what had arrived. */
   cancelled?: boolean;
   durationMs?: number;
@@ -283,6 +290,8 @@ const EVENT_FIELDS: readonly (keyof Entry)[] = [
   'resBodyTruncated',
   'resBodySize',
   'resBodyCharset',
+  'resTrailers',
+  'grpc',
   'cancelled',
   'durationMs',
   'ttfbMs',
@@ -324,7 +333,47 @@ export function mergeEvent<T extends { id: string; state?: EntryState }>(
   }
   target.state =
     event.phase === 'error' ? 'error' : event.phase === 'end' ? 'done' : target.state || 'pending';
+  if (target.state === 'done' && !fields.grpc) {
+    const grpc = outcomeOf(sideOf(target, 'response'), (target as Partial<Entry>).resTrailers);
+    if (grpc) fields.grpc = grpc;
+  }
   return target;
+}
+
+/** One side of a call: the headers, and the body as it was kept. */
+export interface CapturedSide {
+  headers?: Record<string, string>;
+  body?: string;
+  encoding?: BodyEncoding;
+  truncated?: boolean;
+}
+
+export function sideOf(e: Partial<Entry>, side: 'request' | 'response'): CapturedSide {
+  return side === 'request'
+    ? { headers: e.reqHeaders, body: e.reqBody, encoding: e.reqBodyEncoding, truncated: e.reqBodyTruncated }
+    : { headers: e.resHeaders, body: e.resBody, encoding: e.resBodyEncoding, truncated: e.resBodyTruncated };
+}
+
+/** A body as text to read or to search: the messages of gRPC and protobuf as JSON, others as they are. Undefined for bytes. */
+export function readableBody(side: CapturedSide): string | undefined {
+  return readMessages(side) ?? (side.encoding === 'base64' ? undefined : side.body);
+}
+
+type WithStatus = Pick<Partial<Entry>, 'status' | 'grpc'>;
+
+/** The HTTP status that says how a call went. gRPC has 200 even for one that failed, and a code of its own. */
+export function statusOf({ status, grpc }: WithStatus): number | undefined {
+  return grpc ? grpcAsHttp(grpc.code) : status;
+}
+
+/** `404`, or for gRPC the name of its code: `NOT_FOUND`. */
+export function statusName({ status, grpc }: WithStatus): string {
+  return grpc ? grpcCodeName(grpc.code) : String(status ?? '');
+}
+
+/** What the server had to say about its status: `Not Found`, or the message of a gRPC call. */
+export function statusReason({ statusText, grpc }: WithStatus & Pick<Partial<Entry>, 'statusText'>): string {
+  return (grpc ? grpc.message : statusText) ?? '';
 }
 
 /** Bytes a string takes in UTF-8, without encoding it. */
@@ -390,6 +439,7 @@ export type EntrySummary = Pick<
   | 'mockAction'
   | 'replayOf'
   | 'serverAction'
+  | 'grpc'
   | 'cancelled'
   | 'stack'
   | 'cache'
@@ -425,6 +475,7 @@ export function summarize(e: Entry): EntrySummary {
     mocked: e.mocked,
     mockAction: e.mockAction,
     replayOf: e.replayOf,
+    grpc: e.grpc,
     cancelled: e.cancelled,
     kind: inboundKind(e),
     serverAction: e.serverAction,
@@ -448,7 +499,7 @@ export function graphqlFields(e: Partial<Entry> & Pick<Entry, 'method' | 'url'>)
 /** Approximate retained size of an entry: its bodies, headers and url. */
 export function entrySize(e: Partial<Entry>): number {
   let n = (e.url?.length ?? 0) + (e.reqBody?.length ?? 0) + (e.resBody?.length ?? 0) + (e.error?.length ?? 0);
-  for (const headers of [e.reqHeaders, e.resHeaders]) {
+  for (const headers of [e.reqHeaders, e.resHeaders, e.resTrailers]) {
     if (!headers) continue;
     for (const k in headers) n += k.length + String(headers[k]).length;
   }
@@ -938,7 +989,7 @@ export function inboundKind(e: Pick<Entry, 'source' | 'url'> & { reqHeaders?: Re
 export interface HostStats {
   host: string;
   calls: number;
-  /** Network errors plus 4xx and 5xx answers. */
+  /** Network errors plus 4xx and 5xx answers, and what stands for these in gRPC. */
   failed: number;
   pending: number;
   /** Durations of the settled calls, nearest rank. */
@@ -949,7 +1000,7 @@ export interface HostStats {
   bytes: number;
 }
 
-type StatsInput = Pick<Entry, 'source' | 'url' | 'state' | 'status' | 'durationMs' | 'mockAction'> & Sized;
+type StatsInput = Pick<Entry, 'source' | 'url' | 'state' | 'status' | 'grpc' | 'durationMs' | 'mockAction'> & Sized;
 
 /** Host and port of a url, without the port that is the default. */
 export function hostOf(url: string): string {
@@ -983,7 +1034,7 @@ export function hostStats<T extends StatsInput>(entries: readonly T[], sizeOf: (
     }
     g.stats.calls += 1;
     if (e.state === 'pending') g.stats.pending += 1;
-    else if (e.state === 'error' || (e.status ?? 0) >= 400) g.stats.failed += 1;
+    else if (e.state === 'error' || (statusOf(e) ?? 0) >= 400) g.stats.failed += 1;
     if (e.state !== 'pending' && e.durationMs != null) g.durations.push(e.durationMs);
     g.stats.bytes += sizeOf(e);
   }

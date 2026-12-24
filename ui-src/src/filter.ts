@@ -6,6 +6,7 @@
  *
  *   order_id             free text: url, method, status, source, error, headers, utf8 bodies
  *   -order_id            a leading "-" hides whatever the term matches
+ *   status:not_found     a status, or the code of a gRPC call by name
  *   host:localhost:4318  keyed: url, host, path, method, status, source, from, op (GraphQL), kind
  *   host:=localhost:80   a leading "=" takes the whole attribute, not a part of it
  *   op:=getuser          of an operation, its type or its name
@@ -15,7 +16,7 @@
  * `localhost:4318` needs no escaping. No input can throw, and terms still
  * being typed ("-", "host:") are ignored rather than blanking the table.
  */
-import { madeFrom, seenFrom } from '../../src/protocol';
+import { madeFrom, readableBody, seenFrom, sideOf, statusName, statusOf, statusReason } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export type FilterKey = 'url' | 'host' | 'path' | 'method' | 'status' | 'source' | 'from' | 'op' | 'kind';
@@ -72,16 +73,15 @@ export function parseFilter(query: string, cwd = ''): FilterTerm[] {
   return terms.sort((a, b) => Number(a.key === null) - Number(b.key === null));
 }
 
-/** One lower-cased searchable string per row: metadata, headers, utf8 bodies. */
+/** One lower-cased searchable string per row: metadata, headers, and bodies that can be read. */
 function haystack(r: CapturedRequest): string {
   let hay = `${r.method} ${r.url} ${r.status || ''} ${r.source || ''} ${r.error || ''}`;
+  if (r.grpc) hay += ` ${statusName(r)} ${statusReason(r)}`;
   if (r.serverAction) hay += ` ${r.serverAction.name || ''} ${r.serverAction.file || ''}`;
-  for (const h of [r.reqHeaders, r.resHeaders]) {
+  for (const h of [r.reqHeaders, r.resHeaders, r.resTrailers]) {
     for (const [k, v] of Object.entries(h || {})) hay += ` ${k}: ${v}`;
   }
-  // base64 (binary) bodies are excluded: matches inside base64 text are noise.
-  if (r.reqBody != null && r.reqBodyEncoding !== 'base64') hay += ` ${r.reqBody}`;
-  if (r.resBody != null && r.resBodyEncoding !== 'base64') hay += ` ${r.resBody}`;
+  for (const side of ['request', 'response'] as const) hay += ` ${readableBody(sideOf(r, side)) ?? ''}`;
   return hay.toLowerCase();
 }
 
@@ -93,7 +93,7 @@ function haystack(r: CapturedRequest): string {
 const searched = new WeakMap<CapturedRequest, { of: unknown[]; hits: Map<string, boolean> }>();
 
 function contains(r: CapturedRequest, text: string, hay: () => string): boolean {
-  const of = [r.state, r.status, r.url, r.error, r.reqHeaders, r.resHeaders, r.reqBody, r.resBody];
+  const of = [r.state, r.status, r.url, r.error, r.reqHeaders, r.resHeaders, r.resTrailers, r.reqBody, r.resBody];
   let known = searched.get(r);
   if (!known || known.of.some((v, i) => v !== of[i])) searched.set(r, (known = { of, hits: new Map() }));
   let hit = known.hits.get(text);
@@ -127,13 +127,16 @@ function urlParts(url: string): UrlParts {
 }
 
 /**
- * `404`, `4xx` or `40x` (x is any digit), a prefix such as `5`, or the row
- * states `error` and `pending`.
+ * `404`, `4xx` or `40x` (x is any digit), a prefix such as `5`, the row
+ * states `error` and `pending`, or the name of a gRPC code. That one is also
+ * found by the HTTP status that stands for the same.
  */
 function statusMatches(r: CapturedRequest, value: string): boolean {
   if (value === 'error' || value === 'pending') return r.state === value;
-  if (r.status == null || !/^[0-9x]{1,3}$/.test(value)) return false;
-  const code = String(r.status);
+  if (r.grpc && statusName(r).toLowerCase().startsWith(value)) return true;
+  const status = statusOf(r);
+  if (status == null || !/^[0-9x]{1,3}$/.test(value)) return false;
+  const code = String(status);
   for (let i = 0; i < value.length; i++) {
     if (value[i] !== 'x' && value[i] !== code[i]) return false;
   }
@@ -252,8 +255,9 @@ export function parseDurationMs(input: string): number | null {
 export function statusClassOf(r: CapturedRequest): StatusClass | null {
   if (r.state === 'error') return 'error';
   if (r.state === 'pending') return 'pending';
-  if (r.status != null && r.status >= 200 && r.status < 600) {
-    return `${Math.floor(r.status / 100)}xx` as StatusClass;
+  const status = statusOf(r);
+  if (status != null && status >= 200 && status < 600) {
+    return `${Math.floor(status / 100)}xx` as StatusClass;
   }
   return null;
 }

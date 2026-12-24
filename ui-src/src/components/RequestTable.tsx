@@ -257,6 +257,7 @@ const RequestRow = memo(function RequestRow({
         )}
         <MockTag r={r} />
         <CacheTag r={r} />
+        {r.source === 'grpc' && <span className="tag gql">gRPC</span>}
         {r.gqlErrors && (
           <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
             {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}

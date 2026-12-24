@@ -11,6 +11,7 @@ import * as http from 'http';
 import { threadId } from 'worker_threads';
 import * as zlib from 'zlib';
 import { decodeText } from '../charset';
+import { isGrpc, unpackFrames } from '../grpc';
 import { BODY_LIMIT } from '../limits';
 import { REDACTED, otherCharset } from '../protocol';
 import type { BodyEncoding, NetbridgeEvent } from '../protocol';
@@ -251,13 +252,18 @@ export class BodyCollector {
     return this.total > this.kept;
   }
 
-  /** The body as event fields; empty when there was none. */
-  read(contentEncoding = '', contentType = ''): CapturedBody {
+  /** The body as event fields; empty when there was none. `encoding`: how it is compressed, or its messages are. */
+  read(encoding = '', contentType = ''): CapturedBody {
     if (this.total === 0) return {};
     let data: Buffer = Buffer.concat(this.chunks);
     let cut = this.truncated;
     let size = this.total;
-    const plain = contentEncoding ? decompressBody(data, contentEncoding, config.bodyLimit) : null;
+    const inflate = (bytes: Buffer) => decompressBody(bytes, encoding, config.bodyLimit);
+    const plain = !encoding
+      ? null
+      : isGrpc(contentType)
+        ? { data: Buffer.from(unpackFrames(data, (message) => inflate(message as Buffer)?.data)), cut: false }
+        : inflate(data);
     if (plain) {
       data = plain.data;
       // The decoded size, when all of it was decoded.

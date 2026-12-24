@@ -3,7 +3,9 @@
  * captured entry it refers to, then re-issues it from the collector process.
  */
 import * as http from 'http';
+import * as http2 from 'http2';
 import * as https from 'https';
+import type { Readable } from 'stream';
 import {
   BodyCollector,
   ChunkTimeline,
@@ -55,6 +57,8 @@ export interface ResendSpec {
   bodyIsUtf8?: boolean;
   /** The inherited captured body was truncated: the replay is lossy. */
   bodyTruncated?: boolean;
+  /** Without TLS, a server for HTTP/2 understands nothing else. */
+  isHttp2?: boolean;
   replayOf?: string;
 }
 
@@ -101,6 +105,9 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
   const p = payload as Record<string, unknown>;
   const base = p.id != null ? lookup(String(p.id)) : undefined;
   if (p.id != null && !base) return { status: 404, error: `unknown request id: ${String(p.id)}` };
+  if (base?.source === 'grpc') return { status: 400, error: "netbridge can't resend a gRPC call: use grpcurl" };
+  let original = base;
+  while (original?.source === 'replay' && original.replayOf) original = lookup(original.replayOf);
 
   const method = String(p.method ?? base?.method ?? '').toUpperCase();
   if (!/^[A-Z][A-Z-]*$/.test(method)) return { status: 400, error: 'invalid or missing method' };
@@ -155,9 +162,35 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
       bodyEncoding,
       bodyIsUtf8: base?.reqBody != null && base.reqBodyEncoding !== 'base64' && !base.reqBodyCharset,
       bodyTruncated,
+      isHttp2: original?.source === 'http2',
       replayOf: p.id != null ? String(p.id) : undefined,
     },
   };
+}
+
+/** What there is of a response before its body. */
+interface Answer {
+  status?: number;
+  statusText?: string;
+  headers: http.IncomingHttpHeaders;
+  body: Readable;
+}
+
+/** Send a request over HTTP/1.1. Returns what can be stopped, and has `close` and `error` events. */
+function overHttp1(url: string, method: string, headers: Record<string, string>, body: Buffer | undefined, onAnswer: (answer: Answer) => void) {
+  const req = (new URL(url).protocol === 'https:' ? https : http).request(url, { method, headers });
+  req.on('response', (res) => onAnswer({ status: res.statusCode, statusText: res.statusMessage, headers: res.headers, body: res }));
+  return req.end(body);
+}
+
+function overHttp2(url: string, method: string, headers: Record<string, string>, body: Buffer | undefined, onAnswer: (answer: Answer) => void) {
+  const { origin, pathname, search } = new URL(url);
+  const session = http2.connect(origin);
+  session.on('error', () => {}); // the stream has it too
+  const stream = session.request({ ...headers, ':method': method, ':path': pathname + search }, { endStream: !body });
+  stream.on('close', () => session.destroy());
+  stream.on('response', ({ ':status': status, ...rest }) => onAnswer({ status, headers: rest, body: stream }));
+  return body ? stream.end(body) : stream;
 }
 
 /**
@@ -209,7 +242,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
     const received = new BodyCollector();
     const timeline = new ChunkTimeline(started);
     let answered: Partial<NetbridgeEvent> = {};
-    let res: http.IncomingMessage | undefined;
+    let res: Answer | undefined;
     let settled = false;
     const settle = (phase: 'end' | 'error', more?: Partial<NetbridgeEvent>) => {
       if (settled) return;
@@ -230,7 +263,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
     };
     const fail = (err: unknown) => settle('error', { error: errorText(err) });
 
-    let req: http.ClientRequest | undefined;
+    let req: ReturnType<typeof overHttp1> | ReturnType<typeof overHttp2> | undefined;
     const deadline = setTimeout(() => {
       // An endless stream has said enough by now; no answer at all is an error.
       if (res) settle('end', { cancelled: true });
@@ -238,37 +271,35 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
       req?.destroy();
     }, RESEND_TIMEOUT_MS);
 
-    try {
-      req = (new URL(spec.url).protocol === 'https:' ? https : http).request(spec.url, {
-        method: spec.method,
-        headers: {
-          ...defaults,
-          'accept-encoding': ACCEPT_ENCODING,
-          ...headers,
-          ...(body ? { 'content-length': String(body.length) } : {}),
-        },
+    const whenAnswered = (answer: Answer) => {
+      res = answer;
+      answered = {
+        status: answer.status,
+        statusText: answer.statusText,
+        resHeaders: sanitizeHeaders(answer.headers),
+        ttfbMs: Date.now() - started,
+      };
+      record({ ...base, phase: 'response', ts: started, ...answered });
+      answer.body.on('data', (chunk: Buffer) => {
+        timeline.add(chunkSize(chunk));
+        received.push(chunk);
       });
+      answer.body.on('end', () => settle('end'));
+      answer.body.on('error', fail);
+    };
+
+    try {
+      const all = {
+        ...defaults,
+        'accept-encoding': ACCEPT_ENCODING,
+        ...headers,
+        ...(body ? { 'content-length': String(body.length) } : {}),
+      };
+      req = (spec.isHttp2 ? overHttp2 : overHttp1)(spec.url, spec.method, all, body, whenAnswered);
       req.on('error', fail);
       req.on('close', () => {
         if (!res) fail(new Error('closed before a response came'));
       });
-      req.on('response', (incoming) => {
-        res = incoming;
-        answered = {
-          status: incoming.statusCode,
-          statusText: incoming.statusMessage,
-          resHeaders: sanitizeHeaders(incoming.headers),
-          ttfbMs: Date.now() - started,
-        };
-        record({ ...base, phase: 'response', ts: started, ...answered });
-        incoming.on('data', (chunk: Buffer) => {
-          timeline.add(chunkSize(chunk));
-          received.push(chunk);
-        });
-        incoming.on('end', () => settle('end'));
-        incoming.on('error', fail);
-      });
-      req.end(body);
     } catch (err) {
       fail(err);
     }

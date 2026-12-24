@@ -42,7 +42,7 @@ const OURS = [HOME, pathToFileURL(HOME).href];
 const PACKAGE = /(?:^|[\\/])(?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.|npm[\\/]registry\.npmjs\.org[\\/]|\.bun[\\/]install[\\/]cache[\\/])/;
 /** Packages that send what others ask them to. In development Next.js runs edge code in here, through two of its own. */
 const HTTP_CLIENT =
-  /[\\/](?:node_modules|registry\.npmjs\.org|cache)[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))(?:@[^\\/]*)?[\\/]/;
+  /[\\/](?:node_modules|registry\.npmjs\.org|cache)[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|http2-wrapper|@grpc[\\/]grpc-js|nice-grpc(?:-common)?|@connectrpc[\\/]connect(?:-node)?|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))(?:@[^\\/]*)?[\\/]/;
 /** What loads modules. Further down the stack is who imported one, not who made the call. */
 const LOADER = /^node:internal\/modules\/|[\\/](?:webpack-runtime|\[turbopack\]_runtime)\.js$/;
 /** What Next.js compiles the app to. Without a map its lines tell nothing. */
@@ -318,6 +318,11 @@ function locate({ site, file }: Frame): Place | undefined {
   }
   const module = /^webpack-internal:\/\/\/(?:\([\w-]+\)\/)?(\.\.?\/[^?]+)/.exec(file)?.[1];
   return module ? { file: path.resolve(module) } : undefined;
+}
+
+/** Whether code of a file right in one of these folders led to where we are. */
+export function isCalledFrom(folders: ReadonlySet<string>): boolean {
+  return takeStack().some((site) => folders.has(path.dirname(scriptOf(site.getFileName() ?? '') ?? '')));
 }
 
 function codeLine(frame: Frame): CodeLine | undefined {

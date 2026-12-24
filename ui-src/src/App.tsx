@@ -13,7 +13,7 @@ import { HelpDialog } from './components/HelpDialog';
 import { HostsDialog } from './components/HostsDialog';
 import { MocksDialog } from './components/Mocks';
 import { SettingsMenu } from './components/SettingsMenu';
-import { hostOf } from '../../src/protocol';
+import { hostOf, statusName } from '../../src/protocol';
 import { buildTree, toRows } from './tree';
 import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
@@ -358,7 +358,7 @@ export function App({ config }: { config: ViewConfig }) {
       </main>
       {/* What ↑ ↓ moved to, read out: the open call is elsewhere on the page. */}
       <div className="sr-only" aria-live="polite">
-        {selected ? `${selected.method} ${pathOf(selected.url)} ${selected.status ?? selected.state}` : ''}
+        {selected ? `${selected.method} ${pathOf(selected.url)} ${statusName(selected) || selected.state}` : ''}
       </div>
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
       {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}

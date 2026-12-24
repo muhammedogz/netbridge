@@ -1,4 +1,4 @@
-import { callSteps, startedAt } from '../../../src/protocol';
+import { callSteps, startedAt, statusName, statusReason } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
 import { fmtWaited, pathOf, stackText, timingTitle } from '../lib';
 import { type Tree, placesOfAll } from '../tree';
@@ -147,8 +147,8 @@ export function Waterfall({
                 <CacheTag r={c} />
                 <span className={`method ${c.method}`}>{c.method}</span> <UrlCell url={c.url} gql={c.gql} />
               </span>
-              <span className={`wf-status ${cls === 'error' ? 'error' : c.status ? `status-${String(c.status)[0]}` : ''}`}>
-                {cls === 'error' ? 'err' : cls === 'pending' ? '…' : c.status}
+              <span className={`wf-status ${cls === 'error' ? 'error' : cls ? `status-${cls[0]}` : ''}`} title={statusReason(c)}>
+                {c.grpc ? statusName(c) : cls === 'error' ? 'err' : cls === 'pending' ? '…' : c.status}
               </span>
               <span className="wf-track">
                 <span

@@ -1,7 +1,7 @@
 import { ArrowLeft, Download, FlaskConical, Pencil, RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prettyJson } from '../../../src/json';
-import { cacheText, hasRedacted, noBody, startedAt } from '../../../src/protocol';
+import { cacheText, hasRedacted, noBody, readableBody, startedAt, statusReason } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 import {
   type Message,
@@ -15,6 +15,7 @@ import {
   headersText,
   messageOf,
   mockText,
+  numbersNote,
   pathOf,
   resendRequest,
   timingTitle,
@@ -113,13 +114,15 @@ const TREE_CHARS = 8_000_000;
 
 function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
   const m = messageOf(r, kind);
-  const { headers, body, encoding, truncated } = m;
-  // displayBody(), with whether it came out as JSON.
-  const pretty = useMemo(
-    () => (body == null || encoding === 'base64' ? null : prettyJson(body, truncated)),
-    [body, encoding, truncated]
-  );
-  const text = pretty ?? body ?? '';
+  const { headers, body, truncated } = m;
+  const type = headers?.['content-type'];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `m` is made anew each time; these are what is read of it
+  const [readable, pretty, numbers] = useMemo(() => {
+    const plain = readableBody(m);
+    return [plain, plain === undefined ? null : prettyJson(plain, truncated), numbersNote(m)];
+  }, [body, m.encoding, truncated, type]);
+  const encoding = readable === undefined ? m.encoding : 'utf8';
+  const text = pretty ?? readable ?? body ?? '';
   const drawn = text.slice(0, DRAWN[encoding ?? 'utf8']);
   const [asText, setAsText] = useState(false);
   const tree = pretty != null && pretty.length <= TREE_CHARS && !asText;
@@ -153,6 +156,11 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
         ) : (
           <>
             {encoding === 'base64' && <span className="badge">binary · base64</span>}
+            {numbers && (
+              <span className="badge" title={numbers}>
+                protobuf · fields by number
+              </span>
+            )}
             {truncated && (
               <span className="badge" title="NETBRIDGE_BODY_LIMIT sets how much of a body is kept">
                 truncated · {cutNote(m)}
@@ -182,6 +190,15 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
         </div>
         <HeadersGrid headers={headers} />
       </div>
+      {kind === 'response' && r.resTrailers && Object.keys(r.resTrailers).length > 0 && (
+        <div className="section">
+          <div className="sec-head">
+            <h3 title="headers that came after the body">response trailers</h3>
+            <CopyButton text={() => headersText(r.resTrailers)} />
+          </div>
+          <HeadersGrid headers={r.resTrailers} />
+        </div>
+      )}
     </>
   );
 }
@@ -303,7 +320,7 @@ export function DetailPane({
           <div className="facts-wrap">
           <div className="facts">
             <span className="fact status">
-              <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && r.statusText}
+              <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && statusReason(r)}
             </span>
             <span className="fact" title={timingTitle(r)}>
               {r.durationMs != null ? fmtMs(r.durationMs) : `waiting for ${fmtWaited(now - startedAt(r))}`}
@@ -383,9 +400,9 @@ export function DetailPane({
           )}
           {r.error && <div className="error call-error">{r.error}</div>}
           <div className="toolbar" role="toolbar" aria-label="actions on this request">
-            {!inbound && (
+            {!inbound && <CopyMenu r={r} />}
+            {!inbound && r.source !== 'grpc' && (
               <>
-                <CopyMenu r={r} />
                 <button
                   type="button"
                   className="iconbtn"
@@ -409,7 +426,7 @@ export function DetailPane({
                 </button>
               </>
             )}
-            {!inbound && r.source !== 'replay' && (
+            {!['inbound', 'replay', 'http2', 'grpc'].includes(r.source) && (
               <button
                 type="button"
                 className="iconbtn"

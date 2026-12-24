@@ -95,9 +95,7 @@ function ownFolder(): string {
 class Overlay {
   constructor(
     readonly folder: string,
-    readonly replace: Replace = {},
-    /** Where the package of the agent is, and so what the others import. */
-    readonly home = 'net/http/netbridge'
+    readonly replace: Replace = {}
   ) {}
 
   /** Have the go command find that text in a file. */
@@ -110,7 +108,7 @@ class Overlay {
   /** Files of the agent that are new in a package. */
   add(folder: string, ...names: string[]): void {
     for (const name of names) {
-      const text = fs.readFileSync(path.join(AGENT, name), 'utf8').replace('"net/http/netbridge"', `netbridge "${this.home}"`);
+      const text = fs.readFileSync(path.join(AGENT, name), 'utf8').replace('"net/http/netbridge"', `netbridge "${HOME}"`);
       this.put(path.join(folder, name.startsWith('netbridge/') ? path.basename(name) : `netbridge_${name.replace('/', '_')}`), text);
     }
   }
@@ -141,20 +139,16 @@ function write(file: string, text: string): void {
 const has = (file: string) => fs.existsSync(file);
 
 /**
- * Older versions of Go look on the disk for the folder of a package, so ours
- * can't have a new one. `debug` has been there forever, with nothing but other
- * packages in it.
+ * Our package can't have a folder of its own: `go vet`, which `go test` runs,
+ * starts in it, and older versions of Go look for it too. `debug` has been there
+ * forever, with nothing but other packages in it.
  */
-function homeIn({ GOROOT }: GoEnv): string {
-  const looks = fs.readFileSync(path.join(GOROOT, 'src', 'internal', 'goroot', 'gc.go'), 'utf8');
-  if (/^func IsStandardPackage\(readDir /m.test(looks)) return 'net/http/netbridge';
-  if (fs.readdirSync(path.join(GOROOT, 'src', 'debug')).some((name) => name.endsWith('.go'))) throw new NotThis('there is something in debug');
-  return 'debug';
-}
+const HOME = 'debug';
 
 /** The standard library: the agent itself, net/http that calls it, and goroutines that inherit what they work for. */
 function standardLibrary(overlay: Overlay, env: GoEnv): void {
   const src = path.join(env.GOROOT, 'src');
+  if (fs.readdirSync(path.join(src, HOME)).some((name) => name.endsWith('.go'))) throw new NotThis(`there is something in ${HOME}`);
   const http = path.join(src, 'net', 'http');
   const runtime = path.join(src, 'runtime');
 
@@ -182,7 +176,7 @@ func NetbridgeInBubble() bool { return ${bubble ? `getg().${bubble} != nil` : 'f
 `
   );
 
-  const agent = path.join(src, overlay.home);
+  const agent = path.join(src, HOME);
   overlay.add(agent, ...['start', 'link', 'call', 'rules', 'lines'].map((name) => `netbridge/${name}.go`));
   overlay.put(
     path.join(agent, 'paths.go'),
@@ -342,6 +336,13 @@ function given(file: string, cwd: string): Replace {
 }
 
 /** What to start the go command with. */
+/** Whether a pattern is about packages of the user alone. */
+function isOwn(pattern: string, { GOMOD }: GoEnv): boolean {
+  if (/^\.\.?(\/|$)/.test(pattern)) return true;
+  const module = has(GOMOD) && /^module\s+"?([^\s"]+)/m.exec(fs.readFileSync(GOMOD, 'utf8'))?.[1];
+  return !!module && (pattern === module || pattern.startsWith(`${module}/`));
+}
+
 function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   // -C has to be the first one, and says where all paths start.
   const inFront = /^--?C$/.test(rest[0] ?? '') ? 2 : /^--?C=/.test(rest[0] ?? '') ? 1 : 0;
@@ -368,9 +369,13 @@ function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   if (flag('compiler') === 'gccgo') throw new NotThis('that is another compiler');
   // Parts of a program have to be built from the same files as the rest of it.
   if (!['default', 'exe', 'pie'].includes(flag('buildmode') || 'default') || flag('linkshared') !== undefined) throw new NotThis('that is not a program');
+  // The tool for that reads all files from the disk, where ours aren't.
+  if (flag('coverpkg')?.split(',').some((name) => !isOwn(name, env))) throw new NotThis('it measures the coverage of other packages');
+  // `go test` runs `go vet`, which looks for our files on the disk before Go 1.24, and fails without them.
+  if (command === 'test' && minor < 24 && flag('vet') !== 'off') throw new NotThis('go test needs Go 1.24, or -vet=off');
   const own = flag('overlay');
 
-  const overlay = new Overlay(ownFolder(), own ? given(own, cwd) : {}, homeIn(env));
+  const overlay = new Overlay(ownFolder(), own ? given(own, cwd) : {});
   const before = Object.keys(overlay.replace);
   if (before.some((file) => file.startsWith(env.GOROOT + path.sep) || /go\.(mod|work)$/.test(file))) throw new NotThis('the overlay of the user is about the same files');
   standardLibrary(overlay, env);
@@ -390,7 +395,7 @@ function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   } catch (error) {
     debug((error as Error).message);
   }
-  file ??= tried(go, cwd, env, new Overlay(overlay.folder, withoutModules, overlay.home), more, ['net/http']);
+  file ??= tried(go, cwd, env, new Overlay(overlay.folder, withoutModules), more, ['net/http']);
   if (!file) throw new NotThis('the files of netbridge could not be compiled');
 
   // The last one counts, and that is the user's own.

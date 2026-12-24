@@ -49,7 +49,7 @@ const SOURCE = fs.readFileSync(path.join(APP, 'main.go'), 'utf8').split('\n');
 /** Text without the ports, which are others each time. */
 const same = (text) => text.replace(/127\.0\.0\.1:\d+/g, 'HOST');
 
-describe('an app in Go', { skip: !go && !given && 'not installed, or too old' }, () => {
+describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in CI does this') || (!go && 'not installed, or too old')) }, () => {
   let origin;
   let dir;
   let env;
@@ -238,6 +238,8 @@ describe('an app in Go', { skip: !go && !given && 'not installed, or too old' },
     ];
 
     it('gets what they say', async () => {
+      // Whether errors.Is() takes a timeout for context.DeadlineExceeded, which it doesn't in Go 1.22.
+      const isDeadline = /func \(e \*timeoutError\) Is/.test(fs.readFileSync(path.join(go.root, 'src/net/http/transport.go'), 'utf8'));
       const app = await both('mocks', './mocks');
       const file = path.join(dir, 'mocks.json');
       fs.writeFileSync(file, JSON.stringify(rules));
@@ -249,8 +251,8 @@ describe('an app in Go', { skip: !go && !given && 'not installed, or too old' },
         'moved | 200 OK target here <nil> http://shop.test/orders?to false 0',
         'down | Post "http://shop.test/down": dial tcp: connect: connection refused (no shoes today) true false false 0',
         'slow | 200 OK  {"echoed":"x"} <nil> ORIGIN/echo?slow true 4',
-        'slow for the client | Post "ORIGIN/echo?slow": context deadline exceeded (Client.Timeout exceeded while awaiting headers) false true true 1',
-        'slow for the transport | Post "ORIGIN/echo?slow": net/http: timeout awaiting response headers false true true 1',
+        `slow for the client | Post "ORIGIN/echo?slow": context deadline exceeded (Client.Timeout exceeded while awaiting headers) false ${isDeadline} true 1`,
+        `slow for the transport | Post "ORIGIN/echo?slow": net/http: timeout awaiting response headers false ${isDeadline} true 1`,
         'slow answer | 200 OK  late <nil> http://shop.test/slow true 3',
         'not mocked | 200 OK  {"echoed":"x"} <nil> ORIGIN/echo?real true 0',
         'own true <nil>',
@@ -385,6 +387,9 @@ describe('an app in Go', { skip: !go && !given && 'not installed, or too old' },
       assert.equal(await args(['build', '.'], { GOARCH: other }), '');
       assert.equal(await args(['build', '-toolexec=time', '.']), '');
       assert.equal(await args(['build', '-buildmode', 'c-shared', '.']), '');
+      assert.equal(await args(['build', '-cover', '-coverpkg=all', '.']), '');
+      assert.equal(await args(['build', '-cover', '-coverpkg', './...,net/http', '.']), '');
+      assert.match(await args(['build', '-cover', '-coverpkg=./...,example.com/shop/unit', '.']), /-overlay=/);
       // Those are for the app.
       assert.match(await args(['run', '-v', '.', '-toolexec=time']), /-overlay=/);
     });
@@ -398,14 +403,21 @@ describe('an app in Go', { skip: !go && !given && 'not installed, or too old' },
     });
 
     it('for its tests', async () => {
-      const command = ['go', 'test', './unit'];
+      // Before Go 1.24 there are no calls without that, see argumentsFor().
+      const command = ['go', 'test', ...(go.minor < 24 ? ['-vet=off'] : []), './unit'];
+      const resultOf = ({ stdout, stderr, ended }) => ({ stdout: stdout.replace(/\(cached\)|[\d.]+s$/gm, 'TIME'), stderr, ended });
+      const plain = resultOf(await run(real, command.slice(1)));
+      assert.equal(plain.ended, 'exit code 0', plain.stdout + plain.stderr);
       const first = await under(command);
-      assert.match(first.stdout, /^ok /, first.stdout + first.stderr);
       // Go would take the result of the last run otherwise.
       const second = await under(command);
-      assert.match(second.stdout, /^ok /);
+      for (const one of [first, second]) assert.deepEqual(resultOf(one), plain);
       for (const one of [first, second]) assert.deepEqual(urls(one), ['test', 'server']);
       assert.equal(first.calls[0].stack[0].file, 'unit/unit_test.go');
+      if (go.minor < 24) {
+        const vetted = await under(['go', 'test', './unit']);
+        assert.deepEqual([resultOf(vetted), vetted.calls.length], [plain, 0]);
+      }
     });
   });
 
@@ -513,9 +525,16 @@ describe('an app in Go', { skip: !go && !given && 'not installed, or too old' },
         }
 
         const rule = { url: 'call=first', response: { status: 200, body: 'mocked' } };
-        const added = await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rule) });
-        assert.ok(added.ok, await added.text());
-        assert.equal(JSON.parse((await answerOf(url)).body).first, 'mocked');
+        const mocks = `${nb.base}/api/mocks`;
+        // Each change holds from the next call on, also while a goroutine makes another one.
+        for (let round = 0; round < 10; round++) {
+          const added = await fetch(mocks, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'r', ...rule }) });
+          assert.ok(added.ok, await added.text());
+          assert.equal(JSON.parse((await answerOf(url)).body).first, 'mocked', `round ${round}`);
+          if (round === 9) break;
+          await fetch(`${mocks}/r`, { method: 'DELETE' });
+          assert.match(JSON.parse((await answerOf(url)).body).first, /ok/, `round ${round}`);
+        }
 
         if (edit) {
           fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')));

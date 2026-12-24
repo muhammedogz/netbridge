@@ -25,6 +25,8 @@ const (
 	shortPatience = 300 * time.Millisecond
 	// How long a call waits for the first list of rules, and the end of the process for all to be told.
 	longPatience = 2 * time.Second
+	// How long a call waits for another that is just reading the rules or writing.
+	turnPatience = 20 * time.Millisecond
 	// Until the next try, once the collector is gone. Twice as long after each that failed.
 	firstRetry = time.Second
 	maxRetry   = time.Minute
@@ -65,6 +67,8 @@ type connection struct {
 	retryAt   time.Time
 	received  []byte
 	rules     atomic.Pointer[[]Rule]
+	// A goroutine waits for the collector to take in more, and has the lock for as long as that is.
+	behind atomic.Bool
 	// The .proto files that the collector has got over this connection.
 	files     map[string]bool
 	filesLock sync.Mutex
@@ -164,6 +168,7 @@ func (l *connection) write() (passedOn bool) {
 		err = l.writeSome()
 	}
 	if err == errNotYet {
+		l.behind.Store(true)
 		go l.writeRest()
 		return true
 	}
@@ -180,6 +185,7 @@ func (l *connection) writeRest() {
 			trouble(what)
 			l.disconnect()
 		}
+		l.behind.Store(false)
 		l.release()
 		l.flush()
 	}()
@@ -403,7 +409,12 @@ func (l *connection) read(data []byte) (found bool, bad error) {
 // currentRules are the mock rules as they are now. The first list is waited
 // for, by all goroutines that make a call.
 func (l *connection) currentRules() []Rule {
-	patience := time.Duration(0)
+	// Rules that were changed before this call have to be in the list, also
+	// when another goroutine is about to read them.
+	patience := turnPatience
+	if l.behind.Load() {
+		patience = 0
+	}
 	if !l.known.Load() {
 		patience = longPatience
 		if l.connected.Load() {

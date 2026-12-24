@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import http from 'http';
+import net from 'net';
 import path from 'path';
 import readline from 'readline';
 import zlib from 'zlib';
@@ -103,6 +104,54 @@ export async function startOrigin() {
     port: server.address().port,
     url: `http://127.0.0.1:${server.address().port}`,
     close: () => new Promise((r) => server.close(r)),
+  };
+}
+
+/**
+ * A collector that is slow. It takes connections, but says nothing until
+ * `answer()`, which comes by itself after `after` ms if that is given. `told`
+ * has the messages that came in, with whether they came before the answer.
+ */
+export async function startSlowCollector({ rules = [], after } = {}) {
+  const told = [];
+  const sockets = new Set();
+  let hasAnswered = false;
+  const greet = (socket) => socket.write(`HTTP/1.1 200 OK\r\n\r\n${JSON.stringify(rules)}\n`);
+  const answer = () => {
+    hasAnswered = true;
+    for (const socket of sockets) greet(socket);
+  };
+  const server = net.createServer((socket) => {
+    if (hasAnswered) greet(socket);
+    else if (after && sockets.size === 0) setTimeout(answer, after);
+    sockets.add(socket);
+    let rest = '';
+    socket.setEncoding('utf8').on('error', () => {});
+    socket.on('data', (data) => {
+      const lines = (rest + data).split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        if (line.startsWith('{')) told.push({ ...JSON.parse(line), isEarly: !hasAnswered });
+        else if (line === '0\r') socket.end(); // that was the last chunk
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    port: server.address().port,
+    told,
+    answer,
+    /** Take in no more, or go on with that. */
+    pause() {
+      for (const socket of sockets) socket.pause();
+    },
+    resume() {
+      for (const socket of sockets) socket.resume();
+    },
+    close() {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    },
   };
 }
 

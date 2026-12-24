@@ -11,7 +11,7 @@ import fs from 'fs';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
-import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
+import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
 
 const { grpcCodeName } = createRequire(import.meta.url)('../dist/grpc.js');
 const windows = process.platform === 'win32';
@@ -341,7 +341,7 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     const file = write('patient.py', `
 import os, sys, time, urllib.request
 import _netbridge.link
-_netbridge.link._PATIENCE = 60
+_netbridge.link._LONG_PATIENCE = 60
 urllib.request.urlopen(os.environ['ORIGIN'] + '/json').read()
 print(time.time())
 `);
@@ -468,6 +468,100 @@ for waiting in (3 * link._MAX_UNSENT, 0):
     const { stdout, stderr, calls } = await under([file, FIXTURES]);
     assert.deepEqual([stdout, stderr], ['UNAVAILABLE\nUNAVAILABLE\n', '']);
     assert.deepEqual(calls.map((call) => call.reqBody), ['{"id":"7"}'], 'of the first one nothing is told');
+  });
+
+  describe('under a netbridge that is slow', { concurrency: true }, () => {
+    const started = [];
+    after(() => {
+      for (const { child, collector } of started) {
+        child.kill();
+        collector.close();
+      }
+    });
+
+    /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
+    async function start(options, { size = 1, env } = {}) {
+      const file = write('slow.py', `
+import os, sys, time, urllib.request
+body = b'x' * int(sys.argv[1])
+def call(name):
+    try: response = urllib.request.urlopen(os.environ['ORIGIN'] + '/echo?' + name, body)
+    except OSError as error: return error.reason
+    return response.read() and response.status
+print(call('mocked'), flush=True)
+sys.stdin.readline()
+start = time.monotonic()
+print(call('two'), call('three'), 'late' if time.monotonic() - start > 2 else 'at once', flush=True)
+sys.stdin.readline()
+`);
+      const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
+      const own = { PYTHONPATH: path.join(ROOT, 'dist', 'agents', 'python'), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
+      const child = spawn(python.command, [file, String(size)], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
+      const printed = { stdout: '', stderr: '' };
+      for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text.replaceAll('\r', '')));
+      const ended = new Promise((resolve) => child.on('close', resolve));
+      started.push({ child, collector });
+      let count = 0;
+      return {
+        collector,
+        async line() {
+          const at = count++;
+          return waitFor(() => printed.stdout.split('\n').slice(0, -1)[at], { timeoutMs: 60_000, label: `line ${at} of ${JSON.stringify(printed)}` });
+        },
+        goOn: () => child.stdin.write('\n'),
+        async end() {
+          child.stdin.end('\n');
+          assert.deepEqual([await ended, printed.stderr], [0, '']);
+          assert.deepEqual(collector.told.filter((message) => message.isEarly), [], 'it is told nothing before it has said what it is');
+        },
+        /** How each call ended, of those that the collector knows about. */
+        calls() {
+          const { told } = collector;
+          const last = (id) => told.filter((message) => message.id === id).pop().phase;
+          return told.filter((message) => message.phase === 'start').map(({ id, url }) => `${new URL(url).search.slice(1)} ${last(id)}`);
+        },
+      };
+    }
+
+    it('has its mock rules from the first call on', async () => {
+      const app = await start({ after: 1000 });
+      assert.match(await app.line(), /\(by a rule\)$/);
+      app.goOn();
+      assert.equal(await app.line(), '200 200 at once');
+      await app.end();
+      assert.deepEqual(app.calls(), ['mocked error', 'two end', 'three end']);
+    });
+
+    it('waits for them once, and tells of its calls as soon as it can', async () => {
+      const app = await start();
+      assert.equal(await app.line(), '200');
+      app.goOn();
+      assert.equal(await app.line(), '200 200 at once');
+      setTimeout(app.collector.answer, 500);
+      await app.end();
+      assert.deepEqual(app.calls(), ['mocked end', 'two end', 'three end']);
+    });
+
+    it('ends by itself if there is never an answer', async () => {
+      const app = await start();
+      await app.line();
+      app.goOn();
+      await app.line();
+      await app.end();
+      assert.deepEqual(app.calls(), []);
+    });
+
+    it('is not held up when nobody takes in what it tells', async () => {
+      const app = await start({ after: 1 }, { size: 3_000_000, env: { NETBRIDGE_BODY_LIMIT: '4000000' } });
+      assert.match(await app.line(), /\(by a rule\)$/);
+      app.collector.pause();
+      app.goOn();
+      assert.equal(await app.line(), '200 200 at once');
+      await sleep(2500);
+      app.collector.resume();
+      await app.end();
+      assert.deepEqual(app.calls(), ['mocked error', 'two end', 'three end']);
+    });
   });
 
   it('goes on without netbridge when that is gone, and without its mock rules', async () => {

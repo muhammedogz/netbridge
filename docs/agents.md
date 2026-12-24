@@ -13,7 +13,7 @@ This page is for people who change an agent or write a new one. It says what an 
 
 The app must not notice. An agent never raises an error into the app, never waits long for the collector and never keeps a process alive. When the collector is gone, calls go out as if there were no netbridge.
 
-An agent reports what it sees, as it happens. The collector does everything else: it hides credentials, decodes tokens, decompresses bodies, finds their charset, takes the times, shortens the paths of files and puts each call under its request. So an agent stays small, and all languages get the same.
+An agent reports what it sees, as it happens. The collector does everything else: it hides credentials, decodes tokens, decompresses bodies, finds their charset, reads the messages of gRPC, takes the times, shortens the paths of files and puts each call under its request. So an agent stays small, and all languages get the same.
 
 ## The connection
 
@@ -75,15 +75,16 @@ Every message has these three:
 | `stack` | the lines of the app that led to the call, the innermost first, at most five. Each has the full path of its `file`, the `line` and the `name` of the function. Leave out the client's own code. If no line is the app's, name that of the package that made the call |
 | `parentId` | the `id` of the inbound request the app was handling |
 | `mocked`, `mockAction` | the `id` of the mock rule that applied, and what it did: `response`, `fail` or `delay` |
-| `source` | `inbound` for a request that the app's own server got |
+| `source` | `inbound` for a request that the app's own server got, `grpc` for [a gRPC call](#grpc) |
+| `http2` | `true` if it goes over HTTP/2 and the agent knows that by now |
 
 **`request`**: there is more to the request. `body` has the next piece. `headers` and `url` replace what `start` had.
 
-**`response`**: the status and the headers are in. It has `status`, `statusText` and `headers`. A client that hands out bodies only after it decompressed them sets `decoded` to `true`. All others send bodies as they came over the wire.
+**`response`**: the status and the headers are in. It has `status`, `statusText` and `headers`. A client that hands out bodies only after it decompressed them sets `decoded` to `true`. All others send bodies as they came over the wire. `http2` is `true` if the call went over HTTP/2.
 
 **`body`**: the next piece of the response body, in `body`.
 
-**`end`**: the app has the whole response. `cancelled` is `true` if it stopped reading before the end. The message can also have what `response` and `body` have.
+**`end`**: the app has the whole response. `cancelled` is `true` if it stopped reading before the end. `trailers` has the headers that came after the body, as a list of names and values. The message can also have what `response` and `body` have.
 
 **`error`**: the call failed, with the reason in `error`, for example `ConnectionRefusedError: [Errno 111] Connection refused`.
 
@@ -98,6 +99,34 @@ When the server starts to listen, one more message says on which port, so that t
 ```json
 {"kind":"listen","pid":4711,"port":8000}
 ```
+
+## gRPC
+
+A gRPC call is told like any other. This one has a stream for an answer, and the server sent one message:
+
+```json
+{"id":"4711-2","phase":"start","ts":1798000000000.0,"pid":4711,"source":"grpc","method":"POST","url":"http://shop.test:50051/shop.v1.Shop/ListProducts","headers":[["content-type","application/grpc"]],"responseStream":true,"stack":[{"file":"/app/shop/api.py","line":30,"name":"products"}]}
+{"kind":"types","files":["CgpzaG9wLnByb3RvEgdzaG9wLnYx…"]}
+{"id":"4711-2","phase":"request","ts":1798000000000.4,"body":"CgRzaG9l","type":"shop.v1.ProductRequest"}
+{"id":"4711-2","phase":"response","ts":1798000000020.0,"status":200,"headers":[["x-server","one"]]}
+{"id":"4711-2","phase":"body","ts":1798000000020.3,"body":"CgE3","type":"shop.v1.Product"}
+{"id":"4711-2","phase":"end","ts":1798000000021.0,"grpc":{"code":0},"trailers":[["x-took","3ms"]]}
+```
+
+The `url` is the one the call has over HTTP/2. It starts with `https` if the channel encrypts. Metadata is what `headers` and `trailers` hold, with binary values in base64. An agent adds the header `content-type: application/grpc` when the library doesn't tell of it.
+
+| Field | |
+|---|---|
+| `requestStream`, `responseStream` | in `start`: `true` if that side is a stream of messages. The UI has a list for it |
+| `body` | in `request` and `body`: one whole message as it is on the wire, without the five bytes in front of it. An empty message counts too: send it with an empty `body` |
+| `type` | the full name of the message's type |
+| `grpc` | in `end` and `error`: how the call ended, as its `code` and the `message` of the server |
+
+A call ends with `end` if there was an answer, whatever its code says, and with `error` if there was none: the connection was refused, the message could not be written, or time was up before anything came back.
+
+On the wire the fields of a message have numbers. Their names are in the `.proto` file, and the code that `protoc` generates has that file in it as a `FileDescriptorProto`. Before an agent sends the first message of a type, it sends that file and the ones it imports, each serialized and in base64, in a line with `"kind":"types"`. The collector keeps them as long as the connection lasts, so after a new connection they have to come again. [src/protobuf.ts](../src/protobuf.ts) makes JSON of the messages. Those of a type that no file has get the numbers for names.
+
+A request that a gRPC server of the app got is one with `"source":"inbound"` and `"http2":true`. Its `end` has `grpc` and `trailers` like that of a call.
 
 ## Mock rules
 
@@ -115,4 +144,4 @@ An app can read the list of its calls or change the mock rules through [the HTTP
 
 ## Tests
 
-[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/python.test.mjs](../test/python.test.mjs) runs apps on Python with and without netbridge and compares what they get to see, has every function of the agent fail in turn, and checks how a process ends. An agent for another language needs the same.
+[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs) runs apps on Python with and without netbridge and compares what they get to see, has every function of the agent fail in turn, and checks how a process ends. An agent for another language needs the same.

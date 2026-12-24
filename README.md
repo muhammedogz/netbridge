@@ -19,7 +19,7 @@ npx netbridge -- next dev
 
 Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
-netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node, on [Bun or Deno](#bun-and-deno), or on [Python](#python), where it captures requests, httpx, aiohttp and urllib.
+netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node, on [Bun or Deno](#bun-and-deno), or on [Python](#python), where it captures requests, httpx, aiohttp, urllib and grpcio.
 
 ## Quick start
 
@@ -180,15 +180,16 @@ netbridge captures calls made with:
 - `http.client` and urllib, which also covers urllib3, requests and boto3
 - httpx 0.21 or later, HTTP/2 included, which also covers the OpenAI and Anthropic SDKs
 - aiohttp
+- grpcio 1.32 or later, with threads or asyncio, which also covers the Google Cloud clients. See [HTTP/2 and gRPC](#http2-and-grpc)
 
-It groups the calls of a server under the request they were made for. Django, Flask, FastAPI, Starlette, Quart, Litestar, aiohttp, Tornado and Sanic all work, and so does any other WSGI or ASGI app under uvicorn, gunicorn, hypercorn, waitress, gevent or Werkzeug. netbridge follows a request through `await` and into the threads and thread pools it uses.
+It groups the calls of a server under the request they were made for. Django, Flask, FastAPI, Starlette, Quart, Litestar, aiohttp, Tornado and Sanic all work, and so does any other WSGI or ASGI app under uvicorn, gunicorn, hypercorn, waitress, gevent or Werkzeug. The servers of grpcio work too, those on asyncio from grpcio 1.42 on. netbridge follows a request through `await` and into the threads and thread pools it uses.
 
 A few things don't work, or work differently:
 
 - netbridge gets into Python through `PYTHONPATH`. When npm or a tool on Python such as Pipenv, Hatch or honcho sets that variable for your app, netbridge adds its folder to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `PYTHONPATH="src:$PYTHONPATH"` there.
 - If your app itself reads `PYTHONPATH` from a `.env` file, set it on the command instead: `PYTHONPATH=src netbridge -- python manage.py runserver`. python-dotenv leaves a variable alone that already has a value.
 - `python -I`, `-E` and `-S` keep netbridge out, and so do apps packed with PyInstaller or pex.
-- Calls through C libraries don't show up, such as those of pycurl, curl_cffi and gRPC. Neither do those of niquests and of Tornado's `AsyncHTTPClient`.
+- Calls through C libraries such as pycurl and curl_cffi don't show up. Neither do those of niquests, grpclib and Tornado's `AsyncHTTPClient`.
 - Calls that a process pool or a Celery worker makes stand on their own, without the request that asked for them.
 - `--overlay` doesn't add its bubble to the pages of a Python server.
 - The traceback of a call that failed has a few more lines, from files in a folder named `_netbridge`.
@@ -213,7 +214,7 @@ Calls through Node's `http2` module show up like all others. got and axios make 
 
 gRPC answers with HTTP status 200 even when a call fails, so the list shows the code the call ended with, such as `OK`, `NOT_FOUND` or `UNAVAILABLE`. The detail pane has the server's error message, the metadata, the trailers and the messages as JSON. Where a method streams, you get a list of its messages. `status:not_found` in the filter box finds a code by its name. `status:4xx` finds it too, along with every other code that puts the blame on the request.
 
-On the wire the fields of a message have numbers. Their names are only in your `.proto` files. `@grpc/grpc-js` gives netbridge the message as your code had it, with names, and most of the others are built on that package. nice-grpc, NestJS and the Google Cloud clients are. The names are there too when Next.js or another bundler has put the package into its own files. For a client that isn't built on it, such as Connect with its binary format, you see the numbers:
+On the wire the fields of a message have numbers. Their names are only in your `.proto` files. `@grpc/grpc-js` gives netbridge the message as your code had it, with names, and most of the others are built on that package. nice-grpc, NestJS and the Google Cloud clients are. The names are there too when Next.js or another bundler has put the package into its own files. In Python they come from the code that `protoc` generated, which has your `.proto` files in it. For a client on Node that isn't built on `@grpc/grpc-js`, such as Connect with its binary format, you see the numbers:
 
 ```json
 { "1": "7", "2": "Running shoe", "3": { "1": 4999, "2": "EUR" } }
@@ -223,9 +224,9 @@ The same goes for protobuf that is sent over plain HTTP.
 
 What doesn't work yet:
 
-- [Mock rules](#mocking-backends) don't apply to calls through the `http2` module, gRPC included.
+- [Mock rules](#mocking-backends) don't apply to gRPC calls, or to anything else that goes through Node's `http2` module.
 - netbridge can't [send a gRPC call again](#replay). Copy it as `grpcurl` and run that.
-- On Python, gRPC calls don't show up.
+- On Python, a request to a gRPC server on asyncio shows up without the headers of its response.
 - On Bun 1.2.15 `@grpc/grpc-js` gets no answers, and on Deno 2.6.7 the `http2` module is incomplete. Both are like that without netbridge too. Bun 1.3.14 and Deno 2.7.14 are fine.
 
 ## Tokens
@@ -264,7 +265,7 @@ The first enabled rule that matches wins. A rule looks at the method and the url
 
 Edit the file and the running app follows in about a second. netbridge tells you when a rule has a mistake in it, such as a `status` next to the `url` instead of inside `response`. At the start it stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only. **copy as a mocks file** in the rule list copies them in this format.
 
-Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every call that netbridge captures in Python. On Node, Bun and Deno, calls through undici's own API or the `http2` module are captured but not mocked. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
+Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every HTTP call that netbridge captures in Python. gRPC calls are captured but not mocked, and on Node, Bun and Deno the same goes for calls through undici's own API or the `http2` module. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
 
 ## The bubble (`--overlay`)
 
@@ -467,7 +468,7 @@ A replay goes out over HTTP/2 if the original did. What can differ:
 - Next.js runs Edge middleware and Edge functions in a sandbox. netbridge lists the calls they send, but not the lines they came from, nor the calls that the cache answered. Mock rules don't apply to them, and up to Next.js 14 their bodies are missing.
 - A `fetch` that MSW or nock answers inside your app never gets to netbridge.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
-- [HTTP/2 and gRPC](#http2-and-grpc) calls can't be mocked, and gRPC calls can't be sent again. Of a WebSocket you see the handshake at most, not the messages.
+- [gRPC](#http2-and-grpc) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
 - netbridge can't see processes that run on something other than Node, Bun, Deno or Python, such as curl or a Go server. [Bun and Deno](#bun-and-deno) and [Python](#python) have a few limits of their own.
 

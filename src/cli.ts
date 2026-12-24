@@ -31,6 +31,7 @@ import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
 import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
+import { phpCommand, phpEnv } from './php';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
 import { packageVersion } from './version';
@@ -70,6 +71,7 @@ Examples:
   netbridge -- bin/rails server
   netbridge -- dotnet watch
   netbridge -- ./gradlew bootRun
+  netbridge -- php artisan serve
   netbridge --port 5000 -- node server.js
   netbridge --exclude localhost:4318 -- pnpm dev
 
@@ -268,7 +270,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java or PHP, into every process the command starts. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const settings = {
@@ -298,6 +300,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     BUN_INSPECT_PRELOAD: preload,
     PYTHONPATH: pythonPath(pythonAgent(__dirname), process.env.PYTHONPATH),
     ...rubyEnv(__dirname, process.env),
+    ...phpEnv(__dirname, process.env),
     DOTNET_STARTUP_HOOKS: dotnetHooks(dotnetAgent(__dirname), process.env.DOTNET_STARTUP_HOOKS),
     JAVA_TOOL_OPTIONS: javaOptions(javaAgent(__dirname), process.env.JAVA_TOOL_OPTIONS),
   };
@@ -381,6 +384,8 @@ async function main(): Promise<void> {
   const { preload, env } = captureEnv(options, collector.port, token);
   // For a command that is a script and sets NODE_OPTIONS in there, and for one that runs such scripts.
   keepInChildren(preload);
+  const php = phpCommand(command, __dirname);
+  Object.assign(env, php.env);
   if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
 
   // On stderr: what the command prints may be piped into something else.
@@ -400,8 +405,8 @@ async function main(): Promise<void> {
   const child = shellCommand
     ? spawn(shellCommand, { stdio: 'inherit', env, shell: true })
     : program
-      ? spawn(program, command.slice(1), { stdio: 'inherit', env })
-      : spawn(command.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
+      ? spawn(program, php.command.slice(1), { stdio: 'inherit', env })
+      : spawn(php.command.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
 
   child.on('error', (err) => {
     say(`[netbridge] failed to start "${shellCommand ?? command[0]}": ${err.message}`);

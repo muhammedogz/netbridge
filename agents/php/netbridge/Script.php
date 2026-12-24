@@ -1,0 +1,302 @@
+<?php
+namespace _NetBridge;
+
+/**
+ * The main script, which no `include` of ours leads to. PHP opens it by itself,
+ * and there are two ways to give it other code:
+ *
+ * - `php -S` opens it after the auto_prepend_file. For that one time this class
+ *   takes the place of the wrapper that PHP opens files with.
+ * - `php script.php` and php-fpm have it open already, but have read nothing.
+ *   So we move to its end, and to PHP it is empty. Then the auto_append_file is
+ *   opened, in the way described above, and that is the script. It runs just
+ *   like it would have before: by its name, at the top of the stack.
+ */
+final class Script
+{
+    /** What to include where neither of them works. The stack has one more line then. */
+    public static string $path = '';
+    /** The file, and its code, until PHP has read it. */
+    private static string $file = '';
+    private static ?string $code = null;
+    /** More seconds than any file is old. */
+    private const AGE = '2000000000';
+    /** What the setting for that was. */
+    private static ?string $age = null;
+
+    /** @var resource|null */
+    public $context;
+    private string $text = '';
+    private int $at = 0;
+    /** @var resource|null what the app gets if it opens a file and not PHP a script */
+    private $real;
+
+    /** Returns true if the caller is to include $path. */
+    public static function take(): bool
+    {
+        return Agent::$isOn && Agent::quiet(static function () {
+            $first = \get_included_files()[0] ?? '';
+            // What comes from stdin has no file, and then the first one is ours.
+            $isOpen = $first !== '' && \dirname($first) !== \dirname(__DIR__);
+            if (\PHP_SAPI === 'cli-server' || (!$isOpen && \PHP_SAPI !== 'cli')) {
+                self::holdCache() && self::cover();
+                return false;
+            }
+            $code = \is_file($first) ? Rewriter::file($first, true) : null;
+            if ($code === null) {
+                return false;
+            }
+            self::$file = $first;
+            // The auto_append_file of the app has to run after the script, and only if that gets to its end.
+            $canSkip = \PHP_VERSION_ID < 80600 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === '';
+            // Of an empty script opcache must not keep anything either.
+            if ($canSkip && self::holdCache() && self::skipToEnd($first)) {
+                self::$code = $code;
+                self::cover();
+                return false;
+            }
+            self::$path = Source::ready($first, $code);
+            return true;
+        }, false);
+    }
+
+    /** The router script that router.php stands in for. */
+    public static function router(): string
+    {
+        $file = (string) \getenv('NETBRIDGE_PHP_ROUTER');
+        return Agent::$isOn ? Source::path($file, '', false) : $file;
+    }
+
+    private static function cover(): void
+    {
+        \stream_wrapper_unregister('file') && \stream_wrapper_register('file', self::class);
+    }
+
+    private static function uncover(): void
+    {
+        Agent::quiet(static fn () => \stream_wrapper_restore('file'));
+    }
+
+    /**
+     * Have opcache keep nothing of what it compiles next. It knows the script by
+     * its real path, and would hand our code to whoever asks for it, with a
+     * cache on disk also without netbridge. So to opcache every file is too new
+     * to be kept, until the script includes one.
+     */
+    private static function holdCache(): bool
+    {
+        $setting = \PHP_SAPI === 'cli' ? 'opcache.enable_cli' : 'opcache.enable';
+        if (!\function_exists('opcache_get_status') || !\filter_var(\ini_get($setting), \FILTER_VALIDATE_BOOL)) {
+            return true;
+        }
+        if (\PHP_SAPI !== 'cli' && (string) \ini_get('opcache.file_cache') === '') {
+            $age = \ini_get('opcache.file_update_protection');
+            if (\ini_set('opcache.file_update_protection', self::AGE) !== false && \ini_get('opcache.file_update_protection') === self::AGE) {
+                self::$age = $age;
+                return true;
+            }
+        }
+        \ini_set('opcache.enable', '0');
+        return !\filter_var(\ini_get('opcache.enable'), \FILTER_VALIDATE_BOOL);
+    }
+
+    /** The script has been compiled: opcache may go on. */
+    public static function releaseCache(): void
+    {
+        if (self::$age !== null) {
+            \ini_set('opcache.file_update_protection', self::$age);
+            self::$age = null;
+        }
+    }
+
+    /** Move the file that PHP has open to its end. The number for it is another one, but the position is the same. */
+    private static function skipToEnd(string $file): bool
+    {
+        $folder = \is_dir('/proc/self/fd') ? '/proc/self/fd' : '/dev/fd';
+        $wanted = \stat($file);
+        $found = [];
+        foreach (\scandir($folder) ?: [] as $number) {
+            if (!\ctype_digit($number) || $number < 3) {
+                continue;
+            }
+            $stream = \fopen("php://fd/$number", 'r');
+            $is = $stream ? \fstat($stream) : false;
+            if ($is && $is['ino'] === $wanted['ino'] && $is['dev'] === $wanted['dev']) {
+                $found[] = $stream;
+            }
+        }
+        // With more than one there is no telling which it is.
+        return \count($found) === 1 && \ftell($found[0]) === 0 && $wanted['size'] > 0 && \fseek($found[0], 0, \SEEK_END) === 0;
+    }
+
+    public static function isWaiting(): bool
+    {
+        if (self::$code === null) {
+            return false;
+        }
+        self::uncover();
+        self::$path = Source::ready(self::$file, self::$code);
+        self::$code = null;
+        return true;
+    }
+
+    // From here on it is what PHP asks a wrapper for files. Whatever comes first ends that.
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+    {
+        self::uncover();
+        [$file, $code] = Agent::quiet(static function () use ($path) {
+            if (self::$code !== null) {
+                return \basename($path) === 'append.php' && \dirname($path) === \dirname(__DIR__) ? [self::$file, self::$code] : null;
+            }
+            $file = \realpath($path);
+            if ($file === \dirname(__DIR__) . \DIRECTORY_SEPARATOR . 'router.php') {
+                $file = \realpath((string) \getenv('NETBRIDGE_PHP_ROUTER'));
+                // This one can't stay as it is.
+                return [$file, Rewriter::file($file, true) ?? \file_get_contents($file)];
+            }
+            return $file === false ? null : [$file, Rewriter::file($file, true)];
+        }) ?? [null, null];
+        if ($code !== null) {
+            self::$code = null;
+            $this->text = $code;
+            $opened = $file;
+            return true;
+        }
+        $this->real = $this->context ? \fopen($path, $mode, false, $this->context) : \fopen($path, $mode);
+        if ($this->real && $file !== null) {
+            $opened = $file;
+        }
+        return (bool) $this->real;
+    }
+
+    public function stream_read(int $count): string|false
+    {
+        if ($this->real) {
+            return \fread($this->real, $count);
+        }
+        $part = \substr($this->text, $this->at, $count);
+        $this->at += \strlen($part);
+        return $part;
+    }
+
+    public function stream_eof(): bool
+    {
+        return $this->real ? \feof($this->real) : $this->at >= \strlen($this->text);
+    }
+
+    public function stream_stat(): array|false
+    {
+        return $this->real ? \fstat($this->real) : Source::stat(\strlen($this->text));
+    }
+
+    public function stream_write(string $data): int
+    {
+        return (int) \fwrite($this->real, $data);
+    }
+
+    public function stream_seek(int $offset, int $whence): bool
+    {
+        return $this->real && \fseek($this->real, $offset, $whence) === 0;
+    }
+
+    public function stream_tell(): int
+    {
+        return $this->real ? (int) \ftell($this->real) : $this->at;
+    }
+
+    public function stream_flush(): bool
+    {
+        return $this->real && \fflush($this->real);
+    }
+
+    public function stream_lock(int $operation): bool
+    {
+        return $this->real && \flock($this->real, $operation);
+    }
+
+    public function stream_truncate(int $size): bool
+    {
+        return $this->real && \ftruncate($this->real, $size);
+    }
+
+    /** @return resource|false */
+    public function stream_cast(int $as)
+    {
+        return $this->real ?: false;
+    }
+
+    public function stream_set_option(int $option, int $one, ?int $two): bool
+    {
+        return false;
+    }
+
+    /** @var resource|null */
+    private $folder;
+
+    public function dir_opendir(string $path, int $options): bool
+    {
+        self::uncover();
+        $this->folder = \opendir($path) ?: null;
+        return $this->folder !== null;
+    }
+
+    public function dir_readdir(): string|false
+    {
+        return \readdir($this->folder);
+    }
+
+    public function dir_rewinddir(): bool
+    {
+        \rewinddir($this->folder);
+        return true;
+    }
+
+    public function dir_closedir(): bool
+    {
+        \closedir($this->folder);
+        return true;
+    }
+
+    public function mkdir(string $path, int $mode, int $options): bool
+    {
+        self::uncover();
+        return \mkdir($path, $mode, (bool) ($options & \STREAM_MKDIR_RECURSIVE));
+    }
+
+    public function rmdir(string $path, int $options): bool
+    {
+        self::uncover();
+        return \rmdir($path);
+    }
+
+    public function rename(string $from, string $to): bool
+    {
+        self::uncover();
+        return \rename($from, $to);
+    }
+
+    public function unlink(string $path): bool
+    {
+        self::uncover();
+        return \unlink($path);
+    }
+
+    public function stream_metadata(string $path, int $option, mixed $value): bool
+    {
+        self::uncover();
+        return match ($option) {
+            \STREAM_META_TOUCH => \touch($path, ...$value),
+            \STREAM_META_OWNER, \STREAM_META_OWNER_NAME => \chown($path, $value),
+            \STREAM_META_GROUP, \STREAM_META_GROUP_NAME => \chgrp($path, $value),
+            \STREAM_META_ACCESS => \chmod($path, $value),
+            default => false,
+        };
+    }
+
+    public function url_stat(string $path, int $flags): array|false
+    {
+        self::uncover();
+        return $flags & \STREAM_URL_STAT_QUIET && !\file_exists($path) ? false : ($flags & \STREAM_URL_STAT_LINK ? \lstat($path) : \stat($path));
+    }
+}

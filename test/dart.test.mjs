@@ -95,13 +95,15 @@ describe('the command of an app on Flutter', () => {
 });
 
 it('reads the stack traces of Dart', () => {
+  // On Windows a url without the letter of a drive names no file.
+  const root = windows ? 'file:///C:' : 'file://';
   const trace = [
-    '#0      _Client._open (file:///x/dist/agents/dart/netbridge.dart:1:2)',
+    `#0      _Client._open (${root}/x/dist/agents/dart/netbridge.dart:1:2)`,
     '#1      IOClient.send (package:http/src/io_client.dart:117:38)',
     '<asynchronous suspension>',
-    '#2      Shop.load.<anonymous closure> (file:///app/lib/shop.dart:12:5)',
+    `#2      Shop.load.<anonymous closure> (${root}/app/lib/shop.dart:12:5)`,
     '#3      _rootRun (dart:async/zone.dart:1399:13)',
-    '#4      main (file:///app/bin/main.dart:3)',
+    `#4      main (${root}/app/bin/main.dart:3)`,
   ].join('\n');
   const lines = new DartStack(os.tmpdir()).lines(trace);
   assert.deepEqual(lines.map(({ line, name }) => [line, name]), [[12, 'Shop.load'], [3, 'main']]);

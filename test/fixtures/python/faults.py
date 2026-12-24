@@ -7,6 +7,7 @@ import _socket
 import _thread
 import faulthandler
 import importlib
+import os
 import sys
 import time
 import types
@@ -84,11 +85,24 @@ def guarded(function):
     return cells['function'].cell_contents if 'otherwise' in cells else function
 
 
+def native_threads():
+    """The names of all threads, also of those that aren't Python's, such as gRPC's."""
+    names = []
+    for thread in os.listdir('/proc/self/task') if os.path.isdir('/proc/self/task') else ():
+        try:
+            with open('/proc/self/task/%s/comm' % thread) as file:
+                names.append(file.read().strip())
+        except OSError:
+            pass  # it has ended
+    return names
+
+
 def more_on(case, begun):
     """For whoever has to find out why: how soon it went wrong, and whether it always does."""
     took = (time.monotonic() - begun) * 1000
+    native = native_threads()
     right = sum(cases.seen_in(case) == expected[case] for _ in range(5))
-    return 'after %d ms with %d threads, then right %d times out of 5' % (took, _thread._count(), right)
+    return 'after %d ms with %d threads and %s, then right %d times out of 5' % (took, _thread._count(), native, right)
 
 
 hits = 0

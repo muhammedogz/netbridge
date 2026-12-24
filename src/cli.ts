@@ -23,7 +23,8 @@ import { keepInChildren } from './children';
 import { startCollector } from './collector';
 import { parseAllowedHosts } from './collector/guard';
 import { MockStore } from './collector/mocks';
-import { pathForCommand } from './front';
+import { curlAgent, preloading } from './curl';
+import { find, findCurl, pathForCommand, withCurl } from './front';
 import { isPreload, preloadPath } from './handover';
 import { detectProject, runInit, runScriptCommand } from './init';
 import { BODY_LIMIT, parseBytes } from './limits';
@@ -268,11 +269,14 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. And what `curl` in its scripts needs. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
+  const given = withLocalBins(process.env);
+  const curl = given.PATH && findCurl(given.PATH);
+  const library = curl ? curlAgent(curl, given) : undefined;
   const settings = {
-    ...withLocalBins(process.env),
+    ...given,
     NETBRIDGE_PORT: String(port),
     NETBRIDGE_TOKEN: token,
     // The files a call was made from are shown as seen from here.
@@ -280,6 +284,9 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     // Undefined takes out what a netbridge has set that this one runs under.
     NETBRIDGE_MOCKS_FILE: options.mocksFile,
     NETBRIDGE_OVERLAY: options.overlay ? '1' : undefined,
+    // For curl.sh: the program that the library was tried with, and the library.
+    NETBRIDGE_CURL: library && curl,
+    NETBRIDGE_CURL_LIBRARY: library,
     // In bytes, so that agents need not know of units.
     NETBRIDGE_BODY_LIMIT: String(BODY_LIMIT),
     // That variable takes one file, so ours loads the one that was in there. One
@@ -382,6 +389,11 @@ async function main(): Promise<void> {
   // For a command that is a script and sets NODE_OPTIONS in there, and for one that runs such scripts.
   keepInChildren(preload);
   if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
+  if (env.PATH && env.NETBRIDGE_CURL_LIBRARY) env.PATH = withCurl(env.PATH);
+  // A program in C or C++ gets the library from here, but nothing that it starts.
+  const native = shellCommand ? undefined : command[0].includes('/') ? command[0] : find(command[0], env.PATH ?? '');
+  const library = native && curlAgent(native, env);
+  if (library) env.LD_PRELOAD = preloading(library, env.LD_PRELOAD);
 
   // On stderr: what the command prints may be piped into something else.
   if (shellCommand) say(`\n  running: ${shellCommand}`);

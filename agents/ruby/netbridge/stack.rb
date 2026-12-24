@@ -9,7 +9,7 @@ module Stack
   # Gems have their name and version in the path, or a part of the commit if they come from Git.
   GEM = %r{/gems/([^/]+)-(?:\d[^/]*|\h{7,40})/}.freeze
   # Gems that send what others ask them to.
-  CLIENTS = /\A(?:net-(?:http|protocol)|faraday|httparty|rest-client|http|httpx|httpclient|excon|typhoeus|ethon|async|io-|protocol-|connection_pool|retriable|multipart-post|aws-|grpc\z|concurrent-ruby|down\z|openssl|resolv|timeout)/.freeze
+  CLIENTS = /\A(?:net-(?:http|protocol)|faraday|httparty|rest-client|http|httpx|httpclient|excon|typhoeus|ethon|async|io-|protocol-|connection_pool|retriable|multipart-post|aws-|grpc\z|gapic-|google-protobuf|concurrent-ruby|down\z|openssl|resolv|timeout)/.freeze
   # What comes with Ruby.
   _netbridge_require('rbconfig') unless defined?(::RbConfig)
   RUBY = %w[rubylibprefix bindir].map { |name| "#{RbConfig::CONFIG[name]}/".freeze }.freeze

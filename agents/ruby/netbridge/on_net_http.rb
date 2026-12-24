@@ -122,11 +122,6 @@ module NetHttp
       raise net_of(io)::ReadTimeout.new(io.io) if limit && delay > limit
     end
 
-    # Why the app doesn't get what it asked for. Nil if Ruby throws a timeout, which is no error yet.
-    def reason
-      Thread.current.status == 'aborting' ? 'the thread was stopped' : $!
-    end
-
     # Up to Ruby 2.7 there is a warning if one doesn't exist.
     def variable(object, name)
       object.instance_variable_get(name) if object.instance_variable_defined?(name)
@@ -213,7 +208,7 @@ module NetHttp
           @_netbridge_connected = [began, AGENT.now]
           result
         ensure
-          AGENT.quiet { NetHttp.not_connected(self, block, began, NetHttp.reason) } if began && !connected
+          AGENT.quiet { NetHttp.not_connected(self, block, began, AGENT.reason) } if began && !connected
         end
         private :do_start
 
@@ -227,7 +222,7 @@ module NetHttp
           AGENT.quiet { NetHttp.follow(@socket, exchange) }
           result
         ensure
-          exchange.failed(NetHttp.reason) if exchange && !ready
+          exchange.failed(AGENT.reason) if exchange && !ready
         end
         private :begin_transport
       end
@@ -257,7 +252,7 @@ module NetHttp
           result
         ensure
           if exchange && !written
-            $!.is_a?(Errno::EPIPE) ? exchange.interrupted($!) : exchange.failed(NetHttp.reason)
+            $!.is_a?(Errno::EPIPE) ? exchange.interrupted($!) : exchange.failed(AGENT.reason)
           end
         end
         private :write0
@@ -278,7 +273,7 @@ module NetHttp
           result
         ensure
           if exchange && !filled
-            $!.is_a?(EOFError) ? exchange.cut_off($!) : exchange.failed(NetHttp.reason)
+            $!.is_a?(EOFError) ? exchange.cut_off($!) : exchange.failed(AGENT.reason)
           end
         end
         private :rbuf_fill

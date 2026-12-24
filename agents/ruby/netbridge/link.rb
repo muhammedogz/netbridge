@@ -79,6 +79,15 @@ class Link
       current.flush unless Thread.current[:netbridge_together]
     end
 
+    # Tell it what a type of protobuf messages looks like, and those in it, unless it knows.
+    def describe(type)
+      types = current.types
+      return if types.key?(type.name)
+      file, names = Protos.file(type, types)
+      # Another thread may send such a message, too. So it is not known before the collector has heard of it.
+      types.merge!(names) if current.tell({ kind: 'types', files: [[file].pack('m0')] })
+    end
+
     # What the block tells goes out in one piece. That takes less time than one message after the other.
     def together
       this = Thread.current
@@ -127,7 +136,8 @@ class Link
     end
   end
 
-  attr_reader :pid
+  # `types`: the names of those that the collector knows.
+  attr_reader :pid, :types
 
   def initialize
     @pid = Process.pid
@@ -140,6 +150,7 @@ class Link
     @file = nil
     # Whether the first list of rules has come. Only the collector sends one, and nobody else is told anything.
     @known = false
+    @types = {}
     # The app doesn't wait for the collector any longer than until then.
     @wait_until = 0.0
     @retry = RETRY
@@ -153,7 +164,7 @@ class Link
     @over = false
   end
 
-  # Put a message into the queue, unless that is one too many.
+  # Put a message into the queue, unless that is one too many. Then it returns nil.
   def tell(message)
     return if @over || @waiting > 2 * MAX_UNSENT
     if @waiting > MAX_UNSENT
@@ -294,6 +305,7 @@ class Link
   end
 
   def discard
+    @types = {}
     @queue.clear
     @unsent = ''.b
     @waiting = 0
@@ -399,7 +411,9 @@ class Link
     return true if WINDOWS || file_of(@socket) == @file
     @socket.autoclose = false unless @socket.closed?
     @socket = nil
-    @known = false # the next connection gets a list of its own
+    # The next connection gets a list of its own, and has to hear of the types.
+    @known = false
+    @types = {}
     false
   end
 

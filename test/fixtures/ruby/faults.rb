@@ -18,14 +18,25 @@ end
 
 # The app's own way leads through these. They pass on what they are given, and leave all else to others.
 IN_THE_WAY = [
-  /^\.(quiet|look|now|trouble)$/, # which guard the others
+  /^\.(quiet|look|now|reason|trouble)$/, # which guard the others
   /^Context\./,
   /^(StandIn|NetHttp::(Through|PutOff)|Inbound::(App|Body))#/,
   /^Inbound\.handle$/,
   /^Exchange#(over\?|diverted\?|rule)$/,
-  /^NetHttp\.(divert|hold_back|reason|variable)$/,
+  /^NetHttp\.(refuse|hold_back|variable)$/,
+  /^Grpc::(Rpc#streams|Served#(interrupted|cancelled|closed))$/,
   /^Mocks\.delay$/,
 ].freeze
+
+# Which cases a method can have nothing to do with, or too little for the time that they take.
+def others(shown)
+  case shown
+  when /^(NetHttp|Servers|StandIn|Wire|Mocks)\b/ then /^grpc/
+  when /^(Grpc|Protos)\b/ then /^(?!grpc|get_response)/
+  when /^Call\b/ then /^$/
+  else /^grpc_half_way$/
+  end
+end
 
 class Fault < StandardError
 end
@@ -87,7 +98,7 @@ tried = 0
 jobs.each_slice(parts).map { |some| some[part] }.compact.each do |owner, name, shown, is_busy|
   start_over(is_busy)
   $hits = 0
-  seen = without(owner, name) { names.map { |one| [one, seen_in(one)] }.to_h }
+  seen = without(owner, name) { names.grep_v(others(shown)).map { |one| [one, seen_in(one)] }.to_h }
   tried += 1
   idle << shown if $hits.zero?
   seen[:get_response] = seen_in(:get_response) if seen[:get_response] == expected[:get_response] # once more, with nothing broken

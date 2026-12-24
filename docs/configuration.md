@@ -1,23 +1,38 @@
 # Configuration, security and limits
 
-## Flags and variables
+## What it runs
+
+```bash
+netbridge                    # the dev command of the project in this folder
+netbridge dev                # a script of package.json
+netbridge next dev -p 3001   # any command
+netbridge "npm run api & npm run web"   # a line for the shell, in quotes
+```
+
+Without a command netbridge looks for a `dev` or `start` script in package.json, `bin/dev`, `bin/rails`, `manage.py`, Spring Boot or a Gradle application, an ASP.NET Core project, Flutter, and `bin/server.dart`. If there are several, it asks which one.
+
+## Flags
+
+Flags of netbridge go before the command, those of the command after it.
+
+
+- `--open`, `-o` opens the UI in your browser. `BROWSER` names another program for that.
+- `--port <n>`, `-p` picks the UI port. A busy port moves to the next free one; `0` takes any free one.
+- `--hide <pattern>` opens the UI with matching requests hidden, and is repeatable (see [Filtering](ui.md#filtering)).
+- `--mocks <file>` loads and saves mock rules (see [Mocking backends](mocks.md)).
+- `--overlay` adds the in-page bubble (see [The bubble](ui.md#the-bubble---overlay)).
+- `--keep-open` keeps the UI up after the command ends, until Ctrl+C. In a terminal that happens by itself for a script that made calls. `--no-keep-open` turns that off.
+- `--version` prints the installed version. The UI header and the start banner show it too.
+
+## Variables
 
 | Env var | Default | Meaning |
 |---|---|---|
 | `NETBRIDGE_BODY_LIMIT` | `256KB` | how much to keep of each request and response body, at most `32MB`. Takes a unit (`512KB`, `2MB`) or plain bytes |
 | `NETBRIDGE_BUFFER_LIMIT` | `256MB` | total body and header size kept (collector and UI) before the oldest requests are dropped |
 | `NETBRIDGE_REDACT` | `1` | redact sensitive header values |
-| `NETBRIDGE_QUIET` | `0` | `1` suppresses the line each captured process prints in a terminal |
+| `NETBRIDGE_QUIET` | `0` | `1` leaves out what netbridge prints in a terminal after its start: the first call, and what became of the calls at the end |
 | `NETBRIDGE_ALLOWED_HOSTS` | | extra host names the UI may be opened under, comma-separated, for remote dev proxies (Codespaces, Gitpod). `localhost`, `127.0.0.1` and `[::1]` always work |
-
-CLI flags:
-
-- `--port <n>` picks the UI port. A busy port moves to the next free one; `0` takes any free one.
-- `--exclude <pattern>` opens the UI with matching requests hidden, and is repeatable (see [Filtering](ui.md#filtering)).
-- `--mocks <file>` loads and saves mock rules (see [Mocking backends](mocks.md)).
-- `--overlay` adds the in-page bubble (see [The bubble](ui.md#the-bubble---overlay)).
-- `--keep-open` keeps the UI up after the command ends, until Ctrl+C. It's meant for scripts and test runs.
-- `--version` prints the installed version. The UI header and the start banner show it too.
 
 ## Security and privacy
 

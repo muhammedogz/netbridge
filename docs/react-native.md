@@ -18,6 +18,8 @@ This works from React Native 0.76 and Expo SDK 52 on. You don't add a package or
 | React Native without Expo | `npx netbridge react-native start` |
 | A backend of your own | `npx netbridge <the command that starts it>` |
 
+Without Expo, start the dev server first and then run `npx react-native run-android` or `run-ios` in another terminal. They use the server that is already there.
+
 netbridge captures calls made with `fetch`, `XMLHttpRequest`, `expo/fetch` and axios. TanStack Query, Apollo Client and most other libraries use one of these, so you see their calls as well.
 
 ## The backend of your app

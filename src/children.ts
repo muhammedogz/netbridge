@@ -1,15 +1,17 @@
 /**
  * Keeps netbridge in what this process starts. Node loads it by an option in
- * NODE_OPTIONS, and Python by a folder in PYTHONPATH. So a script that gives
- * the variable a value of its own leaves it out: `NODE_OPTIONS=--inspect next
- * dev`. What runs such a script is mostly on Node itself (npm, pnpm, Yarn,
- * cross-env). netbridge is in there, and adds what is missing to the new value.
+ * NODE_OPTIONS, Python by a folder in PYTHONPATH and Ruby by an option in
+ * RUBYOPT. So a script that gives the variable a value of its own leaves it
+ * out: `NODE_OPTIONS=--inspect next dev`. What runs such a script is mostly on
+ * Node itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and adds what
+ * is missing to the new value.
  */
 import * as childProcess from 'child_process';
 import { delimiter, dirname, win32 } from 'path';
 import { isPreload } from './handover';
 import { hasAgent, pythonAgent } from './python';
 import { quoteNodeOption, takeRequires } from './quote';
+import { hasRubyAgent, rubyAgent } from './ruby';
 
 /** What ChildProcess.spawn() gets: Node has worked out the shell and the variables by then. */
 interface Start {
@@ -28,7 +30,7 @@ const BEFORE_COMMAND = /^(?:\w+=|(?:env|exec|export|command|time|if|elif|then|el
 
 /** A variable that loads netbridge into the programs that get it. */
 interface Loader {
-  name: 'NODE_OPTIONS' | 'PYTHONPATH';
+  name: 'NODE_OPTIONS' | 'PYTHONPATH' | 'RUBYOPT' | 'RUBYLIB';
   /** What does so at the front of any value. */
   front: string;
   /** A value with netbridge in it. It stays as it is if there is one already, of any version. */
@@ -39,6 +41,8 @@ interface Loader {
 const PATHS = {
   NODE_OPTIONS: String.raw`[\\/]eyJ[\w-]+[\\/]+\.\.[\\/]+preload\.js`,
   PYTHONPATH: String.raw`[\\/]dist[\\/]+agents[\\/]+python\b`,
+  RUBYOPT: String.raw`[\\/]dist[\\/]+agents[\\/]+ruby\b`,
+  RUBYLIB: String.raw`[\\/]dist[\\/]+agents[\\/]+ruby\b`,
 };
 
 /**
@@ -92,7 +96,7 @@ function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined
 }
 
 /**
- * Have the children of this process load `preload`, or the agent for Python.
+ * Have the children of this process load `preload`, or the agent for Python or Ruby.
  * Not the ones of spawnSync() and the like, which go another way.
  */
 export function keepInChildren(preload: string): void {
@@ -107,6 +111,9 @@ export function keepInChildren(preload: string): void {
     },
     { name: 'PYTHONPATH', front: folder, add: (value) => (hasAgent(value) ? value : folder + value) },
   ];
+  for (const { name, front } of rubyAgent(dirname(preload))) {
+    loaders.push({ name, front, add: (value) => (hasRubyAgent(name, value) ? value : front + value) });
+  }
   const proto = childProcess.ChildProcess.prototype as unknown as { spawnargs: string[]; spawn(start: Start): unknown };
   const { spawn } = proto;
   proto.spawn = function (start) {

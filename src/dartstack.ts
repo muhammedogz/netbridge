@@ -11,7 +11,7 @@ const FRAME = /^#\d+\s+(.*) \(((?:package|file):.*?)(?::(\d+))?(?::\d+)?\)$/;
 const CLIENTS = new Set(['http', 'dio', 'http_parser', 'retry', 'http_retry', 'chopper', 'retrofit', 'cronet_http', 'cupertino_http', 'stream_transform', 'async', 'stack_trace']);
 /** Where Dart keeps the packages that it downloads. */
 const CACHE = /[\\/](?:\.pub-cache|Pub[\\/]Cache)[\\/]|[\\/]hosted[\\/]pub\.(?:dev|flutter-io\.cn|dartlang\.org)[\\/]/i;
-const AGENT = /[\\/]agents[\\/]+dart[\\/]/;
+const AGENT = /[\\/]agents[\\/]+dart[\\/]|[\\/]netbridge-dart-\w+[\\/]/;
 
 /** The folder of each package's code, from the nearest package_config.json. */
 function packagesOf(folder: string): Map<string, string> {

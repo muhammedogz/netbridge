@@ -206,6 +206,10 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
     // Tomcat goes another way to its handler if the next request is there already.
     for (const one of [plain, run]) one.stderr = one.stderr.replace(/^\tat org\.apache\.coyote\.AbstractProcessorLight\..*\n/gm, '');
+    // On Windows Java's own client doesn't always take the drop of a connection well, with netbridge or without.
+    if (process.platform === 'win32' && [plain, run].some((one) => /^urlDropped SocketException/m.test(one.stdout))) {
+      for (const one of [plain, run]) one.stdout = one.stdout.replace(/^urlDropped .*\n/m, '');
+    }
     assert.deepEqual(run, plain);
     assert.equal(plain.ended, 'exit code 0');
     return { calls, seen: Object.fromEntries(plain.stdout.trim().split('\n').map((line) => [line.split(' ')[0], line.slice(line.indexOf(' ') + 1)])) };

@@ -5,7 +5,7 @@ in here, and what works with asyncio in on_grpc_aio.
 import re
 import sys
 from copy import copy
-from functools import partial, wraps
+from functools import wraps
 
 from . import link, quiet
 from .calls import Call, app_lines, base64, text
@@ -15,7 +15,7 @@ from .inbound import begin, is_handled
 #: Where channels and methods keep what there is to know of them.
 NAME = '_netbridge'
 _HEADERS = (('content-type', 'application/grpc'),)
-#: How a call ends that the app gave up, or for which there was no time or no connection. For these grpcio needs no answer.
+#: How a call ends that the app gave up, or for which there was no time or no connection. A server can say the same, and grpcio doesn't tell which it was.
 _WITHOUT_ANSWER = frozenset((1, 4, 14))
 OK, UNKNOWN, INTERNAL = 0, 2, 13
 
@@ -93,9 +93,11 @@ class Rpc(Call):
             self.tell('response', {'status': 200, 'headers': pairs_of(metadata)})
 
     @quiet
-    def ended(self, code, details, trailers, cancelled=False):
+    def ended(self, code, details, trailers, reason, cancelled=False):
+        """`reason`: the debug_error_string. grpcio has none for the errors that it finds itself, such as a message that can't be written."""
         message = outcome(code, details, trailers)
-        if self.is_answered or message['trailers'] or message['grpc']['code'] not in _WITHOUT_ANSWER:
+        code = message['grpc']['code']
+        if self.is_answered or message['trailers'] or code == OK or reason and code not in _WITHOUT_ANSWER:
             if cancelled:
                 message['cancelled'] = True
             self.finish('end', message)
@@ -130,9 +132,13 @@ class _Reader(object):
         self.new = []
 
     def __call__(self, data):
-        message = data if self.read is None else self.read(data)
-        self.new.append((message, data))
-        return message
+        message = None
+        try:
+            message = data if self.read is None else self.read(data)
+            return message
+        finally:
+            # Also if the app can't read it. Then it is worth a look.
+            self.new.append((message, data))
 
     @quiet
     def look_at(self, state):
@@ -143,19 +149,28 @@ class _Reader(object):
         for message, data in new:
             self.rpc.received(message, data)
         if state.code is not None:
-            self.rpc.ended(state.code, state.details, state.trailing_metadata, state.cancelled)
+            self.rpc.ended(state.code, state.details, state.trailing_metadata, state.debug_error_string, state.cancelled)
 
-    def call_back(self, callback):
-        """What the app wants done at the end of the call is done in a thread that may have been started for another one."""
+
+class _Callback(object):
+    """What the app wants done at the end of a call. That is done in a thread which may have been started for another one."""
+
+    def __init__(self, callback, rpc):
+        self.callback = callback
+        self.rpc = rpc
+
+    def __getattr__(self, name):
+        return getattr(self.callback, name)
+
+    def __call__(self):
         with during(self.rpc.parent, self.rpc.lines):
-            return callback()
+            return self.callback()
 
 
 @quiet
 def _watch(method, metadata, *streams):
     """The method for one call, with what reads and writes its messages replaced."""
-    url = method.__dict__.get(NAME) or url_of(method._channel.target(), False, method._method)
-    rpc = Rpc(url, metadata, *streams)
+    rpc = Rpc(method.__dict__[NAME], metadata, *streams)
     watched = copy(method)
     watched._request_serializer = Writer(rpc, method._request_serializer)
     watched._response_deserializer = _Reader(rpc, method._response_deserializer)
@@ -189,17 +204,17 @@ def _patch_method(owner, name, *streams):
     setattr(owner, name, patched)
 
 
-def _note_security(channel_class):
-    """Only a new channel is told whether it has to encrypt."""
+def _note_target(channel_class):
+    """Where a channel goes to, and whether it encrypts. To ask a closed one ends the process in old versions of grpcio."""
     init = channel_class.__init__
 
     @quiet
-    def note(channel, credentials):
-        channel.__dict__[NAME] = credentials is not None
+    def note(channel, target, credentials):
+        channel.__dict__[NAME] = target, credentials is not None
 
     @wraps(init)
     def patched_init(self, target, options, credentials, *args, **kwargs):
-        note(self, credentials)
+        note(self, target, credentials)
         init(self, target, options, credentials, *args, **kwargs)
     channel_class.__init__ = patched_init
 
@@ -209,8 +224,7 @@ def _note_url(channel_class, name):
 
     @quiet
     def note(channel, method):
-        target = getattr(method, '_target', None) or channel._channel.target()
-        method.__dict__[NAME] = url_of(target, channel.__dict__.get(NAME), method._method)
+        method.__dict__[NAME] = url_of(*channel.__dict__[NAME], method._method)
 
     @wraps(create)
     def patched(self, *args, **kwargs):
@@ -245,7 +259,7 @@ def _calls(module):
     def look(reader, state, callbacks):
         if isinstance(reader, _Reader):
             reader.look_at(state)
-            return [partial(reader.call_back, callback) for callback in callbacks]
+            return [_Callback(callback, reader.rpc) for callback in callbacks]
 
     @wraps(handle_event)
     def patched_handle_event(event, state, response_deserializer):
@@ -253,7 +267,7 @@ def _calls(module):
         return look(response_deserializer, state, callbacks) or callbacks
     module._handle_event = patched_handle_event
 
-    _note_security(module.Channel)
+    _note_target(module.Channel)
     for name in ('unary_unary', 'unary_stream', 'stream_unary', 'stream_stream'):
         _note_url(module.Channel, name)
     for owner, streams in (
@@ -295,14 +309,25 @@ class Served(object):
         """Returns the request, unless it is already being looked after."""
         if is_handled():
             return None
-        port = self.server.port
-        event = getattr(context, '_rpc_event', None)
-        # Not every version of grpcio has what the client asked for.
-        host = 'localhost' if not port else event and event.call_details.host or 'localhost:%d' % port
-        url = url_of(host, self.server.is_secure, self.method)
-        self.request = begin('POST', url, [*_HEADERS, *pairs_of(self.metadata)], port, http2=True)
+        port, host, is_secure = self.arrival(context)
+        self.request = begin('POST', url_of(host, is_secure, self.method), [*_HEADERS, *pairs_of(self.metadata)], port, http2=True)
         self.watch(context)
         return self.request
+
+    def arrival(self, context):
+        """The port that the request came in at, the host with that port, and whether it encrypts."""
+        ports = self.server.ports
+        event = getattr(context, '_rpc_event', None)
+        # What the client asked for. Not every version of grpcio has it.
+        host = text(event and event.call_details.host or '')
+        named = re.search(r':(\d+)$', host)
+        port = int(named.group(1)) if named else None
+        if port not in ports:
+            # With several, there is no telling which one it was.
+            port = next(iter(ports)) if len(ports) == 1 else None
+        if not port:
+            return None, 'localhost', bool(ports) and all(ports.values())
+        return port, host or 'localhost:%d' % port, ports[port]
 
     def watch(self, context):
         self.context = context
@@ -442,9 +467,9 @@ def note_ports(server_class):
 
         @quiet
         def note(server, port):
-            ours = server.__dict__[NAME]
-            # For a Unix socket it is 1.
-            ours.port, ours.is_secure = port if port > 1 else None, is_secure
+            if port:
+                # For a Unix socket it is 1.
+                server.__dict__[NAME].ports[port if port > 1 else None] = is_secure
 
         @wraps(add)
         def patched(self, *args, **kwargs):
@@ -458,11 +483,10 @@ def note_ports(server_class):
 
 def _servers(grpc):
     class Interceptor(grpc.ServerInterceptor):
-        port = None
-        is_secure = False
-
         def __init__(self, watched):
             self.watched = watched
+            #: Those of the server, and whether they encrypt.
+            self.ports = {}
 
         def intercept_service(self, continuation, handler_call_details):
             handler = continuation(handler_call_details)

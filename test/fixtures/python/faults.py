@@ -24,7 +24,7 @@ IN_THE_WAY = {
     'on_httpcore': ('_Sent', '_Received', '_begin'),
     'on_aiohttp': ('_exchange_of',),
     'on_tasks': ('_carried',),
-    'on_grpc': ('Writer.', '_Reader.__call__', '_Reader.call_back', 'Responses.'),
+    'on_grpc': ('Writer.', '_Reader.__call__', '_Callback.__call__', '_Callback.__getattr__', 'Responses.'),
     'on_grpc_aio': ('_Reader.__call__',),
 }
 

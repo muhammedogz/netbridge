@@ -34,9 +34,12 @@ class _Reader(object):
         self.call = None
 
     def __call__(self, data):
-        message = data if self.read is None else self.read(data)
-        self.arrived(message, data)
-        return message
+        message = None
+        try:
+            message = data if self.read is None else self.read(data)
+            return message
+        finally:
+            self.arrived(message, data)
 
     @quiet
     def arrived(self, message, data):
@@ -45,8 +48,18 @@ class _Reader(object):
 
     @quiet
     def follow(self, call, loop):
-        self.call = call
-        call.add_done_callback(partial(self.done, loop))
+        self.call = call._cython_call
+        self.call.add_done_callback(partial(self.done, loop))
+        if hasattr(call, '_invocation_task'):
+            call._invocation_task.add_done_callback(self.tried)
+
+    @quiet
+    def tried(self, task):
+        """A call that can't be started, as with metadata that makes no sense, may not come to an end."""
+        # Not exception(): asyncio logs an error unless someone has asked for it.
+        if task._exception:
+            self.call = None
+            self.rpc.fail(task._exception)
 
     @quiet
     def done(self, loop):
@@ -59,11 +72,13 @@ class _Reader(object):
     @quiet
     def end(self):
         call, self.call = self.call, None
+        if call is None:
+            return
         status = _now(call.status)
         metadata = _now(call.initial_metadata)
         if metadata:
             self.rpc.answered(metadata)
-        self.rpc.ended(status.code(), status.details(), status.trailing_metadata(), call.cancelled())
+        self.rpc.ended(status.code(), status.details(), status.trailing_metadata(), status.debug_error_string(), call.cancelled())
 
 
 @quiet
@@ -90,7 +105,7 @@ def _patch_call(call_class, *streams):
         except BaseException as error:
             reader.rpc.fail(error)
             raise
-        reader.follow(self._cython_call, loop)
+        reader.follow(self, loop)
     call_class.__init__ = patched_init
 
 
@@ -190,11 +205,9 @@ def patch(aio):
         return  # before version 1.42 there is no telling when a request is over
 
     class Interceptor(aio.ServerInterceptor):
-        port = None
-        is_secure = False
-
         def __init__(self, watched):
             self.watched = watched
+            self.ports = {}
 
         async def intercept_service(self, continuation, handler_call_details):
             handler = await continuation(handler_call_details)

@@ -96,15 +96,17 @@ class _Link(object):
         self.over = False
 
     def send(self, message):
+        """Returns False if that is one too many."""
         if self.waiting > _MAX_UNSENT:
             if self.waiting > 2 * _MAX_UNSENT:
-                return
+                return False
             message['size'] = max(message.get('size', 0), len(message.pop('body', '')) * 3 // 4)
         line = _encode(message).encode('ascii')
         frame = b'%x\r\n%b\n\r\n' % (len(line) + 1, line)
         self.waiting += len(frame)
         self.queue.append(frame)
         self.flush()
+        return True
 
     def flush(self):
         # Whoever has the lock also takes what others put into the queue. So no
@@ -284,8 +286,8 @@ def send_files(file):
         if file.name not in files and file.name not in _link.files:
             files[file.name] = b2a_base64(file.serialized_pb, newline=False).decode('ascii')
             todo.extend(file.dependencies)
-    _link.send({'kind': 'types', 'files': list(files.values())})
-    _link.files.update(files)
+    if _link.send({'kind': 'types', 'files': list(files.values())}):
+        _link.files.update(files)
 
 
 #: Tell the collector something.

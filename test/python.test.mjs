@@ -141,13 +141,21 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
         `${SHOP}/AddProducts ${TWO} > 200 ALREADY_EXISTS 2 products`,
         `${SHOP}/Chat ${TWO} > 200 OK ${TWO}`,
       ],
+      grpc_half_way: [
+        `${SHOP}/GetProduct {"id":"none"} > 200 INTERNAL`,
+        `${SHOP}/AddProducts [{"id":"1"}] > UNKNOWN Exception iterating requests!`,
+        `${SHOP}/GetProduct {"id":"7"} > 200 INTERNAL Exception deserializing response! {"1":"7"}`,
+        `${SHOP}/GetProduct {"id":"8"} > 200 OK {"1":"8"}`,
+        `${SHOP}/GetProduct {"id":"9"} > closed`,
+      ],
+      grpc_bad_metadata: [/GetProduct {"id":"7"} > (INTERNAL Invalid metadata|\w+Error: .+)$/, /GetProduct {"id":"8"} > ExecuteBatchError: .+$/],
       grpc_too_late: ['7', '8'].map((id) => `${SHOP}/GetProduct {"id":"${id}"} > DEADLINE_EXCEEDED Deadline Exceeded`),
       grpc_refused: ['7', '8'].map((id) => `${SHOP}/GetProduct {"id":"${id}"} > UNAVAILABLE refused`),
     };
     const hasGrpc = python?.packages.includes('grpc_tools');
     const caseOf = ({ source, url, reqHeaders }) => (source === 'inbound' ? null : source === 'grpc' ? reqHeaders['x-case'] : new URL(url).searchParams.get('case'));
     const told = ({ method, url, reqBody, status, statusText, grpc, resBody, cancelled, error }) => {
-      const how = /refused/i.test(error) ? 'refused' : /closed|reset|aborted/i.test(error) ? 'closed' : error;
+      const how = /refused|failed to connect/i.test(error) ? 'refused' : /closed|reset|aborted/i.test(error) ? 'closed' : error;
       const answer = grpc ? [status, grpcCodeName(grpc.code), !error && grpc.message] : [status, statusText];
       return [method, new URL(url).pathname, reqBody, '>', ...answer, resBody?.replace(/^x+$/, 'x'), cancelled && 'cancelled', how].filter(Boolean).join(' ');
     };
@@ -228,6 +236,11 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
       assert.deepEqual(requests('grpc_threads'), [...first, 'GetProduct INTERNAL /json', ...lists, 'GetProduct OK /json']);
       assert.deepEqual(requests('grpc_asyncio'), [...first, 'GetProduct UNKNOWN /json', ...lists, 'AddProducts ALREADY_EXISTS /gzip']);
       assert.deepEqual(requests('grpc_too_late'), Array(2).fill(`GetProduct ${gone} /json`));
+      assert.deepEqual(requests('grpc_half_way'), ['INTERNAL', 'OK', 'OK'].map((code) => `GetProduct ${code} /json`));
+      // Its server has two ports, and not every version of grpcio tells which one a request came in at.
+      const portsOf = (source) => calls.filter((call) => call.source === source && call.reqHeaders['x-case'] === 'grpc_half_way').map((call) => new URL(call.url).port);
+      const [port] = portsOf('grpc');
+      for (const seenAs of portsOf('inbound')) assert.ok(['', port].includes(seenAs), `${seenAs} and not ${port}`);
       // No request led to the call that this one is in the callback of.
       const [inCallback, ...others] = calls.filter((call) => caseOf(call) === 'grpc_threads' && call.url.includes('/gzip'));
       assert.deepEqual([inCallback.parentId, others], [undefined, []]);
@@ -437,6 +450,24 @@ with ThreadPoolExecutor(16) as pool:
     const [{ reqBody, reqBodyTruncated, reqBodySize, resBody, resBodyTruncated, resBodySize }] = calls;
     assert.deepEqual([reqBody.length, reqBodyTruncated, reqBodySize], [2048, true, 300_000]);
     assert.deepEqual([resBody.length, resBodyTruncated, resBodySize], [2048, true, size]);
+  });
+
+  it('has the names of fields even if there was too much to tell before', { skip: !python?.packages.includes('grpc_tools') && 'no gRPC' }, async () => {
+    const file = write('too_much.py', `
+import sys, grpc
+from _netbridge import link
+sys.path.append(sys.argv[1])
+shop_pb2, shop_pb2_grpc = grpc.protos_and_services('shop.proto')
+shop = shop_pb2_grpc.ShopStub(grpc.insecure_channel('127.0.0.1:9'))
+link.rules()  # which connects
+for waiting in (3 * link._MAX_UNSENT, 0):
+    link._link.waiting = waiting
+    try: shop.GetProduct(shop_pb2.ProductRequest(id='7'))
+    except grpc.RpcError as error: print(error.code().name)
+`);
+    const { stdout, stderr, calls } = await under([file, FIXTURES]);
+    assert.deepEqual([stdout, stderr], ['UNAVAILABLE\nUNAVAILABLE\n', '']);
+    assert.deepEqual(calls.map((call) => call.reqBody), ['{"id":"7"}'], 'of the first one nothing is told');
   });
 
   it('goes on without netbridge when that is gone, and without its mock rules', async () => {

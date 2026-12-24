@@ -51,9 +51,10 @@ final class Script
                 return false;
             }
             self::$file = $first;
+            // How PHP opens the script is its own affair, so this is only for versions that were tried.
             // The auto_append_file of the app has to run after the script, and only if that gets to its end.
             // And PHP has to open ours next, which it doesn't if the variable for that got lost.
-            $canSkip = \PHP_SAPI === 'cli' && \PHP_VERSION_ID < 80600 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === ''
+            $canSkip = \PHP_SAPI === 'cli' && \PHP_VERSION_ID < 80700 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === ''
                 && \realpath((string) \ini_get('auto_append_file')) === \dirname(__DIR__) . '/append.php'
                 // The app can put its script into opcache by itself. PHP wouldn't see that it is empty now, and it would run twice.
                 && !(\function_exists('opcache_is_script_cached') && \opcache_is_script_cached($first));

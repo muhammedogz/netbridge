@@ -45,7 +45,7 @@ const fpm = !windows && php && process.env.NETBRIDGE_TEST_PHP_FPM;
  * and there is one more line in a stack trace: see Script.php. Some builds can't,
  * and none can on Windows.
  */
-const hasLine = php !== undefined && (windows || php.version >= 80600 || spawnSync(php.command, ['-r', 'echo @fopen("php://fd/1", "w") ? "yes" : "no";'], { encoding: 'utf8' }).stdout !== 'yes');
+const hasLine = php !== undefined && (windows || php.version >= 80700 || spawnSync(php.command, ['-r', 'echo @fopen("php://fd/1", "w") ? "yes" : "no";'], { encoding: 'utf8' }).stdout !== 'yes');
 const withoutLine = (text) => (hasLine ? text.replace(/^#\d+ .*\bprepend\.php\(\d+\): require\(.*\)\n/gm, '').replace(/^#\d+ /gm, '# ') : text);
 
 /** A folder with settings, next to those that load the extensions of many a PHP. */

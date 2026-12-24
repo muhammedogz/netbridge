@@ -109,7 +109,8 @@ final class Streams
         $error = '';
         if ($result === false) {
             $last = \error_get_last()['message'] ?? '';
-            $error = \str_contains($last, "$function(http") ? \preg_replace('~^.*?\): (?:Failed to open stream: )?~is', '', $last) : 'the request failed';
+            // PHP 8.6 leaves the URL out.
+            $error = \preg_match("~\\b$function\\((?:http|\\))~i", $last) ? \preg_replace('~^.*?\): (?:Failed to open stream: )?~is', '', $last) : 'the request failed';
         }
         $answers = self::answers($lines ?? []);
         // If nothing came, the headers are those of an earlier call.

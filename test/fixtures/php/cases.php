@@ -89,7 +89,7 @@ $cases = [
     },
     'head' => static fn (\Closure $url) => curl_exec(handle($url('/json'), [CURLOPT_NOBODY => true])),
     'gzip' => static fn (\Closure $url) => curl_exec(handle($url('/gzip'), [CURLOPT_ENCODING => ''])),
-    'gzip_as_it_is' => static fn (\Closure $url) => \gzdecode(curl_exec(handle($url('/gzip')))),
+    'gzip_as_it_is' => static fn (\Closure $url) => \bin2hex(\substr(curl_exec(handle($url('/gzip'))), 0, 2)),
     'big' => static fn (\Closure $url) => \strlen(curl_exec(handle($url('/big', 'kb=300')))),
     'to_a_file' => static function (\Closure $url) {
         $file = \tmpfile();

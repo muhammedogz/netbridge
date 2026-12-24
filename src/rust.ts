@@ -62,5 +62,16 @@ export function rustEnv(dist: string, env: NodeJS.ProcessEnv, cwd = process.cwd(
     RUSTC_WRAPPER !== undefined && isRustWrapper(RUSTC_WRAPPER)
       ? env.NETBRIDGE_RUSTC_WRAPPER
       : (RUSTC_WRAPPER ?? CARGO_BUILD_RUSTC_WRAPPER ?? configured(cwd, CARGO_HOME ?? path.join(os.homedir(), '.cargo')));
-  return { RUSTC_WRAPPER: wrapper, NETBRIDGE_RUSTC_WRAPPER: given || undefined, NETBRIDGE_NODE: process.execPath };
+  // Cargo has this text in the names of all files it builds, so what is built under netbridge lies
+  // next to what is built without it, and neither is ever taken for the other. The wrapper does the
+  // same by what it says of the version, but only stable goes by that, from Rust 1.80 on at least,
+  // and not for a cdylib.
+  const others = env.__CARGO_DEFAULT_LIB_METADATA?.replace(/ ?netbridge-[0-9a-f]+/g, '');
+  const id = /([0-9a-f]+)\.sh$/.exec(wrapper)?.[1];
+  return {
+    RUSTC_WRAPPER: wrapper,
+    NETBRIDGE_RUSTC_WRAPPER: given || undefined,
+    NETBRIDGE_NODE: process.execPath,
+    __CARGO_DEFAULT_LIB_METADATA: [others, `netbridge-${id}`].filter(Boolean).join(' '),
+  };
 }

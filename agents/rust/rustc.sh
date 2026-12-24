@@ -22,9 +22,9 @@ for nb_arg in "$@"; do
   nb_before=$nb_arg
 done
 
-# Cargo makes the names of all files it builds from this text. So what is built
-# under netbridge lies next to what is built without it, and neither is ever
-# taken for the other.
+# Cargo on stable makes the names of the files it builds from this text. That
+# keeps ours apart from those of a script that has a wrapper of its own instead.
+# For the rest see rustEnv() in src/rust.ts.
 if [ $# = 2 ] && [ "$2" = -vV ]; then
   nb_run "$@" || exit
   echo "netbridge: $nb_id"

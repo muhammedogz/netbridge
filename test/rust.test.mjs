@@ -555,6 +555,9 @@ describe('the wrapper for rustc', () => {
     const of = (env) => rustEnv(dist, { CARGO_HOME: path.join(home, 'none'), ...env }, home).NETBRIDGE_RUSTC_WRAPPER;
     assert.equal(rustEnv(dist, {}, home).RUSTC_WRAPPER, rustWrapper(dist));
     assert.equal(of({}), undefined);
+    const nameOf = (env) => rustEnv(dist, env, home).__CARGO_DEFAULT_LIB_METADATA;
+    assert.match(nameOf({}), /^netbridge-[0-9a-f]+$/);
+    assert.equal(nameOf({ __CARGO_DEFAULT_LIB_METADATA: 'theirs netbridge-0123456789ab' }), `theirs ${nameOf({})}`);
     assert.equal(of({ RUSTC_WRAPPER: 'sccache' }), 'sccache');
     assert.equal(of({ RUSTC_WRAPPER: rustWrapper(dist), NETBRIDGE_RUSTC_WRAPPER: 'sccache' }), 'sccache');
     fs.mkdirSync(path.join(home, '.cargo'));

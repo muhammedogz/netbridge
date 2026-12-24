@@ -9,6 +9,7 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
+import { inspect } from 'util';
 import { runCli, settled, sleep, waitFor } from './helpers.mjs';
 
 /** A port for a server that is started next, out of a range that the system gives to nobody who asks for any port. */
@@ -51,6 +52,16 @@ function processesOf(mark) {
 }
 
 /**
+ * Some dev servers do other things if a coding agent starts them, by what
+ * agents set: `astro dev` goes on in the background then.
+ */
+const NO_AGENT = Object.fromEntries(Object.keys(process.env).filter((name) => /^(CLAUDE|CODEX|CURSOR|GEMINI|OPENCODE|COPILOT|AI_AGENT|AGENT$)/.test(name)).map((name) => [name, undefined]));
+
+/** Headers that are different each time, and those that go with all of a page. */
+const EACH_TIME = /^(date|server-timing|x-request-id|x-runtime)$/;
+const OF_A_PAGE = /^(date|server-timing|x-request-id|x-runtime|content-length|etag)$/;
+
+/**
  * What the app answers, without what is different each time. Of a page that is
  * what it has in `<pre id="shop">`: around it are scripts with names of their own.
  */
@@ -58,23 +69,31 @@ async function answerOf(url) {
   const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   const text = await res.text();
   const [, attributes, shown] = /<pre id="shop"([^>]*)>(.*?)<\/pre>/s.exec(text) ?? [];
-  const headers = Object.fromEntries([...res.headers].filter(([name]) => name !== 'date' && (shown === undefined || !/^(content-length|etag|server-timing)$/.test(name))));
+  const headers = Object.fromEntries([...res.headers].filter(([name]) => !(shown === undefined ? EACH_TIME : OF_A_PAGE).test(name)));
+  // What is in a cookie may be random.
+  if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].replace(/=[^;]*/, '=');
   const body = shown?.replace(/&quot;|&#34;/g, '"') ?? text;
   // Not every framework lets a page set a header.
   return { status: res.status, headers, body, app: headers['x-app'] ?? /data-app="(\w+)"/.exec(attributes)?.[1] };
 }
 
-/** The app is up once it answers at all. A dev server can turn a request down that comes while it starts. */
-export const firstAnswer = (url, of) =>
-  waitFor(
-    async () => {
-      const answer = await answerOf(url);
-      return answer.status === 200 ? answer : null;
-    },
-    { timeoutMs: 120_000, intervalMs: 250, label: `an answer from ${url}` }
-  ).catch((err) => {
-    throw new Error(`${err.message}\n${of.output}`);
-  });
+/** The app is up once it answers well. A dev server can turn a request down that comes while it starts. */
+export async function firstAnswer(url, of) {
+  let last;
+  try {
+    await waitFor(
+      async () => {
+        last = await answerOf(url).catch((err) => err.cause ?? err);
+        return last.status === 200 || of.hasEnded ? last : null;
+      },
+      { timeoutMs: 90_000, intervalMs: 250, label: 'an answer' }
+    );
+  } catch {
+    /* it is told below */
+  }
+  assert.equal(last.status, 200, `${url} doesn't answer: ${inspect(last)}\n${of.output}`);
+  return last;
+}
 
 /** The line, from 1, that ends with this comment. */
 function lineOf(file, name) {
@@ -92,7 +111,7 @@ export async function endedAll(port, mark, output) {
 }
 
 /** Start it without netbridge, and resolve with what `work` does. */
-async function alone({ command, cwd, env, needsTerminal }, port, work) {
+async function alone({ command, cwd, env, endsBy }, port, work) {
   const mark = randomUUID();
   const child = spawn(command[0], command.slice(1), {
     cwd,
@@ -103,12 +122,19 @@ async function alone({ command, cwd, env, needsTerminal }, port, work) {
   });
   const of = { output: '' };
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => (of.output += data));
-  const exited = new Promise((resolve) => child.on('close', resolve).on('error', (err) => resolve((of.output += err.message))));
+  const exited = new Promise((resolve) => child.on('close', resolve).on('error', (err) => resolve((of.output += err.message)))).then(() => (of.hasEnded = true));
   try {
     return await work(of);
   } finally {
-    if (child.pid) process.kill(-child.pid, needsTerminal ? 'SIGKILL' : 'SIGINT');
-    const timer = setTimeout(() => process.kill(-child.pid, 'SIGKILL'), 15_000);
+    const send = (signal) => {
+      try {
+        if (child.pid) process.kill(-child.pid, signal);
+      } catch {
+        /* it has ended by itself */
+      }
+    };
+    send(endsBy === 'key' ? 'SIGKILL' : 'SIGINT');
+    const timer = setTimeout(send, 15_000, 'SIGKILL');
     await exited;
     clearTimeout(timer);
     await endedAll(port, mark, of.output);
@@ -121,30 +147,31 @@ async function alone({ command, cwd, env, needsTerminal }, port, work) {
  * @param app.url      the path that makes two calls
  * @param app.file     where it makes them, in lines that end with `// first` and `// second`. It names itself 'shop', in the header x-app or in the page
  * @param app.reloads  whether the command takes in a file that was changed
+ * @param app.isLate   whether it looks for changes only some seconds after the app is up, and doesn't say when
  * @param app.sees     what netbridge has of it: 'all' unless there are limits, 'calls' if those stand on their own, or 'nothing'
- * @param app.needsTerminal  whether it takes a Ctrl+C as a key only, so that no signal ends it here. Whoever says so tests that in another way
- * @param app.isLineOff  whether a call has the line from before the reload, a limit of hot reload in .NET
  * @param app.compile  a command that has to run after a change, where another program such as an editor does that
+ * @param app.isLineOff  whether a call has the line from before the reload, a limit of hot reload in .NET
+ * @param app.endsBy   what a Ctrl+C has to be: a signal to netbridge 'alone', or to the 'group' of all its processes, as it is from a terminal.
+ *   With 'key' it has to come from a terminal, and nothing is tested here
  */
-export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, compile, sees = 'all', needsTerminal = false, isLineOff = false }) {
+export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false, sees = 'all', compile, isLineOff = false, endsBy = 'alone' }) {
   const port = await freePort();
-  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...env, ORIGIN: origin.url, PORT: String(port) }, needsTerminal };
+  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) }, endsBy };
   const url = `http://127.0.0.1:${port}${route}`;
   const source = path.join(cwd, file);
   const expected = await alone(run, port, (of) => firstAnswer(url, of));
   assert.equal(expected.app, 'shop', expected.body);
 
   const mark = randomUUID();
-  const nb = await runCli({ command: run.command, cwd, env: { ...run.env, NB_TEST_MARK: mark }, detached: needsTerminal });
+  const nb = await runCli({ command: run.command, cwd, env: { ...run.env, NB_TEST_MARK: mark }, detached: endsBy !== 'alone' });
   const seen = new Set();
   /** The inbound request that is new, and what it called. */
   const latest = async () => {
     if (sees === 'calls') {
       const isNew = (e) => !seen.has(e.id) && settled(e);
-      const list = await nb.waitForRequests((all) => all.filter(isNew).length === 2, `two calls\n${nb.output}`);
-      const calls = list.filter(isNew).sort((a, b) => a.url.localeCompare(b.url));
+      const calls = (await nb.waitForRequests((all) => all.filter(isNew).length === 2, `two calls\n${nb.output}`)).filter(isNew);
       for (const { id } of calls) seen.add(id);
-      return { list, calls };
+      return { calls: calls.sort((a, b) => a.url.localeCompare(b.url)) };
     }
     const list = await nb.waitForRequests((all) => {
       const [entry] = all.filter((e) => e.source === 'inbound' && !seen.has(e.id));
@@ -213,7 +240,15 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
           const { status, stdout, stderr } = spawnSync(compile[0], compile.slice(1), { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
           assert.equal(status, 0, `${stdout}${stderr}`);
         }
-        await waitFor(async () => (await answerOf(url)).app === 'changed', { timeoutMs: 60_000, label: `the changed app\n${nb.output}` });
+        let savedAt = Date.now();
+        const isChanged = async () => {
+          if (isLate && Date.now() - savedAt > 5000) {
+            savedAt = Date.now();
+            fs.utimesSync(source, new Date(), new Date());
+          }
+          return (await answerOf(url)).app === 'changed';
+        };
+        await waitFor(isChanged, { timeoutMs: 60_000, label: `the changed app\n${nb.output}` });
         await sleep(300);
         if (sees === 'nothing') return assert.deepEqual(await nb.requests(), []);
         for (const { id } of await nb.requests()) seen.add(id);
@@ -227,14 +262,15 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
       assert.deepEqual(others.map((e) => e.url), []);
     });
 
-    if (!needsTerminal) await t.test('ends with Ctrl+C', async () => {
+    if (endsBy !== 'key') await t.test('ends with Ctrl+C', async () => {
       const { child } = nb;
-      child.kill('SIGINT');
+      if (endsBy === 'group') process.kill(-child.pid, 'SIGINT');
+      else child.kill('SIGINT');
       await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeoutMs: 20_000, label: `the end of netbridge\n${nb.output}` });
       await endedAll(port, mark, nb.output);
     });
   } finally {
-    if (needsTerminal) process.kill(-nb.child.pid, 'SIGKILL');
+    if (endsBy === 'key') process.kill(-nb.child.pid, 'SIGKILL');
     await nb.stop();
   }
 }

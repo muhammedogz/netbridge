@@ -57,21 +57,31 @@ const APPS = {
     ]),
   ],
   kotlin: [
-    ['netty', 'okhttp', 'calls'],
-    ['cio', 'java', 'calls'],
-    ['netty', 'cio', 'nothing'],
-    ['cio', 'apache5', 'nothing'],
-    ['tomcat', 'okhttp', 'all'],
-  ].map(([server, client, sees]) => ({
-    name: `Ktor on ${server} with ${client}`,
-    folder: 'ktor',
-    command: [...GRADLE, 'run'],
-    compile: [...GRADLE, 'classes'],
-    env: { SERVER: server, CLIENT: client },
-    url: '/checkout',
-    file: 'src/main/kotlin/shop/App.kt',
-    sees,
-  })),
+    {
+      name: 'Spring Boot in Kotlin, with coroutines',
+      folder: 'spring-boot',
+      command: [...GRADLE, 'bootRun'],
+      compile: [...GRADLE, 'classes'],
+      url: '/checkout',
+      file: 'src/main/kotlin/shop/App.kt',
+    },
+    ...[
+      ['netty', 'okhttp', 'calls'],
+      ['cio', 'java', 'calls'],
+      ['netty', 'cio', 'nothing'],
+      ['cio', 'apache5', 'nothing'],
+      ['tomcat', 'okhttp', 'all'],
+    ].map(([server, client, sees]) => ({
+      name: `Ktor on ${server} with ${client}`,
+      folder: 'ktor',
+      command: [...GRADLE, 'run'],
+      compile: [...GRADLE, 'classes'],
+      env: { SERVER: server, CLIENT: client },
+      url: '/checkout',
+      file: 'src/main/kotlin/shop/App.kt',
+      sees,
+    })),
+  ],
   dotnet: [
     ...[
       // To change a constant takes a restart of the app, and the others get a hot reload.
@@ -80,8 +90,8 @@ const APPS = {
       { name: 'Blazor Server', url: '/shop', file: 'Components/Page.razor', isLineOff: true },
       // The command starts the app without the variable that netbridge is in.
       { name: 'without hot reload', url: '/checkout', file: 'Minimal.cs', options: ['--no-hot-reload'], sees: 'nothing' },
-    ].map(({ options = [], ...app }) => ({ ...app, name: `ASP.NET Core, ${app.name}`, folder: 'aspnetcore', command: watch(...options), needsTerminal: true })),
-    { name: 'ASP.NET Core with dotnet run', folder: 'aspnetcore', command: ['dotnet', 'run', '--urls', 'http://127.0.0.1:PORT'], url: '/checkout', file: 'Minimal.cs', reloads: false },
+    ].map(({ options = [], ...app }) => ({ ...app, name: `ASP.NET Core, ${app.name}`, folder: 'aspnetcore', command: watch(...options), endsBy: 'key' })),
+    { name: 'ASP.NET Core with dotnet run', folder: 'aspnetcore', command: ['dotnet', 'run', '--urls', 'http://127.0.0.1:PORT'], url: '/checkout', file: 'Minimal.cs', reloads: false, endsBy: 'group' },
   ],
 };
 
@@ -112,7 +122,7 @@ describe('an app on a framework of the JVM or .NET', { skip: process.platform ==
   if (only.test(worker)) {
     it(worker, { skip: !wanted.includes('dotnet') && 'not asked for', timeout: 600_000 }, () =>
       inCopy('dotnet/worker', async (cwd) => {
-        const nb = await runCli({ command: ['dotnet', 'run'], cwd, env: { ORIGIN: origin.url } });
+        const nb = await runCli({ command: ['dotnet', 'run'], cwd, env: { ORIGIN: origin.url }, detached: true });
         try {
           await waitFor(() => nb.printed.stdout.split('{"route":"json","ok":true}').length > 3, { timeoutMs: 120_000, label: `three answers\n${nb.output}` });
           const calls = (await nb.requests()).filter(settled);
@@ -121,7 +131,7 @@ describe('an app on a framework of the JVM or .NET', { skip: process.platform ==
           for (const { url, status, stack, parentId } of calls) {
             assert.deepEqual([url, status, stack[0].file, stack[0].line, parentId ?? null], [`${origin.url}/json?call=first`, 200, 'Program.cs', line, null]);
           }
-          nb.child.kill('SIGINT');
+          process.kill(-nb.child.pid, 'SIGINT');
           const { code, signal } = await nb.exited;
           assert.ok(code === 0 || code === 130 || signal === 'SIGINT', `${code} ${signal}`);
         } finally {

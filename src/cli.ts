@@ -30,6 +30,7 @@ import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
 import { dotnetAgent, dotnetHooks } from './dotnet';
+import { goEnv } from './go';
 import { javaAgent, javaOptions } from './java';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
@@ -268,11 +269,13 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java or Go, into every process the command starts. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
+  const own = withLocalBins(process.env);
   const settings = {
-    ...withLocalBins(process.env),
+    ...own,
+    ...goEnv(__dirname, own.PATH),
     NETBRIDGE_PORT: String(port),
     NETBRIDGE_TOKEN: token,
     // The files a call was made from are shown as seen from here.

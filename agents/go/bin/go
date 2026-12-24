@@ -1,0 +1,35 @@
+#!/bin/bash -p
+# Stands in front of `go` in the PATH. For a command that builds a program it
+# asks go-overlay.js which files to add to the standard library, and then
+# starts the real `go` in its own place. If anything about that goes wrong, the
+# command runs as it was given.
+nb_rest=$PATH:
+nb_go=
+while [[ $nb_rest ]]; do
+  nb_folder=${nb_rest%%:*}
+  nb_rest=${nb_rest#*:}
+  if [[ -f $nb_folder/go && -x $nb_folder/go && ! $nb_folder/go -ef $0 ]]; then
+    nb_go=$nb_folder/go
+    break
+  fi
+done
+if [[ ! $nb_go ]]; then
+  echo "${0##*/}: command not found" >&2
+  exit 127
+fi
+
+nb_script=${0%/agents/go/bin/*}/go-overlay.js
+if [[ $NETBRIDGE_PORT && $NETBRIDGE_NODE && $1 =~ ^(run|build|test)$ && -f $nb_script ]]; then
+  nb_args=()
+  # The variables that load netbridge into Node are for the programs of the user.
+  while IFS= read -r -d '' nb_arg; do
+    nb_args+=("$nb_arg")
+  done < <(NODE_OPTIONS= BUN_INSPECT_PRELOAD= "$NETBRIDGE_NODE" "$nb_script" "$nb_go" "$@" </dev/null)
+  # The last one says that all of them are there.
+  nb_last=$((${#nb_args[@]} - 1))
+  if [[ $nb_last -gt 0 && ${nb_args[nb_last]} == netbridge ]]; then
+    unset "nb_args[nb_last]"
+    set -- "${nb_args[@]}"
+  fi
+fi
+exec "$nb_go" "$@"

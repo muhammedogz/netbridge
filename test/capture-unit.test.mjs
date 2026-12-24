@@ -13,6 +13,7 @@ import { ROOT } from './helpers.mjs';
 const require = createRequire(import.meta.url);
 const { patchGrpc } = require(path.join(ROOT, 'dist', 'capture', 'grpc.js'));
 const { buildUrl } = require(path.join(ROOT, 'dist', 'capture', 'http.js'));
+const { asJson } = require(path.join(ROOT, 'dist', 'capture', 'json.js'));
 const {
   mergeEvent,
   entrySize,
@@ -37,7 +38,7 @@ const {
   noBody,
   responseSize,
 } = require(path.join(ROOT, 'dist', 'protocol.js'));
-const { BodyCollector, ChunkTimeline, decompressBody, encodeBody, errorText, parseHeaderBlock, sanitizeHeaders } = require(
+const { BodyCollector, ChunkTimeline, MessageCollector, decompressBody, encodeBody, errorText, parseHeaderBlock, sanitizeHeaders } = require(
   path.join(ROOT, 'dist', 'capture', 'shared.js')
 );
 const { parseBytes } = require(path.join(ROOT, 'dist', 'limits.js'));
@@ -487,6 +488,62 @@ describe('entrySize', () => {
   });
 });
 
+describe('the messages of a gRPC call', () => {
+  const LIMIT = 256 * 1024;
+
+  it('are JSON as protobuf writes it', () => {
+    const long = { low: 7, high: 0, unsigned: false, toString: () => '7' };
+    const given = {
+      text: 'a "b"', yes: true, none: null, left: undefined, out: () => 1, list: [1, undefined, []], bytes: Buffer.from([0, 255]),
+      long, big: 2n ** 60n, map: new Map([['k', { v: 1 }]]), when: new Date(0), empty: {}, numbers: [0.5, -1, Number.NaN, -Infinity],
+    };
+    assert.deepEqual(JSON.parse(asJson(given, LIMIT)), {
+      text: 'a "b"', yes: true, none: null, list: [1, null, []], bytes: 'AP8=',
+      long: '7', big: '1152921504606846976', map: { k: { v: 1 } }, when: '1970-01-01T00:00:00.000Z', empty: {}, numbers: [0.5, -1, 'NaN', '-Infinity'],
+    });
+    assert.deepEqual(['x', undefined, null].map((value) => asJson(value, LIMIT)), ['"x"', 'null', 'null']);
+    // What isn't in the .proto file can still be on the object.
+    const own = { id: 1, twice: [long, long] };
+    own.self = own;
+    assert.equal(asJson(own, LIMIT), '{"id":1,"twice":["7","7"],"self":"(circular)"}');
+  });
+
+  it('are written as far as there is room for them', () => {
+    let read = 0;
+    const many = Array.from({ length: 100_000 }, () => Object.defineProperty({}, 'id', { enumerable: true, get: () => ++read }));
+    const whole = JSON.stringify(many.map((_, i) => ({ id: i + 1 })));
+    const text = asJson(many, 1000);
+    assert.ok(text.length >= 1000 && text.length < 1050 && read < 110, `${text.length} characters of ${read} messages`);
+    assert.ok(whole.startsWith(text.slice(0, 1000)));
+    for (const huge of ['x'.repeat(1e6), Buffer.alloc(1e6), { ['k'.repeat(10)]: ['x'.repeat(1e6)] }]) assert.ok(asJson(huge, 1000).length < 1500);
+  });
+
+  it('are kept up to the limit, and tell how long they were', () => {
+    const collect = (isStream, ...messages) => {
+      const all = new MessageCollector(isStream);
+      for (const [size, message] of messages) all.add(size, (room) => asJson(message, room));
+      return all.read();
+    };
+    assert.deepEqual(collect(false, [5, { id: 1 }]), { body: '{"id":1}', encoding: 'utf8' });
+    assert.deepEqual(collect(true, [5, { id: 1 }], [5, { id: 2 }]), { body: '[{"id":1},{"id":2}]', encoding: 'utf8' });
+    assert.deepEqual(collect(true), {});
+    const { body, truncated, size } = collect(true, [5, 'one'], [3 * LIMIT, 'x'.repeat(3 * LIMIT)], [1000, 'two']);
+    assert.deepEqual([body.length, truncated], [LIMIT, true]);
+    assert.ok(body.startsWith('["one","xxx') && Math.abs(size - 3 * LIMIT - 1000) < 20, `${size}`);
+  });
+
+  it('that are compressed one by one take no more memory than one body', () => {
+    const frame = (data) => Buffer.concat([Buffer.from([1, 0, 0, data.length >> 8, data.length & 255]), data]);
+    const small = frame(zlib.gzipSync(Buffer.alloc(LIMIT / 4, 'a')));
+    const all = new BodyCollector();
+    for (let i = 0; i < 400; i++) all.push(small);
+    const before = process.memoryUsage().arrayBuffers;
+    const { body, truncated, size } = all.read('gzip', 'application/grpc');
+    assert.ok(process.memoryUsage().arrayBuffers - before < 20 * LIMIT);
+    assert.deepEqual([truncated, size, Buffer.from(body, 'base64').length], [true, 400 * small.length, LIMIT]);
+  });
+});
+
 describe('the setter that waits for grpc-js', () => {
   const NAME = 'getInterceptingCall';
   before(() => patchGrpc());
@@ -501,16 +558,31 @@ describe('the setter that waits for grpc-js', () => {
     assert.deepEqual(mine, { [NAME]: 6 });
   });
 
-  it('takes the last value of an export, once, and has other arguments go through as they are', () => {
+  it('leaves alone what a test has in place of the function', () => {
+    const mocked = {};
+    const mock = Object.assign((_one, _two) => 'mocked', { mockReturnValue() {} });
+    mocked[NAME] = undefined;
+    assert.deepEqual([Object.keys(mocked), mocked[NAME]], [[NAME], undefined]);
+    mocked[NAME] = mock;
+    assert.equal(mocked[NAME], mock);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(mocked, NAME), { value: mock, writable: true, enumerable: true, configurable: true });
+  });
+
+  it('takes the function of grpc-js, and has arguments it does not know go through as they are', () => {
     const [exports, copy] = [{}, {}];
+    const original = (interceptors, ...args) => {
+      if (interceptors.clientInterceptorProviders.length) throw new Error('its own');
+      return [interceptors, ...args];
+    };
+    // Some versions begin with that.
     exports[NAME] = undefined;
-    exports[NAME] = (...args) => args;
+    exports[NAME] = original;
+    assert.notEqual(exports[NAME], original);
     copy[NAME] = exports[NAME];
-    assert.equal(copy[NAME], exports[NAME]);
-    // Those of the package `grpc`, which came before.
-    const args = [{ path: '/a.B/C' }, {}, [], { getTarget: () => 'a.test' }];
+    assert.equal(copy[NAME], exports[NAME], 'once');
+    const args = [{ clientInterceptorProviders: [] }, {}, [], { getTarget: () => 'a.test' }];
     assert.ok(exports[NAME](...args).every((arg, i) => arg === args[i]));
-    assert.throws(() => Object.assign({}, { [NAME]: () => { throw new Error('its own'); } })[NAME](), /its own/);
+    assert.throws(() => exports[NAME]({ clientInterceptorProviders: [1] }), /its own/);
   });
 });
 

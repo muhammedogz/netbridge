@@ -264,11 +264,7 @@ export class BodyCollector {
     let cut = this.truncated;
     let size = this.total;
     const inflate = (bytes: Buffer) => decompressBody(bytes, encoding, config.bodyLimit);
-    const plain = !encoding
-      ? null
-      : isGrpc(contentType)
-        ? { data: Buffer.from(unpackFrames(data, (message) => inflate(message as Buffer)?.data)), cut: false }
-        : inflate(data);
+    const plain = !encoding ? null : isGrpc(contentType) ? inflateMessages(data, inflate) : inflate(data);
     if (plain) {
       data = plain.data;
       // The decoded size, when all of it was decoded.
@@ -280,6 +276,44 @@ export class BodyCollector {
       cut = true;
     }
     return { ...encodeBody(data, cut, contentType), ...(cut ? { truncated: true as const, size } : {}) };
+  }
+}
+
+/** A gRPC body, whose messages are compressed one by one: there can be many that are small, but only as long as they are. */
+function inflateMessages(body: Buffer, inflate: (message: Buffer) => { data: Buffer } | null) {
+  let room = config.bodyLimit;
+  let cut = false;
+  const data = unpackFrames(body, (message) => {
+    cut ||= room <= 0;
+    const plain = cut ? undefined : inflate(message as Buffer)?.data;
+    room -= plain?.length ?? 0;
+    return plain;
+  });
+  return { data: Buffer.from(data), cut };
+}
+
+/** The messages of one side of a gRPC call as JSON: one, or a list when the method has a stream there. */
+export class MessageCollector {
+  private readonly body = new BodyCollector();
+  private count = 0;
+
+  constructor(private readonly isStream = false) {}
+
+  /** `size`: the bytes that the message has. `json` may stop after `room` characters: no more of it is kept. */
+  add(size: number, json: (room: number) => string): void {
+    const room = config.bodyLimit - this.body.total;
+    if (room < 0) {
+      this.body.skip(size);
+      return;
+    }
+    const text = (this.count++ === 0 ? (this.isStream ? '[' : '') : ',') + json(room);
+    this.body.push(text);
+    if (text.length > room) this.body.skip(Math.max(0, size - text.length));
+  }
+
+  read(): CapturedBody {
+    const read = this.body.read();
+    return this.isStream && read.body !== undefined && !read.truncated ? { ...read, body: `${read.body}]` } : read;
   }
 }
 

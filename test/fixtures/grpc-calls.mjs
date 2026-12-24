@@ -14,11 +14,27 @@ const named = (name) => metadata({ 'x-case': name, authorization: 'Bearer secret
 
 const get = (name, request, options = {}, by = client) =>
   new Promise((resolve) => by.getProduct(request, named(name), options, (err, product) => resolve(err ? err.code : product)));
-/** The products that come over a stream, and the code it ends with. */
+/** The products that come over a stream, and the code it ends with. The app makes them its own. */
 const products = (stream) =>
   new Promise((resolve) => {
     const ids = [];
-    stream.on('data', ({ id }) => ids.push(id)).on('error', () => {}).on('status', ({ code }) => resolve([ids, code]));
+    const take = (product) => {
+      ids.push(product.id);
+      product.id = 'changed by the app';
+      product.self = product;
+    };
+    stream.on('data', take).on('error', () => {}).on('status', ({ code }) => resolve([ids, code]));
+  });
+
+/** An interceptor that has the answer itself, as a cache does: nothing goes out. */
+const answering = (options, nextCall) =>
+  new grpc.InterceptingCall(nextCall(options), {
+    start(_metadata, listener) {
+      listener.onReceiveMessage({ id: 'cached' });
+      listener.onReceiveStatus({ code: grpc.status.OK, details: 'OK', metadata: metadata({}) });
+    },
+    sendMessage() {},
+    halfClose() {},
   });
 
 /** A message in a frame, as gRPC has it on the wire. */
@@ -59,6 +75,14 @@ const cases = {
   none: () => get('none', { id: 'none' }),
   late: () => get('late', { id: 'late' }, { deadline: Date.now() + 200 }),
   packed: () => get('packed', { id: 'a long one '.repeat(20) }, {}, packing),
+  cached: () => get('cached', { id: '7' }, { interceptors: [answering] }),
+  unreadable: () =>
+    new Promise((resolve) => {
+      const fail = () => {
+        throw new Error('no such type');
+      };
+      client.makeUnaryRequest('/shop.v1.Shop/GetProduct', ({ id }) => requestFor(id), fail, { id: '7' }, named('unreadable'), (err) => resolve(err.code));
+    }),
   nobody: () => get('nobody', { id: '7' }, {}, new Shop('127.0.0.1:1', grpc.credentials.createInsecure())),
   list: () => products(client.listProducts({ id: '' }, named('list'))),
   add: () =>

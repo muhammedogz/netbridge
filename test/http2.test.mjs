@@ -132,7 +132,9 @@ for (const bundled of [false, true]) describe(`calls over gRPC${bundled ? ', wit
 
   it('are what they are without netbridge, each in the list once', () => {
     assert.deepEqual(run.seen, run.alone);
-    const names = Object.keys(run.seen).flatMap((name) => (name === 'together' ? ['a', 'b', 'c'].map((id) => `together-${id}`) : name));
+    const { cached, together = [], ...seen } = run.seen;
+    const names = [...Object.keys(seen), ...together.map((id) => `together-${id}`)];
+    if (cached) assert.equal(cached.id, 'cached', 'which was never sent');
     assert.deepEqual(run.list.map((e) => [e.source, e.reqHeaders['x-case']]).sort(), names.map((name) => ['grpc', name]).sort());
   });
 
@@ -171,6 +173,11 @@ for (const bundled of [false, true]) describe(`calls over gRPC${bundled ? ', wit
     const left = callOf('left');
     assert.deepEqual([left.state, left.cancelled, left.grpc.code], ['done', true, 1]);
     assert.equal(messagesOf('left')[1][0].id, '1');
+    // It is grpc-js that lets go of this one.
+    const unreadable = callOf('unreadable');
+    assert.deepEqual([unreadable.state, unreadable.cancelled, unreadable.grpc.code], ['done', undefined, 13]);
+    assert.match(unreadable.grpc.message, /no such type/);
+    assert.deepEqual([messagesOf('unreadable')[0], messagesOf('unreadable')[1][2]], [{ id: '7' }, 'Shoe ü']);
   });
 
   it('by other clients have the messages by the numbers of their fields', () => {
@@ -213,6 +220,7 @@ describe('servers for HTTP/2 and gRPC', () => {
 
   it('have each call under the request it was made for', () => {
     const inbound = run.list.filter((e) => e.source === 'inbound');
+    assert.ok(inbound.every((e) => e.http2));
     assert.equal(new Set(inbound.map((e) => e.id)).size, inbound.length);
     assert.deepEqual(brief('plain'), ['GET', '/plain', 'done', 201]);
     assert.equal(requestOf('plain').resHeaders['x-by'], 'stream');

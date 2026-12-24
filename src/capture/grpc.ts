@@ -13,7 +13,8 @@ import type { GrpcOutcome } from '../grpc';
 import { tokensInHeaders } from '../protocol';
 import { Call } from './call';
 import { callSite } from './callsite';
-import { BodyCollector, type CapturedBody, asRequestBody, asResponseBody, asTrailers, config, sanitizeHeaders } from './shared';
+import { asJson } from './json';
+import { MessageCollector, asRequestBody, asResponseBody, asTrailers, sanitizeHeaders } from './shared';
 
 /** The parts of @grpc/grpc-js that matter here, the same ones since version 1.0. */
 interface Metadata {
@@ -52,53 +53,30 @@ interface MethodDefinition {
 type GetInterceptingCall = (this: unknown, interceptors: unknown, method: MethodDefinition, options: unknown, channel: Channel) => unknown;
 
 // ---------------------------------------------------------------------------
-// Messages as JSON
+// Messages
 // ---------------------------------------------------------------------------
-
-/** What JSON has no form for, the way protobuf writes it there: bytes in base64, long numbers as text. */
-function inJson(this: Record<string, unknown>, key: string, value: unknown): unknown {
-  // As it was before a toJSON() of its own.
-  const given = this[key];
-  if (given instanceof Uint8Array) return Buffer.from(given.buffer, given.byteOffset, given.byteLength).toString('base64');
-  if (typeof value === 'bigint') return String(value);
-  if (given instanceof Map) return Object.fromEntries(given);
-  // `Long`, the class for them in protobuf.js.
-  if (given && typeof given === 'object' && 'low' in given && 'high' in given && 'unsigned' in given) return String(given);
-  return value;
-}
 
 const PROTOBUF = { 'content-type': 'application/protobuf' };
 
-function toJson(value: unknown, bytes: Buffer): string {
+/** A message as JSON, or the first `room` characters of that. `value` is what the app has of it. */
+function toJson(value: unknown, bytes: Buffer, room: number): string {
   try {
     // An app that passes calls on may have no more than the bytes.
     if (value instanceof Uint8Array) return readMessages({ headers: PROTOBUF, body: bytes.toString('base64'), encoding: 'base64' }) ?? '""';
     // The classes that protoc generates keep their fields to themselves.
     const { toObject } = value as { toObject?: () => unknown };
-    return JSON.stringify(typeof toObject === 'function' ? toObject.call(value) : value, inJson) ?? 'null';
+    return asJson(typeof toObject === 'function' ? toObject.call(value) : value, room);
   } catch {
     return '"(could not be read)"';
   }
 }
 
-/** The messages of one side: one, or a list when the method has a stream there. */
+/** What becomes of the messages of one call, between the app's objects and the bytes. */
 class Messages {
-  private readonly body = new BodyCollector();
-  private count = 0;
-
-  constructor(private readonly stream: boolean) {}
-
-  add(value: unknown, bytes: Buffer): void {
-    // What wouldn't be kept is only counted.
-    if (this.body.total > config.bodyLimit) this.body.skip(bytes.length);
-    else this.body.push((this.count === 0 ? (this.stream ? '[' : '') : ',') + toJson(value, bytes));
-    this.count++;
-  }
-
-  read(): CapturedBody {
-    const read = this.body.read();
-    return this.stream && read.body !== undefined && !read.truncated ? { ...read, body: `${read.body}]` } : read;
-  }
+  /** The objects that were turned into bytes. */
+  readonly written = new WeakMap<Buffer, unknown>();
+  /** Who is to be told of the object that bytes are turned into, before the app gets it and may change it. */
+  readonly awaited = new WeakMap<Buffer, (value: unknown) => void>();
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +106,9 @@ function withOwn<T extends object>(target: T, own: Partial<T>): T {
   });
 }
 
+/** The code of a call that the client let go of. */
+const CANCELLED = 1;
+
 /** How many calls are open for each path. */
 const open = new Map<string, number>();
 const count = (path: string, by: 1 | -1) => open.set(path, (open.get(path) ?? 0) + by);
@@ -141,18 +122,25 @@ export function isToldOf(headers: Record<string, unknown>): boolean {
 }
 
 /** What the app sends in one call and gets back, told to the collector. */
-function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: ReturnType<typeof callSite>, objects: WeakMap<Buffer, unknown>): BaseCall {
-  const sent = new Messages(method.requestStream);
-  const received = new Messages(method.responseStream);
-  let reqHeaders: Record<string, unknown> = {};
+function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: ReturnType<typeof callSite>, messages: Messages): BaseCall {
+  const sent = new MessageCollector(method.requestStream);
+  const received = new MessageCollector(method.responseStream);
+  /** Not here before the call goes out: an interceptor may have the answer itself. */
+  let call: Call | undefined;
   let isOpen = false;
-  const call = new Call({ source: 'grpc', method: 'POST', url }, {
-    request: () => ({ reqHeaders: sanitizeHeaders(reqHeaders), reqTokens: tokensInHeaders(reqHeaders), ...asRequestBody(sent.read()) }),
-    response: () => asResponseBody(received.read()),
-  }, stack);
-
   /** The app itself let go of it. */
   let byApp = false;
+
+  const begin = (metadata: Metadata) => {
+    // What grpc-js itself adds to them is not in here yet.
+    const reqHeaders = { 'content-type': 'application/grpc', ...headersOf(metadata) };
+    call = new Call({ source: 'grpc', method: 'POST', url }, {
+      request: () => ({ reqHeaders: sanitizeHeaders(reqHeaders), reqTokens: tokensInHeaders(reqHeaders), ...asRequestBody(sent.read()) }),
+      response: () => asResponseBody(received.read()),
+    }, stack);
+    count(method.path, 1);
+    isOpen = true;
+  };
   const over = ({ code, details, metadata }: Status) => {
     if (isOpen) count(method.path, -1);
     isOpen = false;
@@ -160,34 +148,27 @@ function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: Re
     const grpc: GrpcOutcome = details && !(code === 0 && details === 'OK') ? { code, message: details } : { code };
     // An answer that is only an error has its headers in the trailers. An
     // error without any was made up on this side: no connection, no time left.
-    const answered = call.hasStatus || trailers['content-type'] !== undefined;
-    call.answer({ ...(answered && { status: 200 }), resTrailers: asTrailers(trailers), grpc });
-    call.end(answered ? { phase: 'end', ...(byApp && { cancelled: true }) } : { phase: 'error', error: details });
+    const answered = call?.hasStatus || trailers['content-type'] !== undefined;
+    call?.answer({ ...(answered && { status: 200 }), resTrailers: asTrailers(trailers), grpc });
+    call?.end(answered ? { phase: 'end', ...(byApp && { cancelled: true }) } : { phase: 'error', error: details });
   };
 
   return withOwn(inner, {
     start(metadata, listener) {
-      try {
-        // What grpc-js itself adds to them is not in here yet.
-        reqHeaders = { 'content-type': 'application/grpc', ...headersOf(metadata) };
-      } catch {
-        /* never break the host app */
-      }
-      if (!isOpen) count(method.path, 1);
-      isOpen = true;
+      quietly(() => begin(metadata));
       inner.start(metadata, {
         onReceiveMetadata: (answer) => {
-          quietly(() => call.answer({ status: 200, resHeaders: sanitizeHeaders(headersOf(answer)) }));
+          quietly(() => call?.answer({ status: 200, resHeaders: sanitizeHeaders(headersOf(answer)) }));
           listener.onReceiveMetadata(answer);
         },
         onReceiveMessage: (bytes) => {
-          // In there the app's object is made of it.
+          quietly(() =>
+            messages.awaited.set(bytes, (value) => {
+              received.add(bytes.length, (room) => toJson(value, bytes, room));
+              call?.got(bytes.length);
+            })
+          );
           listener.onReceiveMessage(bytes);
-          quietly(() => {
-            if (!bytes) return;
-            received.add(objects.get(bytes) ?? bytes, bytes);
-            call.got(bytes.length);
-          });
         },
         onReceiveStatus: (status) => {
           quietly(() => over(status));
@@ -197,17 +178,19 @@ function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: Re
     },
     sendMessageWithContext(context, bytes) {
       quietly(() => {
-        sent.add(objects.get(bytes) ?? bytes, bytes);
-        call.sent();
+        const value = messages.written.get(bytes) ?? bytes;
+        sent.add(bytes.length, (room) => toJson(value, bytes, room));
+        call?.sent();
       });
       inner.sendMessageWithContext(context, bytes);
     },
     halfClose() {
-      quietly(() => call.sent(true));
+      quietly(() => call?.sent(true));
       inner.halfClose();
     },
     cancelWithStatus(code, details) {
-      byApp = true;
+      // grpc-js does so too, with another code, for a message that it can't write or read.
+      byApp ||= code === CANCELLED;
       inner.cancelWithStatus(code, details);
     },
   });
@@ -225,28 +208,30 @@ function quietly(fn: () => void): void {
 function watched(method: MethodDefinition, channel: Channel): [MethodDefinition, Channel] {
   const stack = callSite();
   const url = urlOf(channel, method.path);
-  /** The app's objects by their bytes. */
-  const objects = new WeakMap<Buffer, unknown>();
-  const note = (bytes: Buffer, value: unknown) => quietly(() => objects.set(bytes, value));
+  const messages = new Messages();
   return [
     {
       ...method,
       requestSerialize(value) {
         const bytes = method.requestSerialize.call(this, value);
-        note(bytes, value);
+        quietly(() => messages.written.set(bytes, value));
         return bytes;
       },
       responseDeserialize(bytes) {
-        const value = method.responseDeserialize.call(this, bytes);
-        note(bytes, value);
-        return value;
+        let value: unknown = bytes;
+        try {
+          value = method.responseDeserialize.call(this, bytes);
+          return value;
+        } finally {
+          quietly(() => messages.awaited.get(bytes)?.(value));
+        }
       },
     },
     withOwn(channel, {
       createCall(...args) {
         const inner = channel.createCall(...args);
         try {
-          return watch(inner, method, url, stack, objects);
+          return watch(inner, method, url, stack, messages);
         } catch {
           return inner; // never break the host app
         }
@@ -256,40 +241,40 @@ function watched(method: MethodDefinition, channel: Channel): [MethodDefinition,
 }
 
 const NAME = 'getInterceptingCall';
-const wrappers = new WeakSet<object>();
+
+/** Whether it is that function of grpc-js, whatever a bundler made of it, and none that a test has in its place. */
+const isTheOne = (value: unknown): value is GetInterceptingCall =>
+  typeof value === 'function' && Function.prototype.toString.call(value).includes('clientInterceptorProviders');
 
 function wrap(original: GetInterceptingCall): GetInterceptingCall {
-  const wrapper: GetInterceptingCall = function (this: unknown, interceptors, method, options, channel) {
+  return function (this: unknown, interceptors, method, options, channel) {
     let target: [MethodDefinition, Channel] = [method, channel];
-    try {
-      // The package `grpc`, which came before this one, has such a function too, but for other arguments.
-      if (typeof method.requestSerialize === 'function' && typeof channel.createCall === 'function') target = watched(method, channel);
-    } catch {
-      /* never break the host app */
-    }
+    quietly(() => {
+      // A version to come may have others.
+      const areKnown = [method.requestSerialize, method.responseDeserialize, channel.createCall].every((part) => typeof part === 'function');
+      if (areKnown) target = watched(method, channel);
+    });
     return original.call(this, interceptors, target[0], options, target[1]);
   };
-  wrappers.add(wrapper);
-  return wrapper;
 }
 
 /**
  * The package has `exports.getInterceptingCall = …` in it. A bundler, such as
  * the one of Next.js, leaves that as it is, while the package has no file of
  * its own anymore. So this waits for the assignment: a setter that every
- * object inherits gets to see it.
+ * object inherits gets to see it. For all others it does what an assignment
+ * does without it.
  */
 export function patchGrpc(): void {
-  quietly(() =>
-    Object.defineProperty(Object.prototype, NAME, {
-      configurable: true,
-      get: () => undefined,
-      set(this: object, value: unknown) {
+  const waiting: PropertyDescriptor = {
+    configurable: true,
+    get: () => undefined,
+    set(this: object, value: unknown) {
+      const own: PropertyDescriptor =
         // Some versions first set all of their exports to undefined.
-        if (value === undefined) return;
-        const own = typeof value === 'function' && !wrappers.has(value) ? wrap(value as GetInterceptingCall) : value;
-        Object.defineProperty(this, NAME, { value: own, configurable: true, enumerable: true, writable: true });
-      },
-    })
-  );
+        value === undefined ? waiting : { value: isTheOne(value) ? wrap(value) : value, configurable: true, writable: true };
+      Object.defineProperty(this, NAME, { ...own, enumerable: true });
+    },
+  };
+  quietly(() => Object.defineProperty(Object.prototype, NAME, waiting));
 }

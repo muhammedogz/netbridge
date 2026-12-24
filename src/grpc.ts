@@ -168,7 +168,16 @@ function fourBytes(view: DataView, at: number): Value {
 
 const strictly = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+/** Text of up to so many characters is read faster without the decoder. */
+const SHORT = 40;
+
 function asText(bytes: Uint8Array): string | undefined {
+  if (bytes.length <= SHORT) {
+    let text = '';
+    let at = 0;
+    while (at < bytes.length && bytes[at] < 0x80) text += String.fromCharCode(bytes[at++]);
+    if (at === bytes.length) return text;
+  }
   try {
     return strictly.decode(bytes);
   } catch {
@@ -180,13 +189,15 @@ function asText(bytes: Uint8Array): string | undefined {
 function guess(bytes: Uint8Array, cut: boolean, depth: number): Value {
   if (bytes.length === 0) return '';
   const found = depth < MAX_DEPTH ? parse(bytes, cut, depth) : undefined;
+  // No text looks like a message in a message.
+  if (found?.nested) return found.message;
   // Half a character at the end of what was cut.
   let text = asText(bytes);
   for (let back = 1; cut && text === undefined && back <= 3; back++) text = asText(bytes.subarray(0, -back));
   if (text !== undefined) {
     // `hi` could be a message with the number 105 in it, but hardly is.
     // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what tells them apart
-    if (!/[\0-\x1f\x7f]/.test(text) && !found?.nested) return text;
+    if (!/[\0-\x1f\x7f]/.test(text)) return text;
     // biome-ignore lint/suspicious/noControlCharactersInRegex: all but tabs and line ends
     if (!found && !/[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) return text;
   }

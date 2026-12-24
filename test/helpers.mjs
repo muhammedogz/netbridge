@@ -117,10 +117,18 @@ export async function startOrigin() {
       res.writeHead(404).end();
     }
   });
+  const idle = [];
+  server.on('connection', (socket) => {
+    socket.answered = [];
+    socket.on('timeout', () => idle.push({ answered: socket.answered, read: socket.bytesRead, written: socket.bytesWritten }));
+  });
+  server.on('request', ({ url, socket }, res) => res.on('finish', () => socket.answered.push(url)));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return {
     port: server.address().port,
     url: `http://127.0.0.1:${server.address().port}`,
+    /** The connections that it closed because nothing came anymore, with what it had answered on them. */
+    idle,
     close: () => new Promise((r) => server.close(r)),
   };
 }

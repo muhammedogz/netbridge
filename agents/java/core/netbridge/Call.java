@@ -28,6 +28,8 @@ final class Call {
     private static final class Side {
         int room = LIMIT;
         long counted, all;
+        /** The last message with nothing but bytes. */
+        Message last;
     }
 
     private final String id = PREFIX + COUNT.incrementAndGet();
@@ -94,10 +96,14 @@ final class Call {
             return;
         }
         side.counted = 0;
-        Message message = new Message();
-        if (part > 0 || size == 0) message.body(data, from, part);
-        if (size != part) message.size(size);
-        tell(phase, message.add("type", type));
+        boolean isPlain = type == null && size == part;
+        if (!isPlain || !Link.extend(side.last, data, from, part)) {
+            Message message = new Message();
+            if (part > 0 || size == 0) message.body(data, from, part);
+            if (size != part) message.size(size);
+            tell(phase, message.add("type", type));
+            side.last = isPlain ? message : null;
+        }
         // Few look for more after the last one.
         if (side == received && side.all == expected) finish("end", new Message());
     }

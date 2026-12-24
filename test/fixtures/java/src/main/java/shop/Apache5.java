@@ -104,6 +104,19 @@ final class Apache5 {
         return first;
     }
 
+    static Object hc5Password() throws IOException {
+        org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider passwords = new org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider();
+        passwords.setCredentials(new org.apache.hc.client5.http.auth.AuthScope(null, -1), new org.apache.hc.client5.http.auth.UsernamePasswordCredentials("app", "secret".toCharArray()));
+        try (CloseableHttpClient client = HttpClients.custom().setDefaultCredentialsProvider(passwords).build()) {
+            return client.execute(new HttpGet(url("/private")), response -> EntityUtils.toString(response.getEntity()));
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    static Object hc5JustEnough() throws IOException {
+        return Cases.justEnough(CLIENT.execute(new HttpGet(url("/json"))).getEntity().getContent());
+    }
+
     static Object hc5TooSlow() throws IOException {
         HttpGet request = new HttpGet(url("/slow?times=600"));
         request.setConfig(RequestConfig.custom().setResponseTimeout(50, TimeUnit.MILLISECONDS).build());

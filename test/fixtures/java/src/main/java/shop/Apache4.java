@@ -117,6 +117,18 @@ final class Apache4 {
         return first;
     }
 
+    static Object hc4Password() throws IOException {
+        org.apache.http.impl.client.BasicCredentialsProvider passwords = new org.apache.http.impl.client.BasicCredentialsProvider();
+        passwords.setCredentials(org.apache.http.auth.AuthScope.ANY, new org.apache.http.auth.UsernamePasswordCredentials("app", "secret"));
+        try (CloseableHttpClient client = HttpClients.custom().setDefaultCredentialsProvider(passwords).build(); CloseableHttpResponse response = client.execute(new HttpGet(url("/private")))) {
+            return EntityUtils.toString(response.getEntity());
+        }
+    }
+
+    static Object hc4JustEnough() throws IOException {
+        return Cases.justEnough(CLIENT.execute(new HttpGet(url("/json"))).getEntity().getContent());
+    }
+
     static Object hc4TooSlow() throws IOException {
         HttpGet request = new HttpGet(url("/slow?times=600"));
         request.setConfig(RequestConfig.custom().setSocketTimeout(50).build());

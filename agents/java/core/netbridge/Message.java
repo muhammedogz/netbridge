@@ -1,15 +1,22 @@
 package netbridge;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 
 /** A message to the collector: one object in JSON, written as it comes. */
 final class Message {
+    /** Bytes of a body that small pieces are put together to. */
+    private static final int ENOUGH = 4096;
+
     private final StringBuilder json = new StringBuilder("{");
-    /** Where the body is in there, for when there is no room for it. */
-    private int bodyFrom = -1, bodyTo;
+    /** Not in there yet, as there can be more to come, or no room for it. */
+    private byte[] body;
     private int bodySize;
     private boolean hasSize;
+    /** Whether it is in the queue of the link, which nobody else may ask. */
+    boolean isWaiting;
 
     private Message name(String name) {
         if (json.length() > 1) json.append(',');
@@ -71,12 +78,19 @@ final class Message {
     }
 
     Message body(byte[] data, int from, int count) {
-        byte[] part = from == 0 && count == data.length ? data : java.util.Arrays.copyOfRange(data, from, from + count);
-        bodyFrom = json.length();
-        add("body", new String(Base64.getEncoder().encode(part), java.nio.charset.StandardCharsets.ISO_8859_1));
-        bodyTo = json.length();
+        // The app goes on using its own.
+        body = Arrays.copyOfRange(data, from, from + count);
         bodySize = count;
         return this;
+    }
+
+    /** Add the next piece to the body, for an app that reads byte by byte. */
+    boolean grow(byte[] data, int from, int count) {
+        if (body == null || hasSize || bodySize + count > ENOUGH) return false;
+        if (bodySize + count > body.length) body = Arrays.copyOf(body, Math.min(ENOUGH, 2 * (bodySize + count)));
+        System.arraycopy(data, from, body, bodySize, count);
+        bodySize += count;
+        return true;
     }
 
     /** The bytes that a piece had, if there were more than the body has. */
@@ -86,16 +100,21 @@ final class Message {
     }
 
     Message withoutBody() {
-        if (bodyFrom < 0) return this;
-        json.delete(bodyFrom, bodyTo);
-        if (bodyFrom == 1 && json.length() > 1) json.deleteCharAt(1);
-        bodyFrom = -1;
+        if (body == null) return this;
+        body = null;
         return hasSize ? this : size(bodySize);
+    }
+
+    /** About as many characters as it has. */
+    int length() {
+        return json.length() + (body == null ? 2 : 12 + (bodySize + 2) / 3 * 4);
     }
 
     @Override
     public String toString() {
-        return json + "}";
+        if (body == null) return json + "}";
+        String text = new String(Base64.getEncoder().encode(bodySize == body.length ? body : Arrays.copyOf(body, bodySize)), StandardCharsets.ISO_8859_1);
+        return json + (json.length() > 1 ? "," : "") + "\"body\":\"" + text + "\"}";
     }
 
     static void write(StringBuilder json, String text) {

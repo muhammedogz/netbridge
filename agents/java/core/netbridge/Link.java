@@ -56,7 +56,7 @@ final class Link {
 
     /** Whoever has it may read and change all that follows. Nobody waits for the network in the meantime. */
     private static final Object LOCK = new Object();
-    private static final ArrayDeque<String> QUEUE = new ArrayDeque<String>();
+    private static final ArrayDeque<Message> QUEUE = new ArrayDeque<Message>();
     private static long waiting;
     private static Thread writer;
     /** The one that is there now. Threads of an earlier one see by it that they are. */
@@ -100,10 +100,22 @@ final class Link {
     static void send(Message message) {
         synchronized (LOCK) {
             if (waiting > 2 * MAX_UNSENT || !connect()) return;
-            String line = (waiting > MAX_UNSENT ? message.withoutBody() : message).toString();
-            waiting += line.length();
-            QUEUE.add(line);
+            if (waiting > MAX_UNSENT) message.withoutBody();
+            waiting += message.length();
+            message.isWaiting = true;
+            QUEUE.add(message);
             LOCK.notifyAll();
+        }
+    }
+
+    /** Add the next piece of a body to the message with the last one, if that is still here. */
+    static boolean extend(Message last, byte[] data, int from, int count) {
+        if (last == null) return false;
+        synchronized (LOCK) {
+            int length = last.length();
+            if (!last.isWaiting || !last.grow(data, from, count)) return false;
+            waiting += last.length() - length;
+            return true;
         }
     }
 
@@ -129,6 +141,13 @@ final class Link {
         Thread thread = new Thread(group, job, name, 256 * 1024);
         thread.setDaemon(true);
         thread.setContextClassLoader(null);
+        // The app may have one for all threads, which ends the process.
+        thread.setUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread thread, Throwable error) {
+                Quiet.trouble(error);
+            }
+        });
         thread.start();
         return thread;
     }
@@ -168,15 +187,23 @@ final class Link {
                 }
             });
             while (true) {
-                StringBuilder lines = new StringBuilder();
+                List<Message> messages = new ArrayList<Message>();
+                int length = 0;
                 boolean isLast;
                 synchronized (LOCK) {
                     while (socket == own && (!isKnown || QUEUE.isEmpty() && !isEnding)) LOCK.wait();
                     if (socket != own) return;
-                    while (!QUEUE.isEmpty() && lines.length() < 65536) lines.append(QUEUE.remove()).append('\n');
+                    while (!QUEUE.isEmpty() && length < 65536) {
+                        Message next = QUEUE.remove();
+                        next.isWaiting = false;
+                        length += next.length();
+                        messages.add(next);
+                    }
                     isLast = isEnding && QUEUE.isEmpty();
                 }
-                if (lines.length() > 0) {
+                if (!messages.isEmpty()) {
+                    StringBuilder lines = new StringBuilder(length + messages.size());
+                    for (Message message : messages) lines.append(message).append('\n');
                     byte[] data = bytes(lines.toString());
                     ByteArrayOutputStream frame = new ByteArrayOutputStream(data.length + 16);
                     frame.write(bytes(Integer.toHexString(data.length) + "\r\n"));
@@ -185,7 +212,7 @@ final class Link {
                     frame.writeTo(out);
                 }
                 synchronized (LOCK) {
-                    waiting -= Math.max(0, lines.length());
+                    if (socket == own) waiting -= length;
                 }
                 if (isLast) {
                     out.write(bytes("0\r\n\r\n"));
@@ -256,6 +283,7 @@ final class Link {
             rules = Rule.NONE; // nobody is there who could answer for them
             retryAt = now() + retry;
             retry = Math.min(2 * retry, MAX_RETRY);
+            for (Message message : QUEUE) message.isWaiting = false;
             QUEUE.clear();
             waiting = 0;
             FILES.clear();

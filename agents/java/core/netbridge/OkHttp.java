@@ -47,12 +47,15 @@ final class OkHttp {
             .add(own + "http/RetryAndFollowUpInterceptor", "recover", "", RECOVER)
             .add(own + "connection/Exchange$RequestBodySink", "write", buffer, SENT)
             .add(own + "http/CallServerInterceptor$CountingSink", "write", buffer, SENT);
-        for (String source : new String[] {"connection/Exchange$ResponseBodySource", "http1/Http1Codec$AbstractSource", "http2/Http2Codec$StreamFinishingSource"}) {
+        for (String source : new String[] {"connection/Exchange$ResponseBodySource", "http2/Http2Codec$StreamFinishingSource"}) {
             weaver.add(own + source, "read", buffer, RECEIVED).add(own + source, "close", "()", CLOSED);
         }
         // Up to 3.12 each kind of body has a class of its own, which closes in its own way.
-        weaver.add(own + "http1/Http1Codec$AbstractSource", "endOfInput", "", OLD_END);
-        for (String kind : new String[] {"FixedLength", "Chunked", "UnknownLength"}) weaver.add(own + "http1/Http1Codec$" + kind + "Source", "read", buffer, OLD_ERROR);
+        weaver.add(own + "http1/Http1Codec$AbstractSource", "read", buffer, RECEIVED)
+            .add(own + "http1/Http1Codec$AbstractSource", "endOfInput", "", OLD_END);
+        for (String kind : new String[] {"FixedLength", "Chunked", "UnknownLength"}) {
+            weaver.add(own + "http1/Http1Codec$" + kind + "Source", "read", buffer, OLD_ERROR).add(own + "http1/Http1Codec$" + kind + "Source", "close", "()", OLD_CLOSE);
+        }
     }
 
     private static final Hook ENQUEUE = new Hook() {
@@ -268,18 +271,42 @@ final class OkHttp {
         @Override
         void failed(Object state, Object self, Object[] args, Throwable error) {
             Call call = CALLS.get(self);
-            if (call != null) call.fail(error);
+            if (call != null && CLOSING.get(self) == null) call.fail(error);
+        }
+    };
+
+    /** To use the connection again it looks for the end of the body, for a moment. The app doesn't get to know what comes of that. */
+    private static final Attached<Boolean> CLOSING = new Attached<Boolean>();
+
+    private static final Hook OLD_CLOSE = new Hook() {
+        @Override
+        Object before(Object self, Object[] args) {
+            CLOSING.put(self, true);
+            return null;
         }
     };
 
     private static final Hook CLOSED = new Hook() {
         @Override
-        Object before(Object self, Object[] args) {
+        Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
+            Call call = CALLS.get(self);
+            if (call != null && !call.isOver()) call.end(!isRead(Its.call(self, "delegate")), null, null);
+            return result;
+        }
+
+        @Override
+        void failed(Object state, Object self, Object[] args, Throwable error) {
             Call call = CALLS.get(self);
             if (call != null) call.end(true, null, null);
-            return null;
         }
     };
+
+    /** Whether nothing but the end was left. One that has no length says so after its last byte, and few look for it. */
+    private static boolean isRead(Object source) throws Exception {
+        String name = source.getClass().getName();
+        if (name.endsWith("$ChunkedSource")) return !(Boolean) Its.get(source, "hasMoreChunks");
+        return name.endsWith("$FramingSource") && (Boolean) Its.get(source, "finished") && Its.call(Its.get(source, "readBuffer"), "size").equals(0L) && Its.call(Its.get(source, "receiveBuffer"), "size").equals(0L);
+    }
 
     /** `endOfInput(isWhole, error)` */
     private static final Hook OLD_END = new Hook() {

@@ -1,8 +1,12 @@
 package shop;
 
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -30,6 +34,15 @@ public final class Cases {
 
     interface Case {
         Object run() throws Exception;
+    }
+
+    /** Read as many bytes as there are, and no further, as a parser of JSON does. The server hasn't said that these are all. */
+    static String justEnough(InputStream body) throws IOException {
+        try (DataInputStream in = new DataInputStream(body)) {
+            byte[] all = new byte["{'route':'json','ok':true}".length()];
+            in.readFully(all);
+            return new String(all, StandardCharsets.UTF_8);
+        }
     }
 
     public static void run(String[] names) throws Exception {

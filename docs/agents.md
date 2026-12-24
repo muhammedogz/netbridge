@@ -86,7 +86,7 @@ Every message has these three:
 
 **`body`**: the next piece of the response body, in `body`.
 
-**`end`**: the app has the whole response. `cancelled` is `true` if it stopped reading before the end. `trailers` has the headers that came after the body, as a list of names and values. The message can also have what `response` and `body` have.
+**`end`**: the app has the whole response. `cancelled` is `true` if it stopped reading before the end. Send it whenever the end wasn't seen: the collector drops it for JSON that is whole. `trailers` has the headers that came after the body, as a list of names and values. The message can also have what `response` and `body` have.
 
 **`error`**: the call failed, with the reason in `error`, for example `ConnectionRefusedError: [Errno 111] Connection refused`.
 

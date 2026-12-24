@@ -7,6 +7,7 @@
 
 import { grpcAsHttp, grpcCodeName, outcomeOf, readMessages } from './grpc';
 import type { GrpcOutcome } from './grpc';
+import { isWholeJson } from './json';
 
 /**
  * Where an entry came from: an outbound call through fetch, the http or http2
@@ -340,7 +341,17 @@ export function mergeEvent<T extends { id: string; state?: EntryState }>(
     const grpc = outcomeOf(sideOf(target, 'response'), (target as Partial<Entry>).resTrailers);
     if (grpc) fields.grpc = grpc;
   }
+  if (event.phase === 'end' && fields.cancelled && hasWholeJson(sideOf(target, 'response'))) delete fields.cancelled;
   return target;
+}
+
+/**
+ * A parser stops at the last bracket. If the length wasn't known, the server
+ * still has to say that this was all, which few apps wait for.
+ */
+function hasWholeJson({ headers, body, encoding, truncated }: CapturedSide): boolean {
+  if (!body || truncated || encoding === 'base64') return false;
+  return /^[^;]*[/+]json\s*(;|$)/i.test(headers?.['content-type'] ?? '') && isWholeJson(body);
 }
 
 /** One side of a call: the headers, and the body as it was kept. */

@@ -106,6 +106,14 @@ public final class Mocks {
         }
     }
 
+    private static String valueOf(org.apache.http.Header header) {
+        return header == null ? null : header.getValue();
+    }
+
+    private static String valueOf(org.apache.hc.core5.http.Header header) {
+        return header == null ? null : header.getValue();
+    }
+
     private static final CloseableHttpClient HC4 = HttpClients.createDefault();
 
     private static Object[] hc4(String url, int timeout) throws IOException {
@@ -113,7 +121,7 @@ public final class Mocks {
         request.setEntity(new StringEntity("sent"));
         request.setConfig(RequestConfig.custom().setSocketTimeout(timeout).build());
         try (CloseableHttpResponse response = HC4.execute(request)) {
-            return new Object[] {response.getStatusLine().getStatusCode(), response.getFirstHeader("x-mock"), request.getURI(), org.apache.http.util.EntityUtils.toString(response.getEntity())};
+            return new Object[] {response.getStatusLine().getStatusCode(), valueOf(response.getFirstHeader("x-mock")), request.getURI(), org.apache.http.util.EntityUtils.toString(response.getEntity())};
         }
     }
 
@@ -123,6 +131,6 @@ public final class Mocks {
         org.apache.hc.client5.http.classic.methods.HttpPost request = new org.apache.hc.client5.http.classic.methods.HttpPost(url);
         request.setEntity(new org.apache.hc.core5.http.io.entity.StringEntity("sent"));
         request.setConfig(org.apache.hc.client5.http.config.RequestConfig.custom().setResponseTimeout(timeout, TimeUnit.MILLISECONDS).build());
-        return HC5.execute(request, response -> new Object[] {response.getCode(), response.getFirstHeader("x-mock"), url, org.apache.hc.core5.http.io.entity.EntityUtils.toString(response.getEntity())});
+        return HC5.execute(request, response -> new Object[] {response.getCode(), valueOf(response.getFirstHeader("x-mock")), url, org.apache.hc.core5.http.io.entity.EntityUtils.toString(response.getEntity())});
     }
 }

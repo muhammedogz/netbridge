@@ -88,7 +88,10 @@ public final class Others {
 
     private static String statusOf(String name, String body) {
         try {
-            return "" + sent(Cases.ORIGIN + "/echo?" + name, body).getResponseCode();
+            HttpURLConnection connection = sent(Cases.ORIGIN + "/echo?" + name, body);
+            int status = connection.getResponseCode();
+            UrlConnections.read(status < 400 ? connection.getInputStream() : connection.getErrorStream());
+            return "" + status;
         } catch (IOException error) {
             return error.getMessage();
         }

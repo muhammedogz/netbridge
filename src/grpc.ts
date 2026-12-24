@@ -5,6 +5,7 @@
  *
  * Imported by the browser bundle too, so no Node APIs.
  */
+import { isWholeJson } from './json';
 import type { CapturedSide } from './protocol';
 
 /** How a gRPC call can end, by number. */
@@ -268,15 +269,6 @@ export function byNumber(bytes: Uint8Array, cut = false): Message | undefined {
   return parse(bytes, cut, 0)?.message;
 }
 
-function isJson(text: string): boolean {
-  try {
-    JSON.parse(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A message as JSON text when nothing is known of its type. gRPC leaves it to
  * the app how to write messages, so it may also be JSON already, or text.
@@ -284,7 +276,7 @@ function isJson(text: string): boolean {
 export function unknownAsJson(bytes: Uint8Array, cut = false): string {
   const text = asText(bytes);
   // Nothing in protobuf starts with either of these.
-  if (text && /^[[{]/.test(text) && isJson(text)) return text;
+  if (text && /^[[{]/.test(text) && isWholeJson(text)) return text;
   return JSON.stringify(byNumber(bytes, cut) ?? text ?? `base64:${toBase64(bytes)}`);
 }
 

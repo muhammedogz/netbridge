@@ -290,6 +290,20 @@ describe('mergeEvent', () => {
     assert.deepEqual([e.state, e.cancelled, e.resBody], ['done', undefined, 'all of it']);
   });
 
+  it('takes JSON for read to the end when it is whole', () => {
+    const isCancelled = (resBody, type = 'application/json; charset=utf-8', more = {}) =>
+      mergeEvent(undefined, { id: 'r', phase: 'end', status: 200, cancelled: true, resBody, resHeaders: { 'content-type': type }, ...more }).cancelled;
+    assert.equal(isCancelled('{"id":1}'), undefined);
+    assert.equal(isCancelled('\n[1, 2]\n', 'application/problem+json'), undefined);
+    assert.equal(isCancelled('{"id":1'), true);
+    assert.equal(isCancelled('12'), true, 'it may have more digits');
+    assert.equal(isCancelled(''), true);
+    assert.equal(isCancelled('{"id":1}', 'application/x-ndjson'), true, 'there may be more lines');
+    assert.equal(isCancelled('{"id":1}', 'text/event-stream'), true);
+    assert.equal(isCancelled('{"id":1}', undefined, { resBodyTruncated: true }), true);
+    assert.equal(mergeEvent(undefined, { id: 'r', phase: 'end', cancelled: true, resBody: '{}' }).cancelled, true);
+  });
+
   it('has how a gRPC call ended from its response, unless the client has told', () => {
     const answer = { status: 200, resHeaders: { 'content-type': 'application/grpc', 'grpc-status': '5' } };
     let e = mergeEvent(undefined, { id: 'g', phase: 'response', ...answer });

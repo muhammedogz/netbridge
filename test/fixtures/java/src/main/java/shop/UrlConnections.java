@@ -6,7 +6,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Authenticator;
 import java.net.HttpURLConnection;
+import java.net.PasswordAuthentication;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -150,6 +152,22 @@ final class UrlConnections {
         int first = connection.getInputStream().read();
         connection.disconnect();
         return first;
+    }
+
+    /** Asked for a password, it sends the request again over the same connection. */
+    static Object urlPassword() throws IOException {
+        Authenticator.setDefault(new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                return new PasswordAuthentication("app", "secret".toCharArray());
+            }
+        });
+        HttpURLConnection connection = to(url("/private"));
+        return new Object[] {connection.getResponseCode(), read(connection.getInputStream())};
+    }
+
+    static Object urlJustEnough() throws IOException {
+        return Cases.justEnough(to(url("/json")).getInputStream());
     }
 
     static Object urlTooSlow() throws IOException {

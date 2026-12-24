@@ -97,6 +97,21 @@ final class JdkClient {
         return new Object[] {first, Cases.resultOf(in::read)};
     }
 
+    static Object jdkPassword() throws Exception {
+        HttpClient client = HttpClient.newBuilder().authenticator(new java.net.Authenticator() {
+            @Override
+            protected java.net.PasswordAuthentication getPasswordAuthentication() {
+                return new java.net.PasswordAuthentication("app", "secret".toCharArray());
+            }
+        }).build();
+        HttpResponse<String> response = client.send(to(url("/private")).build(), BodyHandlers.ofString());
+        return new Object[] {response.statusCode(), response.body(), response.previousResponse().get().statusCode()};
+    }
+
+    static Object jdkJustEnough() throws Exception {
+        return Cases.justEnough(CLIENT.send(to(url("/json")).build(), BodyHandlers.ofInputStream()).body());
+    }
+
     static Object jdkTimeout() throws Exception {
         return CLIENT.send(to("http://10.255.255.1/?case=jdkTimeout").timeout(Duration.ofMillis(200)).build(), BodyHandlers.ofString());
     }

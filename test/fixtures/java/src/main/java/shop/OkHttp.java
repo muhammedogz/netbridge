@@ -122,6 +122,15 @@ final class OkHttp {
         }
     }
 
+    static Object okPassword() throws IOException {
+        OkHttpClient client = CLIENT.newBuilder().authenticator((route, response) -> response.request().newBuilder().header("Authorization", okhttp3.Credentials.basic("app", "secret")).build()).build();
+        return seen(client.newCall(to(url("/private")).build()).execute());
+    }
+
+    static Object okJustEnough() throws IOException {
+        return Cases.justEnough(CLIENT.newCall(to(url("/json")).build()).execute().body().byteStream());
+    }
+
     static Object okTooSlow() throws IOException {
         OkHttpClient client = CLIENT.newBuilder().readTimeout(50, TimeUnit.MILLISECONDS).build();
         return seen(client.newCall(to(url("/slow?times=600")).build()).execute());

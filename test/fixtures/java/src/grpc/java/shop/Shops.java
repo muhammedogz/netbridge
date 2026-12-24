@@ -334,6 +334,10 @@ final class Shops {
                 }
 
                 @Override
+                public void start(Listener2 listener) {
+                }
+
+                @Override
                 public void shutdown() {
                 }
             };

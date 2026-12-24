@@ -48,6 +48,7 @@ final class UrlConnections {
             .add(secure, "getNewHttpClient", "", CONNECT)
             .add(connection, "connect", "()V", new Connect())
             .add(secure, "connect", "()V", CONNECT_SECURELY)
+            .add(connection, "writeRequests", "()V", GO_ON)
             .add(client, "writeRequests", "Lsun/net/www/http/PosterOutputStream;Z)", WRITE)
             .add(client, "parseHTTP", "", READ)
             .add(connection, "getInputStream0", "", BODY)
@@ -133,6 +134,15 @@ final class UrlConnections {
         if (before != null) before.end();
     }
 
+    /** It is the same client if the server only wants a password. */
+    private static final Hook GO_ON = new Hook() {
+        @Override
+        Object before(Object self, Object[] args) {
+            goesOn((HttpURLConnection) self);
+            return null;
+        }
+    };
+
     private static Message told(Rule rule) {
         Message more = new Message().add("stack", Lines.ofApp());
         return rule == null ? more : more.add("mocked", rule.id).add("mockAction", rule.action);
@@ -150,9 +160,6 @@ final class UrlConnections {
             URL url = exchange != null ? exchange.url : new URL((URL) Its.get(self, "url"), line[1]);
             if (Link.isOwn(url.getHost(), url.getPort())) return null;
             Headers headers = headersIn(head, 1);
-            // It is the same client if the server only wants a password.
-            Call before = CALLS.get(self);
-            if (before != null && before.isAnswered()) before.end();
             Call call = new Call(line[0], withoutFragment(url), headers, Context.inbound(), told(exchange == null ? null : exchange.rule));
             CALLS.put(self, call);
             if (args[1] != null) {

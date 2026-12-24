@@ -403,11 +403,13 @@ for (const { name, folder, bin } of PROJECTS) {
       env.ORIGIN = origin.url;
       const port = await freePort();
       const [file, ...args] = command(port);
-      const metro = spawn(file, args, { cwd: folder, env: { ...process.env, ...env }, stdio: 'ignore' });
+      const metro = spawn(file, args, { cwd: folder, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
       started.push(metro);
+      let said = '';
+      for (const stream of [metro.stdout, metro.stderr]) stream.setEncoding('utf8').on('data', (text) => (said += text));
       let alone;
       try {
-        await isUp(port);
+        await isUp(port).catch((error) => assert.fail(`${error.message}\nMetro said: ${said}`));
         alone = await runPhone(port, { env: { PHONE_RN: version() } });
       } finally {
         end(metro);

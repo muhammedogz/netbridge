@@ -24,6 +24,27 @@ const reader = (type, ...files) => {
 /** The same for a message with these fields. */
 const withFields = (fields, more) => reader('a.b.M', protoFile('a.b', { M: fields }, more));
 
+/** Those of the types that come with protobuf. */
+const GOOGLE_FILE = protoFile(
+  'google.protobuf',
+  {
+    Timestamp: ['int64 seconds = 1', 'int32 nanos = 2'],
+    Duration: ['int64 seconds = 1', 'int32 nanos = 2'],
+    FieldMask: ['repeated string paths = 1'],
+    Struct: ['repeated message google.protobuf.Struct.FieldsEntry fields = 1', { FieldsEntry: ['string key = 1', 'message google.protobuf.Value value = 2'] }],
+    Value: ['enum google.protobuf.NullValue null_value = 1', 'double number_value = 2', 'string string_value = 3', 'bool bool_value = 4', 'message google.protobuf.Struct struct_value = 5', 'message google.protobuf.ListValue list_value = 6'],
+    ListValue: ['repeated message google.protobuf.Value values = 1'],
+    Any: ['string type_url = 1', 'bytes value = 2'],
+    Int64Value: ['int64 value = 1'],
+    StringValue: ['string value = 1'],
+    BoolValue: ['bool value = 1'],
+    BytesValue: ['bytes value = 1'],
+    Empty: [],
+  },
+  { enums: { NullValue: ['NULL_VALUE'] } }
+);
+const anyOf = (type, value) => Buffer.concat([bytes(1, `x.com/${type}`), bytes(2, value)]);
+
 describe('a message whose .proto file is known', () => {
   it('has the names that this gives', () => {
     const product = reader('shop.v1.Product', SHOP_FILE);
@@ -48,7 +69,7 @@ describe('a message whose .proto file is known', () => {
     assert.deepEqual(one('sfixed64', eight(1, 'writeBigInt64LE', low)), [String(low)]);
     assert.deepEqual(one('double', ...[0.1, Number.NaN, Number.NEGATIVE_INFINITY].map((n) => eight(1, 'writeDoubleLE', n))), [0.1, 'NaN', '-Infinity']);
     assert.deepEqual(one('float', ...[0.1, 16777216].map((n) => four(1, 'writeFloatLE', n))), [0.1, 16777216]);
-    assert.deepEqual(one('bool', int(1, 1), int(1, 0)), [true, false]);
+    assert.deepEqual(one('bool', int(1, 1), int(1, 0), int(1, 2n ** 32n)), [true, false, true]);
   });
 
   it('has names for the values of enums, lists, and maps', () => {
@@ -77,24 +98,7 @@ describe('a message whose .proto file is known', () => {
   });
 
   it('has the form that JSON has for the types of Google', () => {
-    const google = protoFile(
-      'google.protobuf',
-      {
-        Timestamp: ['int64 seconds = 1', 'int32 nanos = 2'],
-        Duration: ['int64 seconds = 1', 'int32 nanos = 2'],
-        FieldMask: ['repeated string paths = 1'],
-        Struct: ['repeated message google.protobuf.Struct.FieldsEntry fields = 1', { FieldsEntry: ['string key = 1', 'message google.protobuf.Value value = 2'] }],
-        Value: ['enum google.protobuf.NullValue null_value = 1', 'double number_value = 2', 'string string_value = 3', 'bool bool_value = 4', 'message google.protobuf.Struct struct_value = 5', 'message google.protobuf.ListValue list_value = 6'],
-        ListValue: ['repeated message google.protobuf.Value values = 1'],
-        Any: ['string type_url = 1', 'bytes value = 2'],
-        Int64Value: ['int64 value = 1'],
-        StringValue: ['string value = 1'],
-        BoolValue: ['bool value = 1'],
-        Empty: [],
-      },
-      { enums: { NullValue: ['NULL_VALUE'] } }
-    );
-    const as = (type, ...parts) => reader('a.b.M', google, SHOP_FILE, protoFile('a.b', { M: [`message google.protobuf.${type} it = 1`] }))(bytes(1, Buffer.concat(parts))).it;
+    const as = (type, ...parts) => reader('a.b.M', GOOGLE_FILE, protoFile('a.b', { M: [`message google.protobuf.${type} it = 1`] }))(bytes(1, Buffer.concat(parts))).it;
     assert.equal(as('Timestamp', int(1, 1_700_000_000)), '2023-11-14T22:13:20Z');
     assert.equal(as('Timestamp', int(1, -1), int(2, 500_000_000)), '1969-12-31T23:59:59.500Z');
     assert.equal(as('Timestamp', int(2, 1)), '1970-01-01T00:00:00.000000001Z');
@@ -102,14 +106,32 @@ describe('a message whose .proto file is known', () => {
     assert.deepEqual([as('Duration', int(1, 90)), as('Duration', int(2, -250_000_000)), as('Duration')], ['90s', '-0.250s', '0s']);
     assert.equal(as('FieldMask', bytes(1, 'user.first_name'), bytes(1, 'id')), 'user.firstName,id');
     assert.deepEqual([as('Int64Value', int(1, 5)), as('Int64Value'), as('StringValue'), as('BoolValue')], ['5', '0', '', false]);
+    assert.deepEqual([as('BytesValue', bytes(1, [0, 255])), as('BytesValue')], ['AP8=', '']);
     const number = eight(2, 'writeDoubleLE', 1.5);
     const list = bytes(6, Buffer.concat([bytes(1, int(1, 0)), bytes(1, number), bytes(1, bytes(3, 'x'))]));
     assert.deepEqual(as('Struct', bytes(1, Buffer.concat([bytes(1, 'list'), bytes(2, list)]))), { list: [null, 1.5, 'x'] });
-    const any = (type, value) => as('Any', bytes(1, `type.googleapis.com/${type}`), bytes(2, value));
-    assert.deepEqual(any('shop.v1.Price', int(1, 5)), { '@type': 'type.googleapis.com/shop.v1.Price', cents: '5' });
-    assert.deepEqual(any('google.protobuf.Duration', int(1, 5)), { '@type': 'type.googleapis.com/google.protobuf.Duration', value: '5s' });
-    assert.deepEqual(any('who.Knows', int(1, 5)), { '@type': 'type.googleapis.com/who.Knows', value: 'CAU=' });
     assert.deepEqual(as('Empty'), {});
+  });
+
+  it('can have a message of any type in it', () => {
+    const read = reader('google.protobuf.Any', GOOGLE_FILE, SHOP_FILE);
+    const price = Buffer.concat([int(1, 5), bytes(2, 'EUR')]);
+    assert.deepEqual(read(anyOf('shop.v1.Price', price)), { '@type': 'x.com/shop.v1.Price', cents: '5', currency: 'EUR' });
+    // A type with a form of its own may be no object in JSON.
+    assert.deepEqual(read(anyOf('google.protobuf.Duration', int(1, 5))), { '@type': 'x.com/google.protobuf.Duration', value: '5s' });
+    assert.deepEqual(read(anyOf('google.protobuf.Any', anyOf('shop.v1.Price', ''))), { '@type': 'x.com/google.protobuf.Any', value: { '@type': 'x.com/shop.v1.Price' } });
+    assert.deepEqual(read(bytes(1, 'x.com/google.protobuf.Empty')), { '@type': 'x.com/google.protobuf.Empty' });
+    assert.deepEqual(read([]), {});
+    for (const [type, value] of [['who.Knows', price], ['shop.v1.Price', 'something else'], ['constructor', price]]) {
+      assert.deepEqual(read(anyOf(type, value)), { '@type': `x.com/${type}`, value: Buffer.from(value).toString('base64') });
+    }
+    assert.deepEqual(read(anyOf('shop.v1.Price', price).subarray(0, -1), true), { '@type': 'x.com/shop.v1.Price', cents: '5', currency: 'EU' });
+    // However many there are in each other, this must not take long: it holds up everything else.
+    let deep = Buffer.alloc(0);
+    while (deep.length < 65536) deep = anyOf('google.protobuf.Any', deep);
+    let levels = 0;
+    for (let it = read(deep); typeof it === 'object'; it = it.value) levels++;
+    assert.equal(levels, 101);
   });
 
   it('can have groups and extensions, as those of proto2 can', () => {

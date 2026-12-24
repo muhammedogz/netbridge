@@ -6,7 +6,7 @@
  * The JSON is the one that protobuf has a mapping for, with the names as they
  * are in the .proto file.
  */
-import { byNumber, fromBase64, shortest, toBase64 } from './grpc';
+import { byNumber, shortest, toBase64 } from './grpc';
 
 interface Field {
   name: string;
@@ -57,6 +57,11 @@ class Reader {
   /** What has not been read yet. */
   get rest(): Uint8Array {
     return this.bytes.subarray(this.at, this.end);
+  }
+
+  /** Bytes are base64 in JSON. */
+  toJSON(): string {
+    return toBase64(this.rest);
   }
 
   /** Go on for that many bytes. Returns where they start. */
@@ -127,7 +132,7 @@ const NUMBERS: Record<number, [wire: number, read: (from: Reader) => unknown] | 
   5: [VARINT, (from) => from.short() | 0],
   6: [EIGHT_BYTES, (from) => String(from.eight())],
   7: [FOUR_BYTES, (from) => from.four()],
-  8: [VARINT, (from) => from.short() !== 0],
+  8: [VARINT, (from) => from.long() !== 0n],
   13: [VARINT, (from) => from.short()],
   [ENUM]: [VARINT, (from) => from.short() | 0],
   15: [FOUR_BYTES, (from) => from.four() | 0],
@@ -144,8 +149,8 @@ const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
 /** `.5` for half a second: with three, six or nine digits, or nothing for none. */
 const fraction = (nanos: number) => (nanos ? `.${String(nanos).padStart(9, '0').replace(/(?:000){1,2}$/, '')}` : '');
 
-/** The types that have a form of their own in JSON, by their name in google.protobuf. */
-const WELL_KNOWN: Record<string, (message: any, types: Types) => unknown> = {
+/** The forms that types of google.protobuf have in JSON. That of Any is in the class Types. */
+const FORMS: Record<string, (message: any, types: Types) => unknown> = {
   Timestamp({ seconds = '0', nanos = 0 }) {
     const date = new Date(Number(seconds) * 1000).toISOString();
     return date.length === 24 ? `${date.slice(0, 19)}${fraction(nanos)}Z` : undefined;
@@ -155,16 +160,12 @@ const WELL_KNOWN: Record<string, (message: any, types: Types) => unknown> = {
   Struct: ({ fields = {} }) => fields,
   ListValue: ({ values = [] }) => values,
   Value: (message) => ('null_value' in message ? null : (Object.values(message)[0] ?? null)),
-  Any({ type_url: url = '', value = '' }, types) {
-    const type = url.slice(url.lastIndexOf('/') + 1);
-    const inner = types.message(fromBase64(value), type);
-    const isPlain = inner && !type.startsWith('google.protobuf.');
-    return isPlain ? { '@type': url, ...(inner as Json) } : { '@type': url, value: inner ?? value };
-  },
 };
 for (const name of ['Double', 'Float', 'Int64', 'UInt64', 'Int32', 'UInt32', 'Bool', 'String', 'Bytes']) {
-  WELL_KNOWN[`${name}Value`] = ({ value }, types) => value ?? types.emptyIn(`google.protobuf.${name}Value`);
+  FORMS[`${name}Value`] = ({ value }, types) => value ?? types.emptyIn(`google.protobuf.${name}Value`);
 }
+const WELL_KNOWN = new Map(Object.entries(FORMS).map(([name, form]) => [`google.protobuf.${name}`, form]));
+const ANY = 'google.protobuf.Any';
 
 /** Message types and enums, by their full names. */
 export class Types {
@@ -209,7 +210,7 @@ export class Types {
     return types;
   }
 
-  /** The message as an object. Undefined if nothing is known of its type, or if it is of another one. */
+  /** The message as an object to make JSON of. Undefined if nothing is known of its type, or if it is of another one. */
   message(bytes: Uint8Array, type: string, isCut = false): unknown {
     if (!this.messages.has(type)) return undefined;
     try {
@@ -251,16 +252,30 @@ export class Types {
     }
     if (unknown.length > 0) Object.assign(out, byNumber(joined(unknown)));
     if (type.isEntry) return { key: this.empty(type.fields.get(1)!), value: this.empty(type.fields.get(2)!), ...out };
-    return this.wellKnown(name, out);
+    return name === ANY ? this.any(out, depth) : this.wellKnown(name, out);
   }
 
   /** The message in the form that its type has in JSON, if it is one of those. */
   private wellKnown(name: string, message: Json): unknown {
     try {
-      const own = name.startsWith('google.protobuf.') ? WELL_KNOWN[name.slice(16)]?.(message, this) : undefined;
+      const own = WELL_KNOWN.get(name)?.(message, this);
       return own === undefined ? message : own;
     } catch {
       return message; // such as a year that dates don't have
+    }
+  }
+
+  /** An Any has another message in it, and the name of its type. */
+  private any(message: Json, depth: number): Json {
+    const { type_url: url, value = new Reader(new Uint8Array()) } = message as { type_url?: string; value?: Reader };
+    if (!url) return message;
+    const type = url.slice(url.lastIndexOf('/') + 1);
+    const { rest } = value;
+    try {
+      const inner = this.read(value, type, depth + 1);
+      return type === ANY || WELL_KNOWN.has(type) ? { '@type': url, value: inner } : { '@type': url, ...(inner as Json) };
+    } catch {
+      return { '@type': url, value: toBase64(rest) }; // nothing is known of that type, or it is of another one
     }
   }
 
@@ -283,7 +298,7 @@ export class Types {
     if (number !== undefined) return number;
     if (kind === TEXT) return utf8.decode(from.rest);
     if (kind === MESSAGE && this.messages.has(of)) return this.read(from, of, depth + 1);
-    return toBase64(from.rest);
+    return from;
   }
 
   private put(out: Json, { name, isList, of }: Field, value: unknown): void {

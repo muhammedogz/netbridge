@@ -44,7 +44,7 @@ internal sealed class Rule
     {
         var rule = Link.Rules().FirstOrDefault(one => one.Matches(method.ToUpperInvariant(), url));
         // The app would get an error of ours if nobody were there to answer.
-        return rule is { Action: "response" } && !Link.TakesCalls() ? null : rule;
+        return rule is { Action: not "delay" } && !Link.TakesCalls() ? null : rule;
     }
 
     private bool Matches(string ofCall, string url)

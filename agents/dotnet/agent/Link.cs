@@ -231,15 +231,7 @@ internal static class Link
         waitUntil = Now + LongPatience;
         try
         {
-            socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true, Blocking = false };
-            try
-            {
-                socket.Connect(IPAddress.Loopback, Port);
-            }
-            catch (SocketException error) when (error.SocketErrorCode is SocketError.WouldBlock or SocketError.InProgress)
-            {
-                if (!WaitFor(SelectMode.SelectWrite, Patience) || !socket.Connected) throw;
-            }
+            socket = Dial();
             var from = 0;
             if (!SendAll(Head, ref from, Patience)) throw new SocketException((int)SocketError.TimedOut);
         }
@@ -251,6 +243,24 @@ internal static class Link
         Received.Clear();
         lock (Files) Files.Clear();
         return true;
+    }
+
+    /// <summary>On Windows it takes two seconds until a port that nobody listens on refuses a connection. That is too long.</summary>
+    private static Socket Dial()
+    {
+        var one = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true, Blocking = false };
+        try
+        {
+            one.Connect(IPAddress.Loopback, Port);
+        }
+        catch (SocketException error)
+        {
+            var isUnderWay = error.SocketErrorCode is SocketError.WouldBlock or SocketError.InProgress;
+            if (isUnderWay && one.Poll(Patience * 1000, SelectMode.SelectWrite) && one.Connected) return one;
+            one.Dispose();
+            throw;
+        }
+        return one;
     }
 
     private static void Disconnect()
@@ -342,11 +352,11 @@ internal static class Link
     /// </summary>
     public static bool TakesCalls()
     {
-        // One that is reset leaves nothing behind that takes up a port for a while.
-        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { LingerState = new LingerOption(true, 0) };
         try
         {
-            probe.Connect(IPAddress.Loopback, Port);
+            using var probe = Dial();
+            // One that is reset leaves nothing behind that takes up a port for a while.
+            probe.LingerState = new LingerOption(true, 0);
             return true;
         }
         catch (SocketException)
@@ -388,9 +398,11 @@ internal static class Link
         }
         waitUntil = Now + LongPatience;
         if (!Lock.Wait(LongPatience)) return;
-        isOver = isLast;
         try
         {
+            // Another thread may have been here for the last time while this one waited.
+            if (isOver) return;
+            isOver = isLast;
             if (socket == null || !Meet(TimeLeft) || !WriteFor(TimeLeft)) return;
             var from = 0;
             SendAll(Encoding.ASCII.GetBytes("0\r\n\r\n"), ref from, TimeLeft);
@@ -403,7 +415,7 @@ internal static class Link
         finally
         {
             Disconnect();
-            if (!isLast) retryAt = long.MinValue;
+            if (!isOver) retryAt = long.MinValue;
             Lock.Release();
         }
     }

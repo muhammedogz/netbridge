@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -202,6 +204,56 @@ public static class Cases
         using var response = request.GetResponse();
         using var client = new WebClient();
         return new[] { new StreamReader(response.GetResponseStream()).ReadToEnd(), await client.DownloadStringTaskAsync(Url("/json")) };
+    }
+
+    /// <summary>With a callback, as it was done before there was `await`.</summary>
+    private static async Task<object?> Callbacks()
+    {
+        using var stream = await Client.GetStreamAsync(Url("/json"));
+        var (buffer, state, text) = (new byte[10], new object(), "");
+        var whole = new TaskCompletionSource<string>();
+        void Read() => stream.BeginRead(buffer, 0, buffer.Length, result =>
+        {
+            var count = stream.EndRead(result);
+            text += Encoding.ASCII.GetString(buffer, 0, count);
+            if (count > 0 && result.AsyncState == state) Read();
+            else whole.SetResult(text);
+        }, state);
+        Read();
+        return await whole.Task;
+    }
+
+    /// <summary>A plugin that makes a call. Once the app has no more use for it, nobody may hold on to it.</summary>
+    private static async Task<object?> Plugin()
+    {
+        var plugin = CallFromPlugin();
+        for (var i = 0; plugin.IsAlive && i < 100; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            await Task.Delay(10);
+        }
+        return plugin.IsAlive ? "still there" : "gone";
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CallFromPlugin()
+    {
+        var context = new AssemblyLoadContext("plugin", isCollectible: true);
+        var caller = context.LoadFromAssemblyPath(typeof(Caller).Assembly.Location).GetType(typeof(Caller).FullName!)!;
+        caller.GetMethod("Call")!.Invoke(null, new object[] { Url("/json", "Plugin") });
+        context.Unload();
+        return new WeakReference(context);
+    }
+
+    public static class Caller
+    {
+        public static void Call(string url)
+        {
+            using var client = new HttpClient();
+            using var response = client.Send(new HttpRequestMessage(HttpMethod.Get, url));
+            response.Content.ReadAsStream().CopyTo(Stream.Null);
+        }
     }
 
     /// <summary>One that waits for something before it sends, as those for tokens do, and one that tries again.</summary>

@@ -21,9 +21,10 @@ internal static class StartupHook
                 InAgent("Agent", "Start");
                 return;
             }
-            // Someone has this start an app with other hooks.
-            var hooks = Array.Find(Environment.GetCommandLineArgs(), arg => arg.StartsWith("DOTNET_STARTUP_HOOKS="));
-            if (hooks != null && !hooks.Contains(Self)) InAgent("Restart", "With", hooks, hooks + Path.PathSeparator + Self);
+            // Someone has this start an app with other hooks. What comes after `--` is for the app.
+            var args = Environment.GetCommandLineArgs();
+            var at = Array.FindIndex(args, arg => arg == "--" || arg.StartsWith("DOTNET_STARTUP_HOOKS="));
+            if (at > 0 && args[at - 1] is "-e" or "--environment" && !args[at].Contains(Self)) InAgent("Restart", "With", at, args[at] + Path.PathSeparator + Self);
         }
         catch (Exception error)
         {

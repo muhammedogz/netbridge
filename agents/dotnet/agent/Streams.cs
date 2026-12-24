@@ -60,6 +60,15 @@ internal sealed class WatchedWrites : Stream
         stream.WriteByte(value);
     }
 
+    public override IAsyncResult BeginWrite(byte[] buffer, int offset, int count, AsyncCallback? callback, object? state)
+    {
+        ValidateBufferArguments(buffer, offset, count);
+        seen.Quietly(buffer.AsSpan(offset, count));
+        return stream.BeginWrite(buffer, offset, count, callback, state);
+    }
+
+    public override void EndWrite(IAsyncResult result) => stream.EndWrite(result);
+
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token)
     {
         ValidateBufferArguments(buffer, offset, count);
@@ -164,7 +173,25 @@ internal sealed class WatchedReads : Stream
         return Got(buffer.Span, count);
     }
 
-    // Not left to what Stream has for this: if the body ends too early, .NET words that in another way here.
+    // What Stream has for these two takes up a thread for as long as nothing comes in.
+    public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback? callback, object? state)
+    {
+        // The app finds its state in the result, which the task of ReadAsync() has no place for.
+        var source = new TaskCompletionSource<int>(state);
+        var read = ReadAsync(buffer, offset, count, CancellationToken.None);
+        read.ConfigureAwait(false).GetAwaiter().OnCompleted(() =>
+        {
+            if (read.IsFaulted) source.SetException(read.Exception!.InnerExceptions);
+            else if (read.IsCanceled) source.SetCanceled();
+            else source.SetResult(read.Result);
+            callback?.Invoke(source.Task);
+        });
+        return source.Task;
+    }
+
+    public override int EndRead(IAsyncResult result) => ((Task<int>)result).GetAwaiter().GetResult();
+
+    // Not left to what Stream has for this either: if the body ends too early, .NET words that in another way here.
     public override void CopyTo(Stream destination, int bufferSize)
     {
         ValidateCopyToArguments(destination, bufferSize);

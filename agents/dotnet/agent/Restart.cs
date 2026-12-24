@@ -10,13 +10,14 @@ namespace Netbridge;
 /// </summary>
 public static class Restart
 {
-    /// <summary>`hooks`: the argument, as it is and as it is to be. Only the end of the process comes back from here.</summary>
-    public static void With(string hooks, string allHooks)
+    /// <summary>With `hooks` as the argument at that place. Only the end of the process comes back from here.</summary>
+    public static void With(int place, string hooks)
     {
         if (Environment.ProcessPath is not { } dotnet) return;
+        var args = Environment.GetCommandLineArgs();
+        args[place] = hooks;
         // The first one is dotnet.dll, which that program finds by itself.
-        var args = Environment.GetCommandLineArgs()[1..];
-        args[Array.IndexOf(args, hooks)] = allHooks;
+        args = args[1..];
         if (!OperatingSystem.IsWindows())
         {
             // The process stays the one that `dotnet watch` has started. Should it fail, all goes on without netbridge.
@@ -28,10 +29,49 @@ public static class Restart
         // Ctrl+C is for all that share the console. This one ends when the other has.
         Console.CancelKeyPress += (_, pressed) => pressed.Cancel = true;
         using var process = Process.Start(start)!;
+        var job = CreateJobObject(IntPtr.Zero, null);
+        EndWithThisOne(job, true);
+        AssignProcessToJobObject(job, process.Handle);
         process.WaitForExit();
+        // What the app has left behind goes on, as it would without netbridge.
+        EndWithThisOne(job, false);
         Environment.Exit(process.ExitCode);
     }
 
     [DllImport("libc", EntryPoint = "execv")]
     private static extern int Execute(string path, string?[] args);
+
+    /// <summary>
+    /// If the app takes its time to end, `dotnet watch` ends the process that it has started, and that alone. On Windows
+    /// the others would go on. So they are in a job, which is over once nobody has a handle to it.
+    /// </summary>
+    private static void EndWithThisOne(IntPtr job, bool isSo)
+    {
+        const int extendedLimits = 9, killOnClose = 0x2000;
+        var limits = new Limits { Flags = isSo ? killOnClose : 0 };
+        SetInformationJobObject(job, extendedLimits, ref limits, Marshal.SizeOf(limits));
+    }
+
+    /// <summary>JOBOBJECT_EXTENDED_LIMIT_INFORMATION.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Limits
+    {
+        private readonly long processTime, jobTime;
+        public int Flags;
+        private readonly nint minWorkingSet, maxWorkingSet;
+        private readonly int activeProcesses;
+        private readonly nint affinity;
+        private readonly int priority, scheduling;
+        private readonly long reads, writes, others, bytesRead, bytesWritten, bytesOther;
+        private readonly nint processMemory, jobMemory, peakProcessMemory, peakJobMemory;
+    }
+
+    [DllImport("kernel32", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr security, string? name);
+
+    [DllImport("kernel32")]
+    private static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, int size);
+
+    [DllImport("kernel32")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 }

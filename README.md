@@ -242,9 +242,10 @@ A few things don't work, or work differently:
 - `HttpClient` itself tells netbridge about its calls. If your app turns that off, with `ActivityHeadersPropagator = null` or by setting `System.Net.Http.EnableActivityPropagation` to `false`, they don't show up.
 - The request headers in the list lack the cookies of a `CookieContainer`. When a server asks for a password first, you see only the request that has it.
 - A mock rule with a `response` doesn't work for an `HttpClient` that uses a proxy on another machine.
+- `HttpClient` counts a mocked call as one to `127.0.0.1` in its metrics, because netbridge is what answers it.
 - Calls that a background service makes stand on their own, also when a request asked for them. The same goes for those of an `HttpListener` server.
 - Calls through the old `Grpc.Core` package don't show up.
-- After a hot reload the lines may be off until the app starts again. An app published as a single file has no lines.
+- After a hot reload the lines may be off until the app starts again. An app published as a single file has no lines, and neither do calls through `HttpWebRequest.GetResponseAsync`, which .NET makes on another thread.
 - `--overlay` doesn't add its bubble to the pages of a .NET server.
 
 ## Timing and streams

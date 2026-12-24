@@ -68,10 +68,6 @@ public static class Agent
             {
                 tell(happened.Key, happened.Value!);
             }
-            catch (MockFailure failure)
-            {
-                throw failure.InnerException!;
-            }
             catch (Exception error)
             {
                 Quiet.Trouble(error);
@@ -101,12 +97,6 @@ internal static class End
     /// </summary>
     private static bool IsLast =>
         typeof(AppContext).GetField("ProcessExit", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null) is EventHandler all && all.GetInvocationList()[^1] == (Delegate)Handler;
-}
-
-/// <summary>An error that the app is to get, as a mock rule wants it.</summary>
-internal sealed class MockFailure : Exception
-{
-    public MockFailure(Exception error) : base(null, error) { }
 }
 
 internal static class Quiet

@@ -1,10 +1,10 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Runtime.CompilerServices;
 
 namespace Netbridge;
 
@@ -80,10 +80,11 @@ internal static class Lines
         }
     }
 
-    private static readonly ConcurrentDictionary<Assembly, Code> Known = new();
+    /// <summary>It holds on to none of them: an app can unload the assemblies of a plugin.</summary>
+    private static readonly ConditionalWeakTable<Assembly, Code> Known = new();
     private static readonly Lazy<bool> IsWithSources = new(() => Assembly.GetEntryAssembly() is not { } entry || CodeOf(entry).HasSources);
 
-    private static Code CodeOf(Assembly assembly) => Known.GetOrAdd(assembly, one => new Code(one));
+    private static Code CodeOf(Assembly assembly) => Known.GetValue(assembly, one => new Code(one));
 
     /// <summary>An app that was built somewhere else, as in a container, has no sources around either. Then its paths have to do.</summary>
     private static bool IsOfApp(Code code) => code.Symbols != null && (IsWithSources.Value ? code.HasSources : !code.IsFromElsewhere && !code.IsOfClient);

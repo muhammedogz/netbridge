@@ -72,6 +72,23 @@ public static class Mocks
                 Console.WriteLine($"{name} {what} {(watch.ElapsedMilliseconds > 900 ? "late" : "in time")} {seen} | {request.RequestUri!.AbsolutePath} {request.Version} {request.Content?.GetType().Name ?? "none"} {request.Headers.Count()}");
             }
         }
+
+        // What HttpClient begins for those that trace its calls has to end too.
+        var (begun, ended) = (0, 0);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "System.Net.Http",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = _ => begun++,
+            ActivityStopped = _ => ended++,
+        };
+        ActivitySource.AddActivityListener(listener);
+        foreach (var path in new[] { "answer", "refuse", "echo" })
+        {
+            using var client = new HttpClient();
+            await Cases.ErrorOf(async () => (await client.GetAsync($"{Cases.Origin}/{path}?by=traced")).Dispose());
+        }
+        Console.WriteLine($"traced {begun} {ended}");
         return 0;
     }
 }

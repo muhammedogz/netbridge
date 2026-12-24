@@ -118,6 +118,7 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
     // The calls of each case: what was sent, and what came of it.
     const EXPECTED = {
       AtTheSameTime: [JSON_, JSON_, JSON_],
+      Callbacks: [JSON_],
       BadRequests: ["POST /echo > InvalidOperationException: the app's own"],
       Big: ['GET /big > 200 OK b'],
       Cancelled: [new RegExp(`^GET /slow > (200 OK )?${CANCELED}$`)],
@@ -148,6 +149,7 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
       OnceMore: Array(2).fill('GET /once-more > 200 OK ok'),
       OnlyTheStream: ['GET /slow > 200 OK'],
       Password: ['POST /secret once > 200 OK Basic bWU6c2VjcmV0 once'],
+      Plugin: [JSON_],
       PostForm: [/^POST \/echo --part\r\nContent-Type: text\/plain; charset=utf-8\r\n[^>]*> 200 OK \{"echoed":"--part/],
       PostJson: ['POST /echo {"a":[1,"\\u00FC"]} > 200 OK {"echoed":"{\\"a\\":[1,\\"\\\\u00FC\\"]}"}'],
       PostNothing: ['POST /echo > 200 OK {"echoed":""}'],
@@ -197,7 +199,8 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
 
     it('has the line that each call was made from', () => {
       const sources = Object.fromEntries(['Cases.cs', 'Shops.cs'].map((name) => [name, fs.readFileSync(path.join(FIXTURE, name), 'utf8').split(/\r?\n/)]));
-      for (const call of calls.filter((one) => one.source !== 'inbound' && caseOf(one) in EXPECTED)) {
+      for (const call of calls.filter((one) => one.source !== 'inbound' && caseOf(one) in EXPECTED && caseOf(one) !== 'Plugin')) {
+        assert.ok(call.stack.length, `${call.url} has no line`);
         const [{ file, line, name }] = call.stack;
         const [of, source] = [`${call.url} is from ${linesOf(call).join(', ')}`, sources[path.basename(file)]];
         assert.match(source[line - 1], /[cC]lient\.|request\.|shop\.|ShopClient|socket\.ConnectAsync|base\.SendAsync/, of);
@@ -310,6 +313,7 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
     const { stdout, stderr, ended, calls } = await under(['mocks'], { options: ['--mocks', file] });
     assert.deepEqual([stderr, ended], ['', 'exit code 0']);
     const lines = stdout.trim().split('\n');
+    assert.equal(lines.pop(), 'traced 3 3');
     const names = [...new Set(lines.map((line) => line.split(' ')[0]))];
     assert.deepEqual(names, ['async', 'headers', 'sync', 'get', 'stream', 'http2']);
     for (const name of names) {
@@ -331,12 +335,13 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
         `real in time 200 none /echo?by=${name} 1.1 {"echoed":"${sent}"} ${request('/echo')}`,
       ], name);
       const mocked = calls.filter((call) => new URL(call.url).searchParams.get('by') === name).map((call) => [pathOf(call), call.mocked, call.mockAction, call.status, call.reqBody || '']);
-      const [, , , lateRefusal, , tooLate] = mocked;
-      assert.deepEqual([lateRefusal.slice(1, 4), tooLate.slice(1, 4)], [['refuse-late', 'fail', undefined], ['late', 'delay', undefined]], name);
-      assert.deepEqual(mocked.filter((call) => call !== lateRefusal && call !== tooLate), [
+      const [, , , , , tooLate] = mocked;
+      assert.deepEqual(tooLate.slice(1, 4), ['late', 'delay', undefined], name);
+      assert.deepEqual(mocked.filter((call) => call !== tooLate), [
         ['/answer', 'answer', 'response', 418, sent],
         ['/items', 'nowhere', 'response', 200, sent],
         ['/refuse', 'refuse', 'fail', undefined, ''],
+        ['/refuse', 'refuse-late', 'fail', undefined, ''],
         ['/echo', 'late', 'delay', 200, sent],
         ['/gone', 'moved', 'response', 302, sent],
         ['/echo', undefined, undefined, 200, sent],
@@ -383,10 +388,8 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
   });
 
   it('is captured when a script or program gives DOTNET_STARTUP_HOOKS a value of its own', async () => {
-    // Any that is there will do. Ours of another netbridge has another name.
-    const own = write(path.join('own', 'own-hook.dll'), fs.readFileSync(HOOK));
-    write('start.cjs', `require('child_process').spawn(process.argv[2], [process.argv[3], 'cases', 'GetString'], { env: { ...process.env, DOTNET_STARTUP_HOOKS: ${JSON.stringify(own)} }, stdio: 'inherit' });`);
-    const set = windows ? `set DOTNET_STARTUP_HOOKS=${own}&&` : `DOTNET_STARTUP_HOOKS=${own}`;
+    write('start.cjs', `require('child_process').spawn(process.argv[2], [process.argv[3], 'cases', 'GetString'], { env: { ...process.env, DOTNET_STARTUP_HOOKS: ${JSON.stringify(APP)} }, stdio: 'inherit' });`);
+    const set = windows ? `set DOTNET_STARTUP_HOOKS=${APP}&&` : `DOTNET_STARTUP_HOOKS=${APP}`;
     // Without a path in quotes: how those are read is another matter.
     const command = path.isAbsolute(dotnet) ? 'dotnet' : dotnet;
     const PATH = [...(path.isAbsolute(dotnet) ? [path.dirname(dotnet)] : []), process.env.PATH].join(path.delimiter);
@@ -396,7 +399,7 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
       under([], { command: [process.execPath, 'start.cjs', dotnet, APP] }),
     ]);
     for (const { stdout, calls } of runs) {
-      assert.match(stdout, /^GetString "\{/m);
+      assert.match(stdout, /^hooked\nGetString "\{/m);
       // npm may look for a newer npm.
       assert.equal(calls.filter((call) => call.url.startsWith(origin.url)).length, 1);
     }
@@ -435,7 +438,9 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
   });
 
   describe('that the SDK builds and starts', { concurrency: true }, () => {
-    for (const [how, args] of Object.entries({ run: ['run'], watch: ['watch', '--non-interactive', 'run'] })) {
+    // The app of these tests is also a hook, see Program.cs.
+    const ways = { run: ['run'], 'run with a hook': ['run', '-e', `DOTNET_STARTUP_HOOKS=${APP}`], watch: ['watch', '--non-interactive', 'run'] };
+    for (const [how, args] of Object.entries(ways)) {
       it(`is captured by dotnet ${how}`, async () => {
         const [port, cwd] = [await freePort(), path.join(dir, `my ${how}`)];
         const major = spawnSync(dotnet, ['--version'], { encoding: 'utf8' }).stdout.split('.')[0];
@@ -443,20 +448,31 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
         const code = (name) => `
 var app = Microsoft.AspNetCore.Builder.WebApplication.Create(args);
 var client = new System.Net.Http.HttpClient();
+app.MapGet("/args", () => args[^1] + " " + System.Environment.GetEnvironmentVariable("HOOKED"));
 app.MapGet("/", async () => await client.GetStringAsync(System.Environment.GetEnvironmentVariable("ORIGIN") + "/json?${name}"));
 app.Run();
 `.replace('\n', 'using Microsoft.AspNetCore.Builder;\n');
         const file = write(path.join(`my ${how}`, 'Program.cs'), code('first'));
-        const nb = await runCli({ command: [dotnet, ...args, '--urls', `http://127.0.0.1:${port}`], env: envOf({ DOTNET_ROLL_FORWARD: undefined }), cwd });
+        const nb = await runCli({ command: [dotnet, ...args, '--', '--urls', `http://127.0.0.1:${port}`, 'DOTNET_STARTUP_HOOKS=mine'], env: envOf({ DOTNET_ROLL_FORWARD: undefined }), cwd });
         const has = (name) => async () => {
           await fetch(`http://127.0.0.1:${port}/`).catch(() => {});
           return (await nb.requests()).find((call) => call.url.endsWith(name));
         };
         try {
           const call = await waitFor(has('/json?first'), { timeoutMs: 90_000, intervalMs: 300, label: `the first call\n${nb.output}` });
-          assert.deepEqual(linesOf(call), ['Program.cs:4']);
+          assert.deepEqual(linesOf(call), ['Program.cs:5']);
           assert.ok(call.parentId);
-          if (how === 'run') return;
+          assert.equal(await (await fetch(`http://127.0.0.1:${port}/args`)).text(), `DOTNET_STARTUP_HOOKS=mine ${how === 'run with a hook' ? 'yes' : ''}`);
+          if (how === 'run with a hook' && windows) {
+            // As `dotnet watch` does it with an app that takes its time to end. Everything has to end along with it.
+            const list = spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout.split(/\r?\n/);
+            const run = list.map((line) => /^(\d+) (\d+) (.*)$/.exec(line)).filter((found) => found?.[3].includes(APP) && !/node|powershell/i.test(found[3]));
+            const outer = run.find(([, , parent]) => !run.some(([, pid]) => pid === parent));
+            assert.ok(run.length >= 2 && outer, list.filter((line) => line.includes('dotnet')).join('\n'));
+            process.kill(Number(outer[1]), 'SIGKILL');
+            await waitFor(() => fetch(`http://127.0.0.1:${port}/args`).then(() => false, () => true), { label: 'the end of the app' });
+          }
+          if (how !== 'watch') return;
           // Not right away: for a file that was just built this could pass for the same change.
           await sleep(1500);
           fs.writeFileSync(file, code('edited'));

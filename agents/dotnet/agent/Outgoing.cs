@@ -52,15 +52,7 @@ internal sealed class Outgoing
     {
         if (request.RequestUri is not { IsAbsoluteUri: true } url || Link.IsOwn(url)) return;
         var outgoing = new Outgoing(request, url);
-        try
-        {
-            outgoing.Divert();
-        }
-        catch (MockFailure failure)
-        {
-            outgoing.call.Fail(Errors.Describe(failure.InnerException!));
-            throw;
-        }
+        outgoing.Divert();
         UnderWay[id] = outgoing;
     }
 
@@ -89,11 +81,11 @@ internal sealed class Outgoing
     {
         // A WebSocket over HTTP/2: what goes over that isn't a body.
         if (request.Method.Method == "CONNECT") return;
-        var refused = rule?.Action == "fail" ? new MockFailure(rule.Refused()) : null;
-        if (refused != null && rule!.Delay == 0) throw refused;
-        if (content != null || rule is { Delay: > 0 })
+        // Not thrown from here: HttpClient has begun an Activity by now, which it would never end.
+        var refused = rule?.Action == "fail" ? rule.Refused() : null;
+        if (content != null || refused != null || rule is { Delay: > 0 })
         {
-            var body = new Upload(content, grpc?.Sent ?? (data => call.RequestBody(data)), rule?.Delay ?? 0, refused?.InnerException);
+            var body = new Upload(content, grpc?.Sent ?? (data => call.RequestBody(data)), rule?.Delay ?? 0, refused);
             // With HTTP/2 a client can read an answer while it still sends, except for bodies that it has as a whole.
             // It doesn't say so to others.
             request.Content = content == null || !IsDuplex(content) ? new Whole(body) : new Streamed(body);

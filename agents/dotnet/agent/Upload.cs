@@ -40,23 +40,37 @@ internal sealed class Upload
 
     public async Task SendAsync(Stream stream, TransportContext? context, CancellationToken token)
     {
+        if (failure != null)
+        {
+            // Without a connection nobody would have read the body, and the app may want to send it to another server.
+            if (delay > 0) await Task.Delay(delay, token).ConfigureAwait(false);
+            throw failure;
+        }
         if (content != null) await content.CopyToAsync(Watched(stream), context, token).ConfigureAwait(false);
         if (delay == 0) return;
-        if (failure == null) await stream.FlushAsync(token).ConfigureAwait(false);
+        await stream.FlushAsync(token).ConfigureAwait(false);
         await Task.Delay(delay, token).ConfigureAwait(false);
-        if (failure != null) throw failure;
         delay = 0;
     }
 
     public void Send(Stream stream, TransportContext? context, CancellationToken token)
     {
+        if (failure != null)
+        {
+            Wait(token);
+            throw failure;
+        }
         content?.CopyTo(Watched(stream), context, token);
         if (delay == 0) return;
-        if (failure == null) stream.Flush();
+        stream.Flush();
+        Wait(token);
+        delay = 0;
+    }
+
+    private void Wait(CancellationToken token)
+    {
         token.WaitHandle.WaitOne(delay);
         token.ThrowIfCancellationRequested();
-        if (failure != null) throw failure;
-        delay = 0;
     }
 
     /// <summary>The content that stands in for the app's has the headers of that. They tell the length too.</summary>

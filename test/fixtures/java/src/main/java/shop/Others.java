@@ -31,6 +31,13 @@ public final class Others {
             case "slow":
                 slow(text(Integer.parseInt(more)));
                 break;
+            case "backlog":
+                backlog(text(200_000));
+                break;
+            case "interrupted":
+                Thread.currentThread().interrupt();
+                System.out.println(statusOf("held", "") + " " + Thread.interrupted());
+                break;
             case "goesOn":
                 goesOn();
                 break;
@@ -105,6 +112,17 @@ public final class Others {
         long start = System.nanoTime();
         // If each of them waited for netbridge, that would be four seconds.
         System.out.println(statusOf("two", body) + " " + statusOf("three", body) + " " + (System.nanoTime() - start > 3_500_000_000L ? "late" : "at once"));
+        in.readLine();
+    }
+
+    /** Far more to tell than there is memory for. */
+    private static void backlog(String body) throws IOException {
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+        System.out.println(statusOf("mocked", body));
+        in.readLine();
+        int count = 0;
+        for (int i = 0; i < 300; i++) if (statusOf("many", body).equals("200")) count++;
+        System.out.println(count);
         in.readLine();
     }
 

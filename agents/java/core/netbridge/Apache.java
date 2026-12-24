@@ -123,6 +123,10 @@ final class Apache {
                 call.fail(error);
                 IS_CONNECTED.set(true);
                 throw new Thrown(error);
+            } catch (Exception error) {
+                // This one ends here, and the app makes it as if there were no rule.
+                call.fail(error);
+                throw error;
             }
         }
 

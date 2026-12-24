@@ -134,12 +134,29 @@ final class UrlConnections {
         if (before != null) before.end();
     }
 
+    /** The connection that this thread is writing a request for. */
+    private static final ThreadLocal<Object> WRITING = new ThreadLocal<Object>();
+    /** Its last request. */
+    private static final Attached<Call> WRITTEN = new Attached<Call>();
+
     /** It is the same client if the server only wants a password. */
     private static final Hook GO_ON = new Hook() {
         @Override
         Object before(Object self, Object[] args) {
             goesOn((HttpURLConnection) self);
+            WRITING.set(self);
             return null;
+        }
+
+        @Override
+        Object after(Object state, Object self, Object[] args, Object result) {
+            WRITING.remove();
+            return result;
+        }
+
+        @Override
+        void failed(Object state, Object self, Object[] args, Throwable error) {
+            WRITING.remove();
         }
     };
 
@@ -159,9 +176,17 @@ final class UrlConnections {
             Exchange exchange = EXCHANGES.get(self);
             URL url = exchange != null ? exchange.url : new URL((URL) Its.get(self, "url"), line[1]);
             if (Link.isOwn(url.getHost(), url.getPort())) return null;
+            // The server has closed a connection that was used before, and the same request goes out over a new one.
+            Object connection = WRITING.get();
+            Call before = WRITTEN.get(connection);
+            if (before != null && !before.isAnswered() && !before.isOver()) {
+                CALLS.put(self, before);
+                return before;
+            }
             Headers headers = headersIn(head, 1);
             Call call = new Call(line[0], withoutFragment(url), headers, Context.inbound(), told(exchange == null ? null : exchange.rule));
             CALLS.put(self, call);
+            WRITTEN.put(connection, call);
             if (args[1] != null) {
                 byte[] body = ((java.io.ByteArrayOutputStream) args[1]).toByteArray();
                 call.requestBody(body, 0, body.length, null);

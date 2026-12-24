@@ -306,9 +306,9 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
     const file = writeRules('mocks.json', [
       { id: 'answer', url: '*/answer*', response: { status: 418, headers: { 'x-mock': 'yes' }, body: { mocked: true } } },
       { id: 'nowhere', url: 'https://nowhere.test/*', response: { status: 200, headers: { 'content-type': 'text/plain' }, body: 'here' } },
-      { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1000 },
+      { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1500 },
       { id: 'refuse', url: '*/refuse*', fail: 'ECONNREFUSED' },
-      { id: 'late', url: '*?late*', delayMs: 1000 },
+      { id: 'late', url: '*?late*', delayMs: 1500 },
       { id: 'moved', url: '*/gone*', response: { status: 302, headers: { location: '/json?after' }, body: '' } },
     ]);
     const { stdout, stderr, ended, calls } = await under(['mocks'], { options: ['--mocks', file] });
@@ -369,8 +369,8 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
         const [way, names] = next;
         const args = ['ends', ...way.split(' ')];
         const [plain, { calls, ...run }] = await Promise.all([alone(args), under(args)]);
-        // How a call got to the point where the app ends itself is not the same twice.
-        if (way === 'AtOnce') for (const one of [plain, run]) one.stderr = one.stderr.replace(/^ +at (?!Fixtures).*\n/gm, '');
+        // How the app got to the point where it ends itself is not the same twice.
+        if (way === 'AtOnce') for (const one of [plain, run]) one.stderr = one.stderr.replace(/^ +at (?!Fixtures.*MoveNext).*\n/gm, '');
         assert.deepEqual(run, plain, way);
         assert.deepEqual(calls.map(queryOf).sort(), ['before', ...names].sort(), way);
         for (const { url, status } of calls) {

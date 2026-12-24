@@ -8,12 +8,13 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'child_process';
+import { execFile, spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { promisify } from 'util';
 import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
@@ -438,12 +439,14 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
   });
 
   describe('that the SDK builds and starts', { concurrency: true }, () => {
+    /** Without holding up this process, which is also the server that the other tests call. PowerShell takes its time. */
+    const printedBy = async (command, ...args) => (await promisify(execFile)(command, args, { maxBuffer: 2 ** 26 })).stdout;
     // The app of these tests is also a hook, see Program.cs.
     const ways = { run: ['run'], 'run with a hook': ['run', '-e', `DOTNET_STARTUP_HOOKS=${APP}`], watch: ['watch', '--non-interactive', 'run'] };
     for (const [how, args] of Object.entries(ways)) {
       it(`is captured by dotnet ${how}`, async () => {
         const [port, cwd] = [await freePort(), path.join(dir, `my ${how}`)];
-        const major = spawnSync(dotnet, ['--version'], { encoding: 'utf8' }).stdout.split('.')[0];
+        const major = (await printedBy(dotnet, '--version')).split('.')[0];
         write(path.join(`my ${how}`, 'web.csproj'), `<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net${major}.0</TargetFramework></PropertyGroup></Project>`);
         const code = (name) => `
 var app = Microsoft.AspNetCore.Builder.WebApplication.Create(args);
@@ -465,7 +468,7 @@ app.Run();
           assert.equal(await (await fetch(`http://127.0.0.1:${port}/args`)).text(), `DOTNET_STARTUP_HOOKS=mine ${how === 'run with a hook' ? 'yes' : ''}`);
           if (how === 'run with a hook' && windows) {
             // As `dotnet watch` does it with an app that takes its time to end. Everything has to end along with it.
-            const list = spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout.split(/\r?\n/);
+            const list = (await printedBy('powershell', '-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }')).split(/\r?\n/);
             // By the port, which no other test has.
             const run = list.map((line) => /^(\d+) (\d+) (?:dotnet|web)\.exe (.*)$/i.exec(line)).filter((found) => found?.[3].includes(`127.0.0.1:${port}`));
             const outer = run.find(([, , parent]) => !run.some(([, pid]) => pid === parent));
@@ -491,8 +494,8 @@ app.Run();
 
     /** End a process and all that it started. `dotnet watch` leaves SIGTERM to them, and they to it. */
     async function stopAll(pid) {
-      if (windows) return void spawnSync('taskkill', ['/pid', String(pid), '/t', '/f']);
-      const all = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout.trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number));
+      if (windows) return void (await printedBy('taskkill', '/pid', String(pid), '/t', '/f').catch(() => {}));
+      const all = (await printedBy('ps', '-A', '-o', 'pid=,ppid=')).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number));
       const found = [pid];
       for (const one of found) found.push(...all.filter(([, parent]) => parent === one).map(([child]) => child));
       for (const one of found.reverse()) {

@@ -11,7 +11,10 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
-import { CLI, FIXTURES, ROOT, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+import { CLI, FIXTURES, ROOT, runAlone, runCli, settled, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
+
+/** For a process that runs without the CLI. */
+const NODE_OPTIONS = `--require "${path.join(ROOT, 'dist', 'preload.js').replace(/\\/g, '\\\\')}"`;
 
 let origin;
 /** Takes calls and never answers. */
@@ -90,8 +93,7 @@ describe('last events', () => {
       });
     });
     await new Promise((r) => busy.listen(0, '127.0.0.1', r));
-    const preload = path.join(ROOT, 'dist', 'preload.js').replace(/\\/g, '\\\\');
-    const env = { ...process.env, NODE_OPTIONS: `--require "${preload}"`, NETBRIDGE_PORT: String(busy.address().port), NETBRIDGE_TOKEN: 'x' };
+    const env = { ...process.env, NODE_OPTIONS, NETBRIDGE_PORT: String(busy.address().port), NETBRIDGE_TOKEN: 'x' };
     const app = spawn(process.execPath, ['-e', "require('http').get('http://127.0.0.1:1/down')"], { env, stdio: 'ignore' });
     const code = await new Promise((r) => app.on('exit', r));
     try {
@@ -114,6 +116,20 @@ describe('last events', () => {
     // One that had an answer keeps it; the other never got any.
     assert.deepEqual([slow.state, slow.status, slow.cancelled], ['done', 200, true]);
     assert.deepEqual([open.state, open.error], ['error', 'the process ended before a response came']);
+  });
+});
+
+describe('a netbridge that is slow to answer', () => {
+  it('has its mock rules applied to the first call', async () => {
+    const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*', fail: 'by a rule' }], after: 1000 });
+    try {
+      const script = `fetch(${ORIGIN} + '/json').then((res) => console.log(res.status), (err) => console.log(err.cause.message));`;
+      const env = { NODE_OPTIONS, NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', ORIGIN: origin.url };
+      assert.equal(await runAlone([process.execPath, '-e', script], env), 'by a rule\n');
+      assert.deepEqual(collector.told.map((event) => event.phase), ['start', 'error']);
+    } finally {
+      collector.close();
+    }
   });
 });
 

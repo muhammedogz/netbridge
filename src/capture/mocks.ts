@@ -28,8 +28,8 @@ let patience: NodeJS.Timeout | undefined;
  * steps, so that a stretch in which the app is busy, and nothing can arrive,
  * uses up one of them only.
  */
-const WAIT_STEPS = 10;
-const WAIT_STEP_MS = 30;
+const WAIT_STEPS = 40;
+const WAIT_STEP_MS = 50;
 
 function setRules(next: unknown): void {
   if (Array.isArray(next)) rules = next as MockRule[];

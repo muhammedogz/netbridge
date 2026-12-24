@@ -28,13 +28,17 @@ IN_THE_WAY = [
   /^OnAsyncHttp::Attempt#reads$/,
   /^(StandIn|NetHttp::(Through|PutOff)|Inbound::(App|Body))#/,
   /^Inbound\.handle$/,
-  /^Attempt#(over\?|waiting\?|diverted\?|mocked\?|refused\?|rule|during|hold_back\?)$/,
+  /^On(Ethon|Curb)\.(in_libcurl|heard|guarded|in_time|as)$/,
+  /^(Attempt|Transfer)#(over\?|waiting\?|diverted\?|mocked\?|refused\?|rule|during|hold_back\?)$/,
   /^NetHttp\.(refuse|hold_back|variable)$/,
   /^Grpc::(Rpc#streams|Served#(interrupted|cancelled|closed))$/,
   /^Mocks\.delay$/,
 ].freeze
 
-OTHER_CLIENTS = { 'OnExcon' => 'excon', 'OnHttpRb' => 'http_rb', 'OnHttpclient' => 'httpclient', 'OnHttpx' => 'httpx', 'OnAsyncHttp' => 'async_http' }.freeze
+OTHER_CLIENTS = {
+  'OnExcon' => 'excon', 'OnHttpRb' => 'http_rb', 'OnHttpclient' => 'httpclient', 'OnHttpx' => 'httpx', 'OnAsyncHttp' => 'async_http',
+  'OnEthon' => 'typhoeus', 'OnCurb' => 'curb',
+}.freeze
 SERVERS = %w[grpc puma webrick falcon sinatra rails].freeze
 
 def one_of(names, turn)
@@ -47,6 +51,7 @@ def others(shown, turn)
   case shown
   when /^(NetHttp|Servers|StandIn|Wire|Mocks)\b/ then /^(grpc|#{all})/
   when /^(#{OTHER_CLIENTS.keys.join('|')})\b/ then /^(?!#{OTHER_CLIENTS[$1]}|get_response)/
+  when /^Transfer\b/ then /^(?!typhoeus|curb|get_response)/
   when /^Watch\b/ then /^(?!excon|http_rb|httpclient|get_response)/
   when /^(Grpc|Protos)\b/ then /^(?!grpc|get_response)/
   when /^(Call|Inbound|Tasks)\b/ then /^(?!#{one_of(OTHER_CLIENTS.values, turn)}$)(#{all})/
@@ -69,7 +74,8 @@ class Busy < Socket
   end
 end
 
-# Every method there is: what it belongs to, its name, and one to show.
+# Every method there is: what it belongs to, its name, and one to show. Those of
+# a Struct only have what somebody has put there.
 def methods_of(part, prefix = '')
   own = [[part.singleton_class, "#{prefix}."], [part, "#{prefix}#"]].flat_map do |owner, start|
     names = owner.instance_methods(false) + owner.private_instance_methods(false)
@@ -77,7 +83,7 @@ def methods_of(part, prefix = '')
     names.sort.reject { |name| names.include?(:"_#{name}") }.map { |name| [owner, name, start + name.to_s.sub(/\A_/, '')] }
   end
   parts = part.constants(false).sort.map { |name| [name, part.const_get(name)] }
-  parts.select! { |name, value| value.is_a?(Module) && value.name.to_s.end_with?("NetbridgeAgent::#{"#{prefix}::" unless prefix.empty?}#{name}") }
+  parts.select! { |name, value| value.is_a?(Module) && !(value < Struct) && value.name.to_s.end_with?("NetbridgeAgent::#{"#{prefix}::" unless prefix.empty?}#{name}") }
   own + parts.flat_map { |name, value| methods_of(value, prefix.empty? ? name.to_s : "#{prefix}::#{name}") }
 end
 

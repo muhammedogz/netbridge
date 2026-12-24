@@ -128,6 +128,13 @@ class Link
       ::TCPSocket.for_fd(socket.fileno)
     end
 
+    # Whether the collector still answers.
+    def there?
+      socket = dial or return false
+      socket.close
+      true
+    end
+
     # Has a fiber wait in the block, along with its thread. A scheduler would have
     # others go on, which may want to tell something as well.
     def unscheduled(&block)

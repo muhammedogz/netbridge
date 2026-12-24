@@ -21,7 +21,7 @@
 import * as http from 'http';
 import { PORT_RANGE, mergeEvent, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
-import { refusal, tokenMatches } from './guard';
+import { hasMockToken, refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
 import { BODY_LIMIT } from '../limits';
 import { packageVersion } from '../version';
@@ -200,9 +200,6 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = req.url || '/';
     const method = req.method;
-    const refused = refusal(req, listeningPort, options.token, options.allowedHosts);
-    if (refused) return jsonError(res, refused.status, refused.error);
-
     let parsed: URL;
     try {
       parsed = new URL(url, 'http://collector');
@@ -210,10 +207,13 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       return jsonError(res, 400, 'invalid url');
     }
     const { pathname, searchParams } = parsed;
+    const inUrl = hasMockToken(parsed, options.token);
+    const refused = !inUrl && refusal(req, listeningPort, options.token, options.allowedHosts);
+    if (refused) return jsonError(res, refused.status, refused.error);
 
     // Only the app processes netbridge launched hold the token.
     if (pathname === '/api/mocks/stream' || pathname.startsWith('/__mock/')) {
-      if (!tokenMatches(req.headers['x-netbridge-token'], options.token)) {
+      if (!inUrl && !tokenMatches(req.headers['x-netbridge-token'], options.token)) {
         return jsonError(res, 401, 'missing or invalid token');
       }
       if (pathname === '/api/mocks/stream') return mocks.subscribe(req, res);

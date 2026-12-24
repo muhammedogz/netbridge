@@ -24,6 +24,10 @@ if Gem.win_platform?
   gem 'tzinfo-data'
 else
   gem 'async-http'
+  # Libraries in C that need libcurl and its headers. The old ones work in another way.
+  gem 'curb', *('< 1.3' if RUBY_VERSION < '3.0')
+  gem 'typhoeus', *('< 1.5' if RUBY_VERSION < '3.0')
+  gem 'ethon', *('< 0.17' if RUBY_VERSION < '3.0')
   gem 'falcon' if RUBY_VERSION >= '3.3'
   # It crashes on Ruby 4.0.
   gem 'unicorn' if RUBY_VERSION < '4.0'

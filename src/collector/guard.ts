@@ -71,6 +71,15 @@ export function tokenMatches(given: string | string[] | undefined, expected: str
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Whether this is a call for a mock with the token in its URL. An agent that
+ * can't change the headers of a call sends it that way. It has the `host` and
+ * `origin` of the real backend then, and no web page knows the token.
+ */
+export function hasMockToken({ pathname, searchParams }: URL, token: string): boolean {
+  return pathname.startsWith('/__mock/') && tokenMatches(searchParams.get('token') ?? undefined, token);
+}
+
 /** Why a request must be refused, or null when it may proceed. */
 export function refusal(
   req: http.IncomingMessage,

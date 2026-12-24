@@ -21,10 +21,11 @@ const FOLDER = path.join(FIXTURES, 'frameworks');
 
 /**
  * Gradle has a daemon that runs the builds, and that is mostly there before
- * netbridge. This one is ours, so that it can be stopped without the user's.
+ * netbridge. This one is ours, so that it can be stopped without the user's. The
+ * compiler of Kotlin would have one more.
  */
 const daemons = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-gradle-'));
-const GRADLE = ['gradle', `-Dorg.gradle.daemon.registry.base=${daemons}`, '-Dorg.gradle.daemon.idletimeout=600000', '--console=plain'];
+const GRADLE = ['gradle', `-Dorg.gradle.daemon.registry.base=${daemons}`, '-Dorg.gradle.daemon.idletimeout=600000', '-Pkotlin.compiler.execution.strategy=in-process', '--console=plain'];
 
 const watch = (...options) => ['dotnet', 'watch', '--non-interactive', ...options, 'run', '--urls', 'http://127.0.0.1:PORT'];
 
@@ -80,6 +81,8 @@ const APPS = {
       url: '/checkout',
       file: 'src/main/kotlin/shop/App.kt',
       sees,
+      // Its client goes on in a coroutine of its own, away from the code that asked for the call.
+      hasLines: false,
     })),
   ],
   dotnet: [

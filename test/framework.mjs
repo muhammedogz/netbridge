@@ -149,12 +149,13 @@ async function alone({ command, cwd, env, endsBy }, port, work) {
  * @param app.reloads  whether the command takes in a file that was changed
  * @param app.isLate   whether it looks for changes only some seconds after the app is up, and doesn't say when
  * @param app.sees     what netbridge has of it: 'all' unless there are limits, 'calls' if those stand on their own, or 'nothing'
+ * @param app.hasLines  whether the calls have lines of the app. Without, they have the library that makes them
  * @param app.compile  a command that has to run after a change, where another program such as an editor does that
  * @param app.isLineOff  whether a call has the line from before the reload, a limit of hot reload in .NET
  * @param app.endsBy   what a Ctrl+C has to be: a signal to netbridge 'alone', or to the 'group' of all its processes, as it is from a terminal.
  *   With 'key' it has to come from a terminal, and nothing is tested here
  */
-export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false, sees = 'all', compile, isLineOff = false, endsBy = 'alone' }) {
+export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false, sees = 'all', compile, isLineOff = false, hasLines = true, endsBy = 'alone' }) {
   const port = await freePort();
   const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) }, endsBy };
   const url = `http://127.0.0.1:${port}${route}`;
@@ -210,7 +211,11 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
       lines = linesOf(calls);
     });
 
-    if (sees !== 'nothing') await t.test('has their lines', () => assert.deepEqual(lines, wantedLines()));
+    const isOfLibrary = (line) => /\.jar:undefined$/.test(line);
+    if (sees !== 'nothing') await t.test(hasLines ? 'has their lines' : 'has the library that makes them', () => {
+      if (hasLines) assert.deepEqual(lines, wantedLines());
+      else assert.ok(lines.every(isOfLibrary), lines.join('\n'));
+    });
 
     if (sees !== 'nothing') await t.test('lets a mock rule answer', async () => {
       const headers = { 'content-type': 'application/json' };
@@ -253,7 +258,9 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
         if (sees === 'nothing') return assert.deepEqual(await nb.requests(), []);
         for (const { id } of await nb.requests()) seen.add(id);
         await answerOf(url);
-        assert.deepEqual(linesOf((await latest()).calls), isLineOff ? before : wantedLines());
+        const after = linesOf((await latest()).calls);
+        if (hasLines) assert.deepEqual(after, isLineOff ? before : wantedLines());
+        else assert.ok(after.every(isOfLibrary), after.join('\n'));
       });
     }
 

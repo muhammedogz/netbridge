@@ -63,6 +63,16 @@ export async function readJson(
   }
 }
 
+/**
+ * `res.write()` for text that `drained` may be waited for after. Since Node 24.22
+ * an answer counts what it holds back in bytes, but its socket counts text in
+ * characters. So with letters of more than one byte the answer can be full
+ * while the socket isn't, and then nobody ever says that there is room again.
+ */
+export function writeText(res: http.ServerResponse, text: string): boolean {
+  return res.write(Buffer.from(text));
+}
+
 /** Resolves once `res` can take more data (or has gone away). */
 export function drained(res: http.ServerResponse): Promise<void> {
   if (res.destroyed || res.writableEnded) return Promise.resolve();
@@ -103,7 +113,7 @@ export async function streamJsonArray<T>(
     } catch {
       continue;
     }
-    const full = !res.write(sep + json);
+    const full = !writeText(res, sep + json);
     sep = ',';
     if (full) await drained(res);
     else if (Date.now() - turn > MAX_TURN_MS) await new Promise(setImmediate);

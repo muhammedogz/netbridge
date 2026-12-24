@@ -1,8 +1,8 @@
 # Bun and Deno
 
 ```bash
-netbridge -- bun --hot server.ts
-netbridge -- deno run --allow-net server.ts
+netbridge bun --hot server.ts
+netbridge deno run --allow-net server.ts
 ```
 
 An app on Bun (1.2.15 or later) or Deno (2.6.7 or later) shows up like one on Node. You see its calls with their bodies and lines, grouped under the request they were made for, and mock rules apply. The server can be `Bun.serve()`, `Deno.serve()` or one of `node:http`, which covers Hono, Elysia, Koa, Fastify and Next.js.

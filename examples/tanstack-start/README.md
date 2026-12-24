@@ -8,7 +8,7 @@ function** during SSR — one call via native `fetch` (undici stack) and one via
 
 ```bash
 pnpm install
-netbridge -- pnpm dev      # or: pnpm dev:netbridge
+netbridge pnpm dev      # or: pnpm dev:netbridge
 ```
 
 Open the printed netbridge UI (default http://localhost:4499), then load

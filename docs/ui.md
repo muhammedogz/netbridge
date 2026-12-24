@@ -14,7 +14,7 @@ Click a row to read headers and bodies. JSON is coloured and folds, and every bo
 
 **Mocks** and **AI agent** have sections of their own: [Mocking backends](mocks.md) and [For AI agents](ai-agents.md). The settings menu switches between the grouped and the flat list.
 
-netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. If a script is over before you get to open the UI, add `--keep-open`, and netbridge stays up until you press Ctrl+C.
+netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
 
 ## Calls per request
 
@@ -93,13 +93,13 @@ An app that exports OpenTelemetry to a local collector sends `POST /v1/traces`, 
 
 `-localhost:4318` works too, but it also hides any request that mentions the address in a header or body.
 
-To hide them from the start, pass `--exclude`:
+To hide them from the start, pass `--hide`:
 
 ```bash
-npx netbridge --exclude localhost:4318 -- pnpm dev
+npx netbridge --hide localhost:4318 pnpm dev
 ```
 
-The UI then opens with `-url:localhost:4318` in the filter box. `--exclude` is repeatable and takes a url substring or any keyed term (`--exclude method:options`, `--exclude status:3xx`). It only changes the view. netbridge still captures those requests, exports them and serves them over the API. Each start adds its exclusions to the saved filter once, and you can edit or remove them in the box.
+The UI then opens with `-url:localhost:4318` in the filter box. `--hide` is repeatable and takes a url substring or any keyed term (`--hide method:options`, `--hide status:3xx`). It only changes the view. netbridge still captures those requests, exports them and serves them over the API. Each start adds its exclusions to the saved filter once, and you can edit or remove them in the box.
 
 ## Timing and streams
 
@@ -138,7 +138,7 @@ A replay goes out over HTTP/2 if the original did. What can differ:
 
 ## The bubble (`--overlay`)
 
-`netbridge --overlay -- next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It shows how many server calls the page made and whether any failed or repeated. Click it for the waterfall of each request since the page loaded: the page itself, then the API routes and server actions it called. **open in netbridge** leads from there to the full detail.
+`netbridge --overlay next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It shows how many server calls the page made and whether any failed or repeated. Click it for the waterfall of each request since the page loaded: the page itself, then the API routes and server actions it called. **open in netbridge** leads from there to the full detail.
 
 The count starts over when you go to another page, once that page makes a call. With the app open in several tabs, the API calls and navigations of the others count too, since a request doesn't say which tab sent it.
 

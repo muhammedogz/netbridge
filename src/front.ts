@@ -121,6 +121,17 @@ export function pathForTasks(PATH: string, cwd = process.cwd()): string {
   return putInFront(setsNodeOptions(cwd) ? ['node', 'bun'] : ['bun'], PATH);
 }
 
+const isDart = (word: string) => /^(?:dart|flutter)(?:\.exe|\.bat)?$/i.test(path.basename(word));
+
+/** Whether a command may start apps on Dart: it is Dart, or it is given in a project on that. */
+export function runsDart(words: string[], cwd = process.cwd()): boolean {
+  const parent = path.dirname(cwd);
+  return words.slice(0, 2).some(isDart) || fs.existsSync(path.join(cwd, 'pubspec.yaml')) || (parent !== cwd && runsDart([], parent));
+}
+
+/** A PATH with front-dart.sh in front of Dart, for a command that starts it by itself. */
+export const pathForDart = (PATH: string): string => (isPossible() ? putInFront(['dart'], PATH) : PATH);
+
 /** Take it out again, for an app that is to see its own variables. */
 export function takeOut(env: NodeJS.ProcessEnv): void {
   try {

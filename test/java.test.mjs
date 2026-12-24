@@ -204,6 +204,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     const [plain, { calls, ...run }] = await Promise.all([alone(['Cases', ...names], { app }), under(['Cases', ...names], { app })]);
     // What they end with depends on where they were in that moment.
     for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
+    // Tomcat goes another way to its handler if the next request is there already.
+    for (const one of [plain, run]) one.stderr = one.stderr.replace(/^\tat org\.apache\.coyote\.AbstractProcessorLight\..*\n/gm, '');
     assert.deepEqual(run, plain);
     assert.equal(plain.ended, 'exit code 0');
     return { calls, seen: Object.fromEntries(plain.stdout.trim().split('\n').map((line) => [line.split(' ')[0], line.slice(line.indexOf(' ') + 1)])) };
@@ -561,9 +563,10 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   });
 
   it('is captured without what Maven and Gradle do to build it', async () => {
-    const [maven, gradle] = await Promise.all(['org.codehaus.plexus.classworlds.launcher.Launcher', 'org.gradle.wrapper.GradleWrapperMain'].map((main) => under([], { command: [java, ...apps.javax, main] })));
-    assert.deepEqual([maven, gradle].map(({ stderr, ended }) => [stderr, ended]), Array(2).fill(['', 'exit code 0']));
-    assert.deepEqual([maven, gradle].map(({ calls }) => calls.map(queryOf)), [['by=app'], []]);
+    const mains = ['org.codehaus.plexus.classworlds.launcher.Launcher', 'org.gradle.wrapper.GradleWrapperMain', 'com.android.sdklib.tool.sdkmanager.SdkManagerCli'];
+    const runs = await Promise.all(mains.map((main) => under([], { command: [java, ...apps.javax, main] })));
+    assert.deepEqual(runs.map(({ stderr, ended }) => [stderr, ended]), Array(3).fill(['', 'exit code 0']));
+    assert.deepEqual(runs.map(({ calls }) => calls.map(queryOf)), [['by=app'], [], []]);
   });
 
   for (const name of ["it's my folder", 'Bücher']) {

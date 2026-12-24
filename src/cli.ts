@@ -23,12 +23,13 @@ import { keepInChildren } from './children';
 import { startCollector } from './collector';
 import { parseAllowedHosts } from './collector/guard';
 import { MockStore } from './collector/mocks';
-import { pathForCommand } from './front';
+import { pathForCommand, pathForDart, runsDart } from './front';
 import { isPreload, preloadPath } from './handover';
 import { detectProject, runInit, runScriptCommand } from './init';
 import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
+import { DartApps, dartAgent, newFolder } from './dart';
 import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
 import { pythonAgent, pythonPath } from './python';
@@ -70,6 +71,8 @@ Examples:
   netbridge -- bin/rails server
   netbridge -- dotnet watch
   netbridge -- ./gradlew bootRun
+  netbridge -- dart run bin/server.dart
+  netbridge -- flutter run
   netbridge --port 5000 -- node server.js
   netbridge --exclude localhost:4318 -- pnpm dev
 
@@ -304,6 +307,11 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
   return { preload, env };
 }
 
+/** What the agents of other languages print by themselves. */
+function sayCapturing(pid: number, port: number): void {
+  if (process.env.NETBRIDGE_QUIET !== '1' && tty.isatty(2)) say(`[netbridge] capturing HTTP in pid ${pid} → http://localhost:${port}`);
+}
+
 /** Whether a terminal controls this process, whatever its stdin is. */
 function hasTerminal(): boolean {
   try {
@@ -383,6 +391,19 @@ async function main(): Promise<void> {
   keepInChildren(preload);
   if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
 
+  // Dart takes no variable for that, but options.
+  let dart: DartApps | undefined;
+  let toRun = command;
+  const words = shellCommand?.trim().split(/\s+/) ?? command;
+  if (runsDart(words)) {
+    const folder = newFolder();
+    env.NETBRIDGE_DART = folder;
+    dart = new DartApps({ folder, agent: dartAgent(__dirname), port: collector.port, token, mocks, onApp: (pid) => sayCapturing(pid, collector.port) });
+    process.on('exit', () => dart?.remove());
+    if (!shellCommand) toRun = dart.command(command);
+    if (toRun === command && env.PATH) env.PATH = pathForDart(env.PATH);
+  }
+
   // On stderr: what the command prints may be piped into something else.
   if (shellCommand) say(`\n  running: ${shellCommand}`);
   say(`\n  netbridge v${packageVersion()}  UI  →  http://localhost:${collector.port}\n`);
@@ -396,12 +417,12 @@ async function main(): Promise<void> {
   // that only runs through a shell, so the argv becomes one quoted command
   // line. Anything else starts directly: signals and arguments stay exact.
   const startedAt = Date.now();
-  const program = process.platform === 'win32' && !shellCommand ? windowsProgram(command[0], env) : command[0];
+  const program = process.platform === 'win32' && !shellCommand ? windowsProgram(toRun[0], env) : toRun[0];
   const child = shellCommand
     ? spawn(shellCommand, { stdio: 'inherit', env, shell: true })
     : program
-      ? spawn(program, command.slice(1), { stdio: 'inherit', env })
-      : spawn(command.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
+      ? spawn(program, toRun.slice(1), { stdio: 'inherit', env })
+      : spawn(toRun.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
 
   child.on('error', (err) => {
     say(`[netbridge] failed to start "${shellCommand ?? command[0]}": ${err.message}`);
@@ -445,6 +466,7 @@ async function main(): Promise<void> {
     // A child killed by a signal reports it the shell way (SIGTERM → 143), so
     // scripts and CI see the failure instead of a success.
     const code = signal ? 128 + (osConstants.signals[signal] ?? 0) : (exitCode ?? 0);
+    await dart?.close();
     if (keepOpen) {
       say(
         `\n[netbridge] the command ended (${signal ?? `exit code ${code}`}). ` +

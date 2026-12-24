@@ -1,0 +1,140 @@
+/**
+ * Apps on the frameworks that people use on the JVM and on .NET, started the
+ * way their guides say. Their build tools get them from Maven Central and
+ * NuGet, which takes a while, so they are left out unless
+ * NETBRIDGE_TEST_FRAMEWORKS names the languages (`java`, `kotlin`, `dotnet`)
+ * to try, see ci.yml. NETBRIDGE_TEST_ONLY is a pattern for the names of apps.
+ */
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { check } from './framework.mjs';
+import { FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+
+const wanted = process.env.NETBRIDGE_TEST_FRAMEWORKS?.split(/[ ,]+/) ?? [];
+const only = new RegExp(process.env.NETBRIDGE_TEST_ONLY ?? '');
+const FOLDER = path.join(FIXTURES, 'frameworks');
+
+/**
+ * Gradle has a daemon that runs the builds, and that is mostly there before
+ * netbridge. This one is ours, so that it can be stopped without the user's.
+ */
+const daemons = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-gradle-'));
+const GRADLE = ['gradle', `-Dorg.gradle.daemon.registry.base=${daemons}`, '-Dorg.gradle.daemon.idletimeout=600000', '--console=plain'];
+
+const APPS = {
+  java: [
+    {
+      name: 'Spring Boot with Maven',
+      folder: 'spring-boot',
+      command: ['mvn', '-B', 'spring-boot:run'],
+      compile: ['mvn', '-B', '-q', 'compile'],
+      url: '/checkout',
+      file: 'src/main/java/shop/Prices.java',
+    },
+    {
+      name: 'Spring Boot with Gradle, on virtual threads',
+      folder: 'spring-boot',
+      command: [...GRADLE, 'bootRun'],
+      compile: [...GRADLE, 'classes'],
+      env: { SPRING_THREADS_VIRTUAL_ENABLED: 'true' },
+      url: '/checkout',
+      file: 'src/main/java/shop/Prices.java',
+    },
+    // The servers of these two are built on Netty, and so are their own clients.
+    ...[
+      { name: 'Quarkus', folder: 'quarkus', command: ['mvn', '-B', 'quarkus:dev'], env: { QUARKUS_ANALYTICS_DISABLED: 'true' } },
+      { name: 'Micronaut', folder: 'micronaut', command: ['mvn', '-B', 'mn:run'] },
+    ].flatMap((app) => [
+      { ...app, name: `${app.name} with its own client`, url: '/checkout', file: 'src/main/java/shop/Checkout.java', sees: 'nothing' },
+      { ...app, name: `${app.name} with the client of the JDK`, url: '/plain', file: 'src/main/java/shop/Plain.java', sees: 'calls' },
+    ]),
+  ],
+  kotlin: [
+    ['netty', 'okhttp', 'calls'],
+    ['cio', 'java', 'calls'],
+    ['netty', 'cio', 'nothing'],
+    ['cio', 'apache5', 'nothing'],
+    ['tomcat', 'okhttp', 'all'],
+  ].map(([server, client, sees]) => ({
+    name: `Ktor on ${server} with ${client}`,
+    folder: 'ktor',
+    command: [...GRADLE, 'run'],
+    compile: [...GRADLE, 'classes'],
+    env: { SERVER: server, CLIENT: client },
+    url: '/checkout',
+    file: 'src/main/kotlin/shop/App.kt',
+    sees,
+  })),
+  dotnet: [
+    ...[
+      { name: 'a minimal API', url: '/checkout', file: 'Minimal.cs' },
+      { name: 'MVC and a typed client', url: '/orders', file: 'Prices.cs' },
+      { name: 'Blazor Server', url: '/shop', file: 'Components/Page.razor' },
+    ].map((app) => ({ ...app, name: `ASP.NET Core, ${app.name}`, folder: 'aspnetcore', command: ['dotnet', 'watch', '--non-interactive', 'run', '--urls', 'http://127.0.0.1:PORT'] })),
+    { name: 'ASP.NET Core with dotnet run', folder: 'aspnetcore', command: ['dotnet', 'run', '--urls', 'http://127.0.0.1:PORT'], url: '/checkout', file: 'Minimal.cs', reloads: false },
+  ],
+};
+
+describe('an app on a framework of the JVM or .NET', { skip: process.platform === 'win32' && 'not on Windows', timeout: 1_800_000 }, () => {
+  let origin;
+  before(async () => {
+    origin = await startOrigin();
+  });
+  after(async () => {
+    await origin?.close();
+    if (fs.readdirSync(daemons).length > 0) spawnSync(GRADLE[0], [...GRADLE.slice(1), '--stop']);
+    fs.rmSync(daemons, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  /** Runs `work` in a copy of the app. */
+  async function inCopy(folder, work) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-framework-'));
+    try {
+      fs.cpSync(path.join(FOLDER, folder), cwd, { recursive: true });
+      await work(cwd);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  }
+
+  // It has no server that could be asked for something: it makes a call, prints the answer, and waits.
+  const worker = 'a worker service of .NET';
+  if (only.test(worker)) {
+    it(worker, { skip: !wanted.includes('dotnet') && 'not asked for', timeout: 600_000 }, () =>
+      inCopy('dotnet/worker', async (cwd) => {
+        const nb = await runCli({ command: ['dotnet', 'run'], cwd, env: { ORIGIN: origin.url } });
+        try {
+          await waitFor(() => nb.printed.stdout.split('{"route":"json","ok":true}').length > 3, { timeoutMs: 120_000, label: `three answers\n${nb.output}` });
+          const calls = (await nb.requests()).filter(settled);
+          const line = fs.readFileSync(path.join(cwd, 'Program.cs'), 'utf8').split('\n').findIndex((text) => text.endsWith('// first')) + 1;
+          assert.ok(calls.length >= 3, nb.output);
+          for (const { url, status, stack, parentId } of calls) {
+            assert.deepEqual([url, status, stack[0].file, stack[0].line, parentId ?? null], [`${origin.url}/json?call=first`, 200, 'Program.cs', line, null]);
+          }
+          nb.child.kill('SIGINT');
+          const { code, signal } = await nb.exited;
+          assert.ok(code === 0 || code === 130 || signal === 'SIGINT', `${code} ${signal}`);
+        } finally {
+          await nb.stop();
+        }
+      })
+    );
+  }
+
+  for (const [language, apps] of Object.entries(APPS)) {
+    for (const { name, folder, ...app } of apps) {
+      if (!only.test(name)) continue;
+      it(name, { skip: !wanted.includes(language) && 'not asked for', timeout: 600_000 }, (t) =>
+        inCopy(path.join(language, folder), async (cwd) => {
+          // What starts the daemon must not be under netbridge.
+          if (app.compile?.[0] === 'gradle') spawnSync(app.compile[0], app.compile.slice(1), { cwd, stdio: 'ignore' });
+          await check(t, origin, { ...app, cwd });
+        })
+      );
+    }
+  }
+});

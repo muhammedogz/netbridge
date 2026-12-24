@@ -367,4 +367,12 @@ jobs:
       - name: Test apps in Rust
         env:
           NETBRIDGE_TEST_RUST: ${{ matrix.apps }}
-        run: node test/run.mjs rust
+        run: node test/run.mjs rust.test
+
+      # Actix Web and Rocket take minutes more to build, and are tried by hand.
+      - name: Test an app on Axum
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        env:
+          NETBRIDGE_TEST_FRAMEWORKS: rust
+          NETBRIDGE_TEST_ONLY: Axum, by cargo run
+        run: node test/run.mjs rust-frameworks

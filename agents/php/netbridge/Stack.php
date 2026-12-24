@@ -8,7 +8,7 @@ final class Stack
     private const MAX_FRAMES = 100;
     private const MAX_LINES = 5;
     /** Packages that send what others ask them to. */
-    private const CLIENTS = '~^(?:guzzlehttp/|symfony/http-client|psr/|php-http/|nyholm/|kriswallsmith/buzz|rmccue/requests|wordpress/requests|mashape/|kevinrob/|saloonphp/|spatie/guzzle|aws/aws-sdk-php/src/(?:Handler|WrappedHttpHandler|RetryMiddleware|Middleware)|composer/ClassLoader)~';
+    private const CLIENTS = '~^(?:guzzlehttp/|symfony/http-client|psr/|php-http/|nyholm/|kriswallsmith/buzz|rmccue/requests|wordpress/requests|mashape/|kevinrob/|saloonphp/|spatie/guzzle|aws/aws-sdk-php/src/(?:Handler|WrappedHttpHandler|RetryMiddleware|Middleware)|composer/ClassLoader|wp-includes/(?:Requests/|class-wp-http|class-wp-requests|http\.php))~';
 
     /** The app's lines on the way to a call, the innermost first. Without any, that of a package. */
     public static function lines(): array
@@ -27,10 +27,11 @@ final class Stack
                 continue;
             }
             $path = \str_replace('\\', '/', $file);
-            $vendor = \strrpos($path, '/vendor/');
+            // WordPress has its own code next to that of the app.
+            $isPackage = \preg_match('~^.*/(?:vendor/|(?=wp-(?:includes|admin)/))~', $path, $parts) === 1;
             $isPhar = \str_starts_with($path, 'phar://');
-            if ($vendor !== false || $isPhar) {
-                if (!$guest && !$isPhar && !\preg_match(self::CLIENTS, \substr($path, $vendor + 8))) {
+            if ($isPackage || $isPhar) {
+                if (!$guest && !$isPhar && !\preg_match(self::CLIENTS, \substr($path, \strlen($parts[0])))) {
                     $guest = $line + self::name($frames[$i + 1] ?? null);
                 }
                 continue;

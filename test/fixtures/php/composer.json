@@ -1,6 +1,6 @@
 {
   "require": {
-    "guzzlehttp/guzzle": "^7.9",
+    "guzzlehttp/guzzle": "^7.4 || ^8.0",
     "symfony/http-client": "^5.4 || ^6.0 || ^7.0 || ^8.0"
   },
   "config": { "allow-plugins": false }

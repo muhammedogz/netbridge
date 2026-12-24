@@ -7,10 +7,12 @@ namespace _NetBridge;
  *
  * - `php -S` opens it after the auto_prepend_file. For that one time this class
  *   takes the place of the wrapper that PHP opens files with.
- * - `php script.php` and php-fpm have it open already, but have read nothing.
- *   So we move to its end, and to PHP it is empty. Then the auto_append_file is
- *   opened, in the way described above, and that is the script. It runs just
- *   like it would have before: by its name, at the top of the stack.
+ * - `php script.php` has it open already, but has read nothing. So we move to its
+ *   end, and to PHP it is empty. Then the auto_append_file is opened, in the way
+ *   described above, and that is the script. It runs just like it would have
+ *   before: by its name, at the top of the stack.
+ *
+ * php-fpm has it open too, but lets nobody get at that. There we include it.
  */
 final class Script
 {
@@ -35,22 +37,26 @@ final class Script
     public static function take(): bool
     {
         return Agent::$isOn && Agent::quiet(static function () {
-            $first = \get_included_files()[0] ?? '';
-            // What comes from stdin has no file, and then the first one is ours.
-            $isOpen = $first !== '' && \dirname($first) !== \dirname(__DIR__);
-            if (\PHP_SAPI === 'cli-server' || (!$isOpen && \PHP_SAPI !== 'cli')) {
+            if (\PHP_SAPI === 'cli-server') {
                 self::holdCache() && self::cover();
                 return false;
             }
-            $code = \is_file($first) ? Cache::code($first, true) : null;
+            $first = \get_included_files()[0] ?? '';
+            // The first one is ours if php-fpm has opened the script, or if it comes from stdin and has no file.
+            if (\dirname($first) === \dirname(__DIR__)) {
+                $first = \PHP_SAPI === 'cli' ? '' : (string) \realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+            }
+            $code = $first !== '' && \is_file($first) ? Cache::code($first, true) : null;
             if ($code === null) {
                 return false;
             }
             self::$file = $first;
             // The auto_append_file of the app has to run after the script, and only if that gets to its end.
             // And PHP has to open ours next, which it doesn't if the variable for that got lost.
-            $canSkip = \PHP_VERSION_ID < 80600 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === ''
-                && \realpath((string) \ini_get('auto_append_file')) === \dirname(__DIR__) . '/append.php';
+            $canSkip = \PHP_SAPI === 'cli' && \PHP_VERSION_ID < 80600 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === ''
+                && \realpath((string) \ini_get('auto_append_file')) === \dirname(__DIR__) . '/append.php'
+                // The app can put its script into opcache by itself. PHP wouldn't see that it is empty now, and it would run twice.
+                && !(\function_exists('opcache_is_script_cached') && \opcache_is_script_cached($first));
             // Of an empty script opcache must not keep anything either.
             if ($canSkip && self::holdCache() && self::skipToEnd($first)) {
                 self::$code = $code;
@@ -118,7 +124,7 @@ final class Script
         $wanted = \stat($file);
         $found = [];
         foreach (\scandir($folder) ?: [] as $number) {
-            if (!\ctype_digit($number) || $number < 3) {
+            if ((int) $number < 3) {
                 continue;
             }
             $stream = \fopen("php://fd/$number", 'r');

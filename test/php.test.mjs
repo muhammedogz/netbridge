@@ -4,7 +4,7 @@
  * that has the curl extension the tests are left out. The one that
  * NETBRIDGE_TEST_PHP names has to have it, see ci.yml. The clients are looked for
  * in the folder that Composer makes in fixtures/php, or in the one that
- * NETBRIDGE_TEST_PHP_VENDOR names.
+ * NETBRIDGE_TEST_PHP_VENDOR names. NETBRIDGE_TEST_PHP_FPM is the path of a php-fpm.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,6 +15,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
+import { askFpm } from './fixtures/php/fastcgi.mjs';
 import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
 
 const { hasPhpAgent, phpCommand, phpFolders } = createRequire(import.meta.url)('../dist/php.js');
@@ -33,6 +34,8 @@ function findPhp() {
 }
 
 const php = findPhp();
+/** The php-fpm of the same version. */
+const fpm = !windows && php && process.env.NETBRIDGE_TEST_PHP_FPM;
 const has = (extension) => php?.has.includes(extension) ?? false;
 
 /**
@@ -43,8 +46,11 @@ const has = (extension) => php?.has.includes(extension) ?? false;
 const hasLine = php !== undefined && (windows || php.version >= 80600 || spawnSync(php.command, ['-r', 'echo @fopen("php://fd/1", "w") ? "yes" : "no";'], { encoding: 'utf8' }).stdout !== 'yes');
 const withoutLine = (text) => (hasLine ? text.replace(/^#\d+ .*\bprepend\.php\(\d+\): require\(.*\)\n/gm, '').replace(/^#\d+ /gm, '# ') : text);
 
-/** Text without what is different each time. */
-const same = (text) => withoutLine(text.replaceAll('\r\n', '\n')).replace(/[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ [\d:]+ \d{4}/g, 'now');
+/** A folder with settings, next to those that load the extensions of many a PHP. */
+const scan = (folder) => `${process.env.PHP_INI_SCAN_DIR ?? ''}${path.delimiter}${folder}`;
+
+/** Text without what is different each time, such as the times in what Xdebug prints. */
+const same = (text) => withoutLine(text.replaceAll('\r\n', '\n')).replace(/^ +\d+\.\d+ +\d+ +(\d+\. )/gm, '$1').replace(/[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ [\d:]+ \d{4}/g, 'now');
 
 /** See ruby.test.mjs. */
 let nextPort = 30_000 + (process.pid % 1000) * 10;
@@ -252,6 +258,30 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
     });
   }
 
+  it('has its calls under the requests that php-fpm gets', { skip: !fpm && 'not installed' }, async () => {
+    const script = fixture('web', 'index.php');
+    const command = async () => {
+      const port = await freePort();
+      const settings = write(`fpm-${port}.conf`, `[global]\nerror_log=${path.join(dir, `fpm-${port}.log`)}\n[www]\nlisten=127.0.0.1:${port}\npm=static\npm.max_children=2\nenv[ORIGIN]=${origin.url}\n`);
+      return { port, command: [fpm, '-F', '-y', settings] };
+    };
+    const [one, two] = [await command(), await command()];
+    const plain = spawn(one.command[0], one.command.slice(1), { stdio: 'ignore' });
+    const nb = await runCli({ command: two.command, env: {} });
+    try {
+      for (const { port } of [one, two]) await waitFor(() => askFpm(port, script, '/none'), { label: 'php-fpm' });
+      // It has the main script open where we can't get at it, so there is one more line in a stack trace.
+      const without = (text) => same(text).replace(/^#\d+ .*\bprepend\.php\(\d+\): require\(.*\)\n/gm, '').replace(/^#\d+ /gm, '# ');
+      for (const uri of ['/', '/fatal']) assert.equal(without(await askFpm(two.port, script, uri)), without(await askFpm(one.port, script, uri)), uri);
+      const list = await nb.waitForRequests((calls) => calls.length === 6 && calls.every(settled));
+      const inbound = list.filter((call) => call.source === 'inbound');
+      assert.deepEqual(inbound.map(({ id, url }) => [url, list.filter((call) => call.parentId === id).length]).sort(), [['http://shop.test/', 3], ['http://shop.test/fatal', 1]]);
+    } finally {
+      plain.kill();
+      await nb.stop();
+    }
+  });
+
   it('gets the answers that mock rules have', async () => {
     const file = rulesIn('mocks.json', [
       { id: 'answer', url: '*/echo?answer*', response: { status: 418, headers: { 'x-mock': 'yes' }, body: { mocked: true } } },
@@ -339,7 +369,7 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
   it('runs the files that its own settings name', async () => {
     write('own/a.ini', `auto_prepend_file="${write('own/before.php', '<?php echo "before ", file_get_contents(getenv("ORIGIN") . "/json?before"), PHP_EOL;')}"\nauto_append_file=${write('own/behind.php', '<?php echo "behind", PHP_EOL;')}`);
     const file = write('own.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json?own"), PHP_EOL; if (isset($argv[1])) exit("out");');
-    const env = { PHP_INI_SCAN_DIR: path.join(dir, 'own') };
+    const env = { PHP_INI_SCAN_DIR: scan(path.join(dir, 'own')) };
     for (const args of [[file], [file, 'exit']]) {
       const [plain, { calls, ...run }] = await Promise.all([alone(args, { env }), under(args, { env })]);
       assert.match(plain.stdout, /^before/);
@@ -351,7 +381,8 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
   it('has netbridge in it when a script of npm names other settings', async () => {
     write('script/a.ini', 'precision=5');
     const file = write('script/app.php', '<?php echo 1 / 3, file_get_contents(getenv("ORIGIN") . "/json");');
-    const script = windows ? `set PHP_INI_SCAN_DIR=${path.dirname(file)}&& "${php.command}" "${file}"` : `PHP_INI_SCAN_DIR='${path.dirname(file)}' '${php.command}' '${file}'`;
+    const folders = scan(path.dirname(file));
+    const script = windows ? `set PHP_INI_SCAN_DIR=${folders}&& "${php.command}" "${file}"` : `PHP_INI_SCAN_DIR='${folders}' '${php.command}' '${file}'`;
     const runner = `require('child_process').spawn(process.argv[1], { shell: true, stdio: 'inherit' })`;
     const { stdout, calls } = await under([], { command: [process.execPath, '-e', runner, script] });
     assert.deepEqual([stdout, calls.length], ['0.33333{"route":"json","ok":true}', 1]);
@@ -440,7 +471,7 @@ fgets(STDIN);
     });
 
     const envFor = (port, agent = AGENT) => ({
-      PHP_INI_SCAN_DIR: `${path.delimiter}${path.join(agent, 'ini')}`, NETBRIDGE_PORT: String(port), NETBRIDGE_TOKEN: 'x',
+      PHP_INI_SCAN_DIR: phpFolders(path.join(agent, 'ini'), process.env.PHP_INI_SCAN_DIR), NETBRIDGE_PORT: String(port), NETBRIDGE_TOKEN: 'x',
       NETBRIDGE_PHP_PREPEND: path.join(agent, 'prepend.php'), NETBRIDGE_PHP_APPEND: path.join(agent, 'append.php'), NETBRIDGE_PHP_CACHE: path.join(dir, `cache-${port}`),
     });
 

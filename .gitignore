@@ -4,6 +4,7 @@ dist/
 *.log
 .DS_Store
 __pycache__/
+/agents/java/bin/
 # What dotnet leaves behind
 obj/
 /test/fixtures/dotnet/bin/

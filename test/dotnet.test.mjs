@@ -306,9 +306,9 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
     const file = writeRules('mocks.json', [
       { id: 'answer', url: '*/answer*', response: { status: 418, headers: { 'x-mock': 'yes' }, body: { mocked: true } } },
       { id: 'nowhere', url: 'https://nowhere.test/*', response: { status: 200, headers: { 'content-type': 'text/plain' }, body: 'here' } },
-      { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1000 },
+      { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1500 },
       { id: 'refuse', url: '*/refuse*', fail: 'ECONNREFUSED' },
-      { id: 'late', url: '*?late*', delayMs: 1000 },
+      { id: 'late', url: '*?late*', delayMs: 1500 },
       { id: 'moved', url: '*/gone*', response: { status: 302, headers: { location: '/json?after' }, body: '' } },
     ]);
     const { stdout, stderr, ended, calls } = await under(['mocks'], { options: ['--mocks', file] });

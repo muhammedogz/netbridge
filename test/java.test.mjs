@@ -138,6 +138,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   const CLIENTS = {
     url: {
       ClosedByTheServer: ['GET /boom > SocketException: Unexpected end of file from server'],
+      Dropped: ['GET /reset > 200 OK {"route":"reset"}', 'POST /reset again > 200 OK {"route":"reset"}'],
       Form: undefined,
       NoRedirect: ['GET /moved > 302 Found it is somewhere else'],
       StatusOnly: ['GET /json > 200 OK cancelled'],
@@ -625,10 +626,10 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     });
 
     /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
-    async function start(options, { size = 1, env } = {}) {
+    async function start(options, { what = 'slow', size = 1, option, env } = {}) {
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
-      const own = { JAVA_TOOL_OPTIONS: javaOptions(AGENT), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' };
-      const [file, ...args] = commandOf(['Others', 'slow', String(size)]);
+      const own = { JAVA_TOOL_OPTIONS: javaOptions(AGENT, option), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' };
+      const [file, ...args] = commandOf(['Others', what, String(size)]);
       const child = spawn(file, args, { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
       const printed = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text.replaceAll('\r', '')));
@@ -707,6 +708,23 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       await app.end();
       assert.deepEqual(app.calls(), ['mocked error', 'two end', 'three end']);
     });
+
+    it('leaves an app with little memory what it needs', async () => {
+      const app = await start({ after: 1 }, { what: 'backlog', option: '-Xmx32m' });
+      assert.match(await app.line(), /by a rule/);
+      app.collector.pause();
+      app.goOn();
+      assert.equal(await app.line(), '300');
+      app.collector.resume();
+      await app.end();
+    });
+  });
+
+  it('is still interrupted after a mock rule has held it back', async () => {
+    const mocks = writeRules('held.json', [{ id: 'h', url: '*held', delayMs: 300 }]);
+    const { stdout, stderr, calls } = await under(['Others', 'interrupted'], { options: ['--mocks', mocks] });
+    assert.deepEqual([stdout, stderr], ['200 true\n', '']);
+    assert.deepEqual(calls.map(({ status, mockAction, durationMs }) => [status, mockAction, durationMs >= 290]), [[200, 'delay', true]]);
   });
 
   it('goes on without netbridge when that is gone, and without its mock rules', async () => {

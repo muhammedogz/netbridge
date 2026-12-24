@@ -56,6 +56,7 @@ export async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 100, label 
  *   /big?kb=N  N KiB of text
  *   /moved  a redirect to /json, with a body
  *   /terse  JSON without a status text
+ *   /reset  JSON, and then it drops the connection that it seemed to keep
  *   /private  asks for a password, and takes any
  */
 export async function startOrigin() {
@@ -70,6 +71,10 @@ export async function startOrigin() {
     } else if (route === '/terse') {
       res.writeHead(200, '', { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'terse' }));
+    } else if (route === '/reset') {
+      const { socket } = req;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ route: 'reset' }), () => setTimeout(() => socket.resetAndDestroy(), 20));
     } else if (route === '/private') {
       const isKnown = req.headers.authorization !== undefined;
       res.writeHead(isKnown ? 200 : 401, { 'content-type': 'application/json', ...(!isKnown && { 'www-authenticate': 'Basic realm="shop"' }) });

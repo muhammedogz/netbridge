@@ -25,11 +25,19 @@ function forFile(rule: MockRule): unknown {
   return value && typeof value === 'object' ? { ...rule, response: { ...response, body: value } } : rule;
 }
 
+/** The rules as an agent needs them: what a rule answers with is for the collector to send. */
+function forAgents(rules: MockRule[]): unknown[] {
+  return rules.map((rule) => (rule.response ? { ...rule, response: { status: rule.response.status } } : rule));
+}
+
+const lineOf = (rules: unknown[]): string => `${JSON.stringify(rules)}\n`;
+
 export class MockStore {
   private rules: MockRule[] = [];
   /** What the file held when it was last read or written. */
   private saved: string | undefined;
-  private streams = new Set<http.ServerResponse>();
+  /** The open streams, and whether they are those of agents. */
+  private streams = new Map<http.ServerResponse, boolean>();
   private listeners: ((rules: MockRule[]) => void)[] = [];
 
   /** Loads `file` when it exists; throws a readable error when it is invalid. */
@@ -148,10 +156,11 @@ export class MockStore {
 
   /** Tell the app's processes and the UI. */
   private publish(): void {
-    const line = `${JSON.stringify(this.rules)}\n`;
-    for (const res of this.streams) {
+    const line = lineOf(this.rules);
+    const short = lineOf(forAgents(this.rules));
+    for (const [res, isAgent] of this.streams) {
       try {
-        res.write(line);
+        res.write(isAgent ? short : line);
       } catch {
         this.streams.delete(res);
       }
@@ -160,10 +169,10 @@ export class MockStore {
   }
 
   /** NDJSON stream for the app processes: the full list now and on every change. */
-  subscribe(req: http.IncomingMessage, res: http.ServerResponse): void {
+  subscribe(req: http.IncomingMessage, res: http.ServerResponse, isAgent = false): void {
     res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
-    res.write(`${JSON.stringify(this.rules)}\n`);
-    this.streams.add(res);
+    res.write(lineOf(isAgent ? forAgents(this.rules) : this.rules));
+    this.streams.set(res, isAgent);
     const drop = () => this.streams.delete(res);
     req.on('close', drop);
     res.on('error', drop);

@@ -1,6 +1,6 @@
 /**
- * Scripts and programs that give NODE_OPTIONS or PYTHONPATH a value of their
- * own. What they start would be without netbridge, which is loaded by an
+ * Scripts and programs that give NODE_OPTIONS, PYTHONPATH or RUBYOPT a value of
+ * their own. What they start would be without netbridge, which is loaded by an
  * option or a folder in there.
  */
 import { after, before, describe, it } from 'node:test';
@@ -105,6 +105,25 @@ describe('PYTHONPATH in the script of a shell', () => {
     for (const script of ['set PYTHONPATH=src;%PYTHONPATH%&& python app.py', inCmd('set PYTHONPATH=src&& python app.py')]) {
       assert.equal(inCmd(script, 'C:\\other\\dist\\agents\\python;'), script);
     }
+  });
+});
+
+describe('RUBYOPT in the script of a shell', () => {
+  const OURS = '-r/netbridge/dist/agents/ruby/_netbridge.rb ';
+  const inSh = (script, front = OURS) => keepInScript(script, { name: 'RUBYOPT', front }, 'sh');
+  const inCmd = (script, front = '-rC:/netbridge/dist/agents/ruby/_netbridge.rb ') => keepInScript(script, { name: 'RUBYOPT', front }, 'cmd');
+
+  it('gets our option in front of its own', () => {
+    assert.equal(inSh('RUBYOPT=-W0 bin/rails server'), `RUBYOPT='${OURS}'-W0 bin/rails server`);
+    assert.equal(inSh('cd api && RUBYOPT="-W0 --yjit" bundle exec puma'), `cd api && RUBYOPT='${OURS}'"-W0 --yjit" bundle exec puma`);
+    assert.equal(inCmd('set RUBYOPT=-W0&& ruby app.rb'), 'set RUBYOPT=-rC:/netbridge/dist/agents/ruby/_netbridge.rb -W0&& ruby app.rb');
+  });
+
+  it('is left alone where it is emptied, read or has a netbridge in it', () => {
+    const scripts = ['RUBYOPT= ruby app.rb', 'RUBYOPT="$RUBYOPT -W0" ruby app.rb', inSh('RUBYOPT=-W0 ruby app.rb')];
+    for (const script of scripts) assert.equal(inSh(script, '-r/other/dist/agents/ruby/_netbridge.rb '), script);
+    const script = inCmd('set RUBYOPT=-W0&& ruby app.rb');
+    assert.equal(inCmd(script, '-rC:/other/dist/agents/ruby/_netbridge.rb '), script);
   });
 });
 
@@ -261,12 +280,12 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
     origin = await startOrigin();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-own-'));
     // Says whether its option is in force and how often it gets a module to load, and makes a call.
-    // Only three of its variables may have a folder of netbridge's in them.
+    // Only these of its variables may have a folder of netbridge's in them.
     fs.writeFileSync(
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

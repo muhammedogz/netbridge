@@ -30,6 +30,7 @@ import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
 import { pythonAgent, pythonPath } from './python';
+import { rubyEnv } from './ruby';
 import { packageVersion } from './version';
 import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
@@ -64,6 +65,7 @@ Examples:
   netbridge -- pnpm dev
   netbridge --keep-open -- node scripts/import.js
   netbridge -- python manage.py runserver
+  netbridge -- bin/rails server
   netbridge --port 5000 -- node server.js
   netbridge --exclude localhost:4318 -- pnpm dev
 
@@ -262,7 +264,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, into every process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python or Ruby, into every process the command starts. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const settings = {
@@ -291,6 +293,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     // programs built with `bun build --compile --aot` refuse to start with it.
     BUN_INSPECT_PRELOAD: preload,
     PYTHONPATH: pythonPath(pythonAgent(__dirname), process.env.PYTHONPATH),
+    ...rubyEnv(__dirname, process.env),
   };
   return { preload, env };
 }

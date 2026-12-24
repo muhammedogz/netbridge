@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+# Has the methods of the agent fail, one after the other, and compares what the
+# app sees in the cases of cases.rb with what it sees otherwise.
+#
+#     ruby faults.rb [part] [of parts]
+require_relative 'cases'
+
+AGENT = NetbridgeAgent
+Link = AGENT::Link
+
+# If something hangs, say where. The test waits for longer than that.
+Thread.new do
+  sleep 90
+  $stderr.puts('it hangs', *Thread.list.flat_map { |thread| [thread.inspect, *thread.backtrace] })
+  exit! 1
+end
+
+# The app's own way leads through these. They pass on what they are given, and leave all else to others.
+IN_THE_WAY = [
+  /^\.(quiet|look|now|trouble)$/, # which guard the others
+  /^Context\./,
+  /^(StandIn|NetHttp::(Through|PutOff)|Inbound::(App|Body))#/,
+  /^Inbound\.handle$/,
+  /^Exchange#(over\?|diverted\?|rule)$/,
+  /^NetHttp\.(divert|hold_back|reason|variable)$/,
+  /^Mocks\.delay$/,
+].freeze
+
+class Fault < StandardError
+end
+
+# A connection that takes nothing at first, so that a thread has to write the rest.
+class Busy < Socket
+  %i[__sendmsg_nonblock write_nonblock].each do |name|
+    define_method(name) do |data, *rest|
+      @busy = !@busy && !data.start_with?('POST')
+      @busy ? :wait_writable : super(data, *rest)
+    end
+  end
+end
+
+# Every method there is: what it belongs to, its name, and one to show.
+def methods_of(part, prefix = '')
+  own = [[part.singleton_class, "#{prefix}."], [part, "#{prefix}#"]].flat_map do |owner, start|
+    names = owner.instance_methods(false) + owner.private_instance_methods(false)
+    # With `quietly` there are two, and the one that does the work is called _name.
+    names.sort.reject { |name| names.include?(:"_#{name}") }.map { |name| [owner, name, start + name.to_s.sub(/\A_/, '')] }
+  end
+  parts = part.constants(false).sort.map { |name| [name, part.const_get(name)] }
+  parts.select! { |name, value| value.is_a?(Module) && value.name.to_s.end_with?("NetbridgeAgent::#{"#{prefix}::" unless prefix.empty?}#{name}") }
+  own + parts.flat_map { |name, value| methods_of(value, prefix.empty? ? name.to_s : "#{prefix}::#{name}") }
+end
+
+$hits = 0
+
+# Runs the block while that method fails.
+def without(owner, name)
+  original = owner.instance_method(name)
+  hidden = owner.private_method_defined?(name)
+  owner.__send__(:define_method, name) do |*|
+    $hits += 1
+    raise Fault, name.to_s
+  end
+  yield
+ensure
+  owner.__send__(:define_method, name, original)
+  owner.__send__(:private, name) if hidden
+end
+
+# As if the process had just begun.
+def start_over(is_busy)
+  AGENT.state[:link]&.close
+  AGENT.state.merge!(link: nil, links: [], files: {}, ports: {})
+  Link.__send__(:remove_const, :Socket) if Link.const_defined?(:Socket, false)
+  Link.const_set(:Socket, Busy) if is_busy
+end
+
+# Net::HTTP waits for a while on Windows if nobody listens at a port.
+names = CASES.keys.reject { |name| Gem.win_platform? && name.to_s.end_with?('refused') }
+part, parts = ARGV.empty? ? [0, 1] : ARGV.map(&:to_i)
+expected = names.map { |name| [name, seen_in(name)] }.to_h
+jobs = methods_of(AGENT).reject { |_, _, shown| shown.match?(Regexp.union(IN_THE_WAY)) }
+jobs = jobs.flat_map { |job| job[2].start_with?('Link') ? [[*job, false], [*job, true]] : [[*job, false]] }
+idle = []
+tried = 0
+jobs.each_slice(parts).map { |some| some[part] }.compact.each do |owner, name, shown, is_busy|
+  start_over(is_busy)
+  $hits = 0
+  seen = without(owner, name) { names.map { |one| [one, seen_in(one)] }.to_h }
+  tried += 1
+  idle << shown if $hits.zero?
+  seen[:get_response] = seen_in(:get_response) if seen[:get_response] == expected[:get_response] # once more, with nothing broken
+  seen.each { |one, what| puts "#{shown} fails: #{one} is #{what[0, 200]}, not #{expected[one][0, 200]}" if what != expected[one] }
+end
+start_over(false)
+again = names.map { |name| [name, seen_in(name)] }.to_h
+puts "tried #{tried} methods, #{idle.size} of them are not called in the cases#{', and left something broken' if again != expected}"
+$stderr.puts(idle.join(' ')) if ENV['SHOW']

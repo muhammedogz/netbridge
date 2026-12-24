@@ -420,7 +420,7 @@ export async function load(name: string): Promise<Stock> {
       });
 
       it('is captured in a script that gives NODE_OPTIONS a value of its own', { skip: process.platform === 'win32' }, async () => {
-        // Only three of its variables may have a folder of netbridge's in them.
+        // Only these of its variables may have a folder of netbridge's in them.
         const app = `
           const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(path.join(ROOT, 'dist'))}));
           console.log('[app]', process.argv[2], require('http').maxHeaderSize, odd.sort().join());
@@ -430,8 +430,8 @@ export async function load(name: string): Promise<Stock> {
         const dir = project({ 'app.cjs': app, 'package.json': JSON.stringify({ private: true, scripts }) });
         const { calls, output } = await callsOf(['bun', 'run', 'dev'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 2);
         assert.deepEqual(Object.keys(calls).sort(), ['bun', 'node'], output);
-        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,NODE_OPTIONS,PYTHONPATH$/m);
-        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD,PYTHONPATH$/m);
+        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,NODE_OPTIONS,PYTHONPATH,RUBYOPT$/m);
+        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD,PYTHONPATH,RUBYOPT$/m);
       });
 
       // Which knows the PATH and NODE_OPTIONS, but not the variable for Bun.

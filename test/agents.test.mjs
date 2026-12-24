@@ -268,11 +268,12 @@ describe('an agent', () => {
   it('gets the mock rules, and gets them again when they change', async () => {
     const agent = await connect();
     await waitFor(() => agent.rules.length === 1, { label: 'the first list' });
-    const rule = { url: '*/items*', response: { status: 503 } };
+    const rule = { url: '*/items*', response: { status: 503, headers: { 'x-a': 'b' }, body: 'a long one' } };
     const res = await fetch(`${api}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rule) });
     assert.ok(res.ok, await res.text());
     await waitFor(() => agent.rules.length === 2, { label: 'the list with the rule' });
-    assert.deepEqual([agent.rules[0], agent.rules[1].map((r) => r.url)], [[], ['*/items*']]);
+    // The headers and the body are for the collector to send.
+    assert.deepEqual([agent.rules[0], agent.rules[1].map((r) => [r.url, r.response])], [[], [['*/items*', { status: 503 }]]]);
     const [{ id: mocked }] = agent.rules[1];
     const call = await entry(agent.tell([['start', 0, start({ mocked, mockAction: 'response' })], ['end', 1, { status: 503 }]]));
     assert.deepEqual([call.mocked, call.mockAction], [mocked, 'response']);

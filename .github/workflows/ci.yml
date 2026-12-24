@@ -80,6 +80,8 @@ jobs:
           grep -q "dist/mcp.js" pack.txt
           grep -q "dist/agents/python/sitecustomize.py" pack.txt
           grep -q "dist/agents/python/_netbridge/link.py" pack.txt
+          grep -q "dist/agents/ruby/_netbridge.rb" pack.txt
+          grep -q "dist/agents/ruby/netbridge/link.rb" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
 
@@ -180,3 +182,46 @@ jobs:
         env:
           NETBRIDGE_TEST_PYTHON: python
         run: node test/run.mjs python
+
+  # Apps on Ruby: the oldest version that works and the newest, and two that
+  # need code of their own.
+  ruby:
+    name: ruby ${{ matrix.ruby }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        ruby: ['4.0']
+        include:
+          - os: ubuntu-latest
+            ruby: '2.7'
+          - os: ubuntu-latest
+            ruby: '3.1'
+          - os: ubuntu-latest
+            ruby: '3.4'
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/test/fixtures/ruby/Gemfile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on Ruby
+        env:
+          NETBRIDGE_TEST_RUBY: ruby
+        run: bundle exec node test/run.mjs ruby

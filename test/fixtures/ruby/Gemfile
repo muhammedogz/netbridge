@@ -12,7 +12,11 @@ gem 'rest-client'
 gem 'sinatra'
 gem 'webrick'
 
-unless Gem.win_platform?
+if Gem.win_platform?
+  # What rest-client and Rails need there.
+  gem 'ffi'
+  gem 'tzinfo-data'
+else
   gem 'falcon' if RUBY_VERSION >= '3.3'
   # It crashes on Ruby 4.0.
   gem 'unicorn' if RUBY_VERSION < '4.0'

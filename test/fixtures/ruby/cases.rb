@@ -285,7 +285,9 @@ end
 
 # Before Ruby 4.0 Net::HTTP doesn't work in there. It is the last one, as with a
 # Ractor `require` gets a part of its own, which Zeitwerk doesn't expect when it is loaded.
-a_case RUBY_VERSION >= '4.0', def in_a_ractor(url)
+# On Windows a Ractor hangs as soon as it has to stop the others, for a garbage
+# collection for example, while a thread of theirs sleeps.
+a_case RUBY_VERSION >= '4.0' && !Gem.win_platform?, def in_a_ractor(url)
   Ractor.new(url['/json'].to_s.freeze) { |one| Net::HTTP.get(URI(one)) }.value
 end
 

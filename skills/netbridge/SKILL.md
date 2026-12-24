@@ -17,7 +17,7 @@ npx netbridge dotnet watch                   # or: dotnet run, dotnet test, dotn
 npx netbridge ./gradlew bootRun              # or: mvn spring-boot:run, java -jar app.jar, ./gradlew test, …
 ```
 
-- Everything after `--` runs as usual. Every Node, Bun (1.2.15 or later), Deno (2.6.7 or later), Python (3.8 or later), Ruby (2.7 or later), .NET (6 or later) and Java (8 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) is captured; others (curl, Go) are invisible.
+- The command runs as usual. Every Node, Bun (1.2.15 or later), Deno (2.6.7 or later), Python (3.8 or later), Ruby (2.7 or later), .NET (6 or later) and Java (8 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) is captured; others (curl, Go) are invisible.
 - The banner prints the UI address: `netbridge vX.Y.Z  UI  →  http://localhost:4499`. 4499 is the default; a busy port moves to the next free one, so **read the port from the banner** (or probe `GET /api/health` on 4499–4518: the collector answers `{"app":"netbridge", …, "ports":[<app ports>], "cwd", "command"}`).
 - The collector lives exactly as long as the wrapped command. Start a dev server in the background (your shell's background mode, or `nohup … &`) and keep it running while you work. For a one-shot script, `--keep-open` holds the collector open after the script exits, until you stop it, so run it in the background too:
   ```bash

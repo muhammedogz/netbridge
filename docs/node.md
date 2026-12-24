@@ -5,7 +5,7 @@ npx netbridge next dev
 npx netbridge pnpm dev                 # NestJS, Express, Fastify, anything
 npx netbridge node server.js
 npx netbridge turbo run dev            # a monorepo, in Turborepo's strict env mode too
-npx netbridge node import.js               # a script: the UI stays up after it ends
+npx netbridge node import.js           # a script: the UI stays up after it ends
 ```
 
 This works from Node 18 on. netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API. Response bodies of the latter need undici 7 or later. Calls over [HTTP/2 and gRPC](grpc.md) are in the list too.

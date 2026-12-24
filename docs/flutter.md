@@ -33,8 +33,8 @@ Flutter starts a small file that netbridge makes in a temporary folder. It loads
 
 - Debug mode only. With `--release` or `--profile` Flutter runs as it does without netbridge.
 - Not for the web. There the network tab of the browser has all calls.
-- Tested on Flutter's own test device, not on a real phone or emulator yet.
-- Only `flutter run`, typed behind `netbridge --`. If you start the app from an IDE or a script, netbridge is not in it.
+- Tested on Flutter's own test device, on the iOS simulator and on the Android emulator, not on a real phone yet.
+- Only `flutter run`, typed right behind `netbridge`. If you start the app from an IDE or a script, netbridge is not in it.
 - Mock rules apply once netbridge is connected, which takes a moment. The first calls after a start or a hot restart can still reach the real backend.
 - Clients that use the network code of the phone, such as `cupertino_http` and `cronet_http`, are not captured. Neither are gRPC and the calls of native plugins.
 - If your app sets `HttpOverrides.global`, for example to accept a certificate of your own, the clients made after that are not captured.

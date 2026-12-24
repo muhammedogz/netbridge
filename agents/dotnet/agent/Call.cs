@@ -13,7 +13,9 @@ internal sealed class Call
     private const int CountEvery = 100;
 
     private static readonly string Prefix = $"{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}-";
-    private static int count;
+    private static int count, underWay;
+
+    public static bool AreUnderWay => Volatile.Read(ref underWay) > 0;
 
     /// <summary>The request that the app's own server is handling here.</summary>
     public static readonly AsyncLocal<Call?> Inbound = new();
@@ -37,6 +39,7 @@ internal sealed class Call
     /// <summary>`more`: what else there is to say from the start.</summary>
     public Call(string method, string url, Headers headers, Message more)
     {
+        Interlocked.Increment(ref underWay);
         more.Add("pid", Environment.ProcessId).Add("method", method).Add("url", url).Add("headers", headers.List).Add("parentId", Inbound.Value?.id);
         Tell("start", more);
     }
@@ -99,6 +102,8 @@ internal sealed class Call
             Tell(phase, message.Add("size", received.Counted > 0 ? received.Counted : null));
             isOver = true;
         }
+        Interlocked.Decrement(ref underWay);
+        Link.Ended();
     }
 }
 

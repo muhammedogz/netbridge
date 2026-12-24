@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 
 namespace Netbridge;
 
@@ -21,7 +22,7 @@ public static class Agent
         listeners = DiagnosticListener.AllListeners.Subscribe(new Listeners());
         // The app may crash while messages still wait for the collector.
         AppDomain.CurrentDomain.UnhandledException += (_, _) => Quiet.Run(Link.WriteAll);
-        End.ComesLast();
+        End.Watch();
         Lines.Watch();
     }
 
@@ -76,18 +77,16 @@ public static class Agent
 /// <summary>The end of the process.</summary>
 internal static class End
 {
-    private static readonly EventHandler Handler = (_, _) => Quiet.Run(Link.Close);
-    private static readonly object Lock = new();
+    private static readonly EventHandler Handler = (_, _) => Quiet.Run(() => Link.Close(IsLast));
 
-    /// <summary>Handlers run in the order they came in, and the app may make calls in one of its own.</summary>
-    public static void ComesLast()
-    {
-        lock (Lock)
-        {
-            AppDomain.CurrentDomain.ProcessExit -= Handler;
-            AppDomain.CurrentDomain.ProcessExit += Handler;
-        }
-    }
+    public static void Watch() => AppDomain.CurrentDomain.ProcessExit += Handler;
+
+    /// <summary>
+    /// Handlers run in the order they came in. One of the app may still make calls, or wait until all it does is done.
+    /// Who else there is .NET doesn't say.
+    /// </summary>
+    private static bool IsLast =>
+        typeof(AppContext).GetField("ProcessExit", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null) is EventHandler all && all.GetInvocationList()[^1] == (Delegate)Handler;
 }
 
 /// <summary>An error that the app is to get, as a mock rule wants it.</summary>

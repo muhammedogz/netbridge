@@ -109,16 +109,18 @@ internal sealed class Outgoing
 
     private static bool IsDuplex(HttpContent content) => AllowDuplex?.GetValue(content) is not false;
 
+    private void Restore()
+    {
+        // The app may have disposed of it by now.
+        if (request.Content != content) request.Content = content;
+        if (request.RequestUri != url) request.RequestUri = url;
+        if (request.Version != version) request.Version = version;
+        if (request.VersionPolicy != policy) request.VersionPolicy = policy;
+    }
+
     private void Ended(HttpResponseMessage? response)
     {
-        Quiet.Run(() =>
-        {
-            // The app may have disposed of it by now.
-            if (request.Content != content) request.Content = content;
-            if (request.RequestUri != url) request.RequestUri = url;
-            if (request.Version != version) request.Version = version;
-            if (request.VersionPolicy != policy) request.VersionPolicy = policy;
-        });
+        Quiet.Run(Restore);
         // By now it has the credentials that HttpClient adds, and what lets a trace go on in the backend.
         var now = Headers.Of(request);
         if (!now.IsSame(headers)) call.Request(now);

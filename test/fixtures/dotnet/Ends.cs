@@ -16,9 +16,7 @@ public static class Ends
 
     public static async Task<int> Run(string[] args)
     {
-        if (args[0] == "WithACallAtTheEnd") AppDomain.CurrentDomain.ProcessExit += (_, _) => Call("at-the-end");
         await Client.GetStringAsync($"{Cases.Origin}/json?before");
-        if (args[0] == "WithACallAtTheEnd") AppDomain.CurrentDomain.ProcessExit += (_, _) => Call("at-the-very-end");
         switch (args[0])
         {
             case "WithACode":
@@ -38,6 +36,21 @@ public static class Ends
                 break;
             case "ByASignal":
                 using (var kill = Process.Start("kill", $"-{args[1]} {Environment.ProcessId}")) await Task.Delay(30_000);
+                break;
+            case "WithCallsAtTheEnd":
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => Call("at-the-end");
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => Call("at-the-very-end");
+                break;
+            case "WithWorkToFinish":
+                // As a worker does it that is told to stop.
+                var work = Client.GetStringAsync($"{Cases.Origin}/slow?times=3&under-way");
+                AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+                {
+                    work.Wait();
+                    Call("the-last");
+                };
+                await Task.Delay(100);
+                Environment.Exit(7);
                 break;
             case "WithACallThatGoesOn":
                 _ = await Client.GetStreamAsync($"{Cases.Origin}/slow?goes-on");

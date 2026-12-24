@@ -53,7 +53,7 @@ internal static class Link
     private static long waitUntil;
     private static int retry = Retry;
     private static long retryAt = long.MinValue;
-    private static bool isOver;
+    private static volatile bool isEnding, isOver;
 
     /// <summary>Messages from any thread, and the bytes that go out next.</summary>
     private static readonly Queue<byte[]> Queue = new();
@@ -353,12 +353,21 @@ internal static class Link
         }
     }
 
-    /// <summary>The process ends. Write what is left, and close without cutting anything off.</summary>
-    public static void Close()
+    /// <summary>
+    /// The process ends. Write what is left, and close without cutting anything off. Unless `isLast`, there may be more
+    /// calls, for which there is a new connection then.
+    /// </summary>
+    public static void Close(bool isLast)
     {
+        isEnding = true;
+        if (!isLast && Call.AreUnderWay)
+        {
+            WriteAll();
+            return;
+        }
         waitUntil = Now + LongPatience;
         if (!Lock.Wait(LongPatience)) return;
-        isOver = true;
+        isOver = isLast;
         try
         {
             if (socket == null || !Meet(TimeLeft) || !WriteFor(TimeLeft)) return;
@@ -373,8 +382,15 @@ internal static class Link
         finally
         {
             Disconnect();
+            if (!isLast) retryAt = long.MinValue;
             Lock.Release();
         }
+    }
+
+    /// <summary>A call is over. When the process ends, there may not be another one.</summary>
+    public static void Ended()
+    {
+        if (isEnding && !isOver) Close(isLast: false);
     }
 
     private static void Announce()

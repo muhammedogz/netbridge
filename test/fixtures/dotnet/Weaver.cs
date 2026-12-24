@@ -21,9 +21,10 @@ public static class Weaver
             return field;
         }
         var (current, hits, names) = (Field("Current", module.TypeSystem.Int32), Field("Hits", module.TypeSystem.Int32), Field("Methods", module.TypeSystem.String.MakeArrayType()));
-        var error = module.ImportReference(typeof(Exception).GetConstructor(new[] { typeof(string) }));
-        // The reference is to the assembly that the agent was built against, not to the one that this runs with.
-        error.DeclaringType.Scope = module.TypeSystem.CoreLibrary;
+        // One that takes a string. The agent uses these types too, from the assemblies that it was built against.
+        MethodReference Of(string type, string name, TypeReference result) =>
+            new(name, result, module.GetTypeReferences().First(one => one.FullName == type)) { HasThis = name == ".ctor", Parameters = { new ParameterDefinition(module.TypeSystem.String) } };
+        var error = Of("System.Exception", ".ctor", module.TypeSystem.Void);
 
         var methods = new List<string>();
         foreach (var type in module.GetTypes().ToList())
@@ -48,6 +49,10 @@ public static class Weaver
 
         var start = new MethodDefinition(".cctor", MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, module.TypeSystem.Void);
         var code = start.Body.GetILProcessor();
+        code.Emit(OpCodes.Ldstr, "NETBRIDGE_FAULT");
+        code.Emit(OpCodes.Call, Of("System.Environment", "GetEnvironmentVariable", module.TypeSystem.String));
+        code.Emit(OpCodes.Call, Of("System.Convert", "ToInt32", module.TypeSystem.Int32));
+        code.Emit(OpCodes.Stsfld, current);
         code.Emit(OpCodes.Ldc_I4, methods.Count);
         code.Emit(OpCodes.Newarr, module.TypeSystem.String);
         for (var i = 0; i < methods.Count; i++)

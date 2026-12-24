@@ -147,6 +147,18 @@ public static class Cases
         return new object[] { await stream.ReadAsync(one), stream.CanRead, stream.CanSeek, stream.CanWrite };
     }
 
+    /// <summary>Nothing but the stream is left of the response.</summary>
+    private static async Task<object?> OnlyTheStream()
+    {
+        using var stream = await Client.GetStreamAsync(Url("/slow?times=3"));
+        var one = new byte[1];
+        var count = await stream.ReadAsync(one);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        using var reader = new StreamReader(stream);
+        return new object[] { count, await reader.ReadToEndAsync() };
+    }
+
     private static async Task<object?> TooSlow()
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromMilliseconds(300) };

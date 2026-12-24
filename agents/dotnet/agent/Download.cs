@@ -7,6 +7,7 @@ namespace Netbridge;
 /// <summary>The body of a response, as far as the app reads it.</summary>
 internal sealed class Download
 {
+    /// <summary>With this, whoever has only the stream keeps the content too, whose end would be taken for that of the body.</summary>
     private readonly HttpResponseMessage response;
     private readonly Call call;
     private readonly GrpcCall? grpc;

@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -115,11 +116,26 @@ def given_up(url):
         return response.read(1)
 
 
+def started(*args, **kwargs):
+    """Starts a program and says how it ended.
+
+    On macOS one in a thousand crashes before it gets to run, once the app has used gRPC, with or
+    without netbridge: https://github.com/grpc/grpc/issues/43062
+    """
+    while True:
+        try:
+            status = subprocess.Popen(*args, **kwargs).wait()
+        except subprocess.SubprocessError:  # it crashed while it told of its error
+            status = -signal.SIGABRT
+        if sys.platform != 'darwin' or status != -signal.SIGABRT:
+            return status
+
+
 @case()
 def no_such_program(url):
     own = dict(os.environ, PYTHONPATH='of its own')
     ways = [
-        lambda: subprocess.Popen(['/nowhere'], env=own).wait(),  # if there is one, how it ended
+        lambda: started(['/nowhere'], env=own),
         lambda: subprocess.run(['/nowhere'], env=5),
         lambda: os.execve('/nowhere', ['nowhere'], own),
         lambda: os.execve('/nowhere', ['nowhere'], 5),

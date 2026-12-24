@@ -3,8 +3,8 @@
 netbridge shows the calls that a program makes with libcurl.
 
 ```bash
-netbridge -- ./build/my-server
-netbridge --keep-open -- ./import --all
+npx netbridge ./build/my-server
+npx netbridge ./import --all
 netbridge --mocks mocks.json -- ./build/my-server
 ```
 

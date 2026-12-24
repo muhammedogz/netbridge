@@ -8,20 +8,24 @@
 Working with a coding agent? Paste this line into the chat:
 
 ```
-Use netbridge to see the HTTP and gRPC calls my server makes instead of guessing what went over the wire. Start the app with `npx netbridge -- <its usual dev command>` in the background (add --keep-open before the -- for a script or a test run), no code changes needed. It prints the address of its UI, http://localhost:4499 or the next free port. Then: `curl -X POST http://127.0.0.1:4499/api/clear`, trigger the action, and read `http://127.0.0.1:4499/api/requests?summary=1` (also q=<text>, parent=<id>, source=<kind>, limit=<n>). `/api/requests/<id>` has one call with headers, bodies, status, timing, error and the line of code that made it (stack). An entry with source "inbound" is a request my server got, and the calls it caused have its id as parentId. To fake a backend, POST {"url":"/v1/users","response":{"status":200,"body":{}}} as application/json to /api/mocks, or use "fail":"message" or "delayMs":1500 in place of "response". Credentials in headers read «redacted». The full guide is at https://raw.githubusercontent.com/muhammedogz/netbridge/main/skills/netbridge/SKILL.md
+Use netbridge to see the HTTP and gRPC calls my server makes instead of guessing what went over the wire. Start the app with `npx netbridge <its usual dev command>` in the background (for a script or a test run use `npx netbridge --keep-open <command>`), no code changes needed. It prints the address of its UI, http://localhost:4499 or the next free port. Then: `curl -X POST http://127.0.0.1:4499/api/clear`, trigger the action, and read `http://127.0.0.1:4499/api/requests?summary=1` (also q=<text>, parent=<id>, source=<kind>, limit=<n>). `/api/requests/<id>` has one call with headers, bodies, status, timing, error and the line of code that made it (stack). An entry with source "inbound" is a request my server got, and the calls it caused have its id as parentId. To fake a backend, POST {"url":"/v1/users","response":{"status":200,"body":{}}} as application/json to /api/mocks, or use "fail":"message" or "delayMs":1500 in place of "response". Credentials in headers read «redacted». The full guide is at https://raw.githubusercontent.com/muhammedogz/netbridge/main/skills/netbridge/SKILL.md
 ```
 
 ## What it does
 
-Browser DevTools show what the browser sends. When your server calls an API, that call shows up nowhere. Put netbridge in front of the command you already use, and it does:
+Browser DevTools show what the browser sends. When your server calls an API, that call shows up nowhere. Run this in your project, and it does:
 
 ```bash
-npx netbridge -- next dev
+npx netbridge
 ```
 
 ```
+  running: npm run dev  (from package.json)
+
   netbridge v0.9.0  UI  →  http://localhost:4499
 ```
+
+It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev`.
 
 ![A product page and the seven backend calls it made: three steps that waited for each other, one call made twice from two files, one answered from the cache](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
 
@@ -31,15 +35,15 @@ Open the URL. Each call is in the list as it happens, with its headers, bodies, 
 
 | | Try | More |
 |---|---|---|
-| Node.js, Next.js | `npx netbridge -- npm run dev` | [Node.js](https://github.com/muhammedogz/netbridge/blob/main/docs/node.md) |
-| Bun, Deno | `npx netbridge -- bun --hot server.ts` | [Bun and Deno](https://github.com/muhammedogz/netbridge/blob/main/docs/bun-and-deno.md) |
-| Python | `npx netbridge -- python manage.py runserver` | [Python](https://github.com/muhammedogz/netbridge/blob/main/docs/python.md) |
-| Ruby | `npx netbridge -- bin/rails server` | [Ruby](https://github.com/muhammedogz/netbridge/blob/main/docs/ruby.md) |
-| .NET | `npx netbridge -- dotnet watch` | [.NET](https://github.com/muhammedogz/netbridge/blob/main/docs/dotnet.md) |
-| Java | `npx netbridge -- ./gradlew bootRun` | [Java](https://github.com/muhammedogz/netbridge/blob/main/docs/java.md) |
-| Kotlin | `npx netbridge -- ./gradlew run` | [Kotlin](https://github.com/muhammedogz/netbridge/blob/main/docs/kotlin.md) |
-| Shell scripts | `npx netbridge --keep-open -- ./deploy.sh` | [Shell scripts](https://github.com/muhammedogz/netbridge/blob/main/docs/shell.md), on Linux |
-| C, C++ | `npx netbridge -- ./build/my-server` | [C and C++](https://github.com/muhammedogz/netbridge/blob/main/docs/c.md), on Linux |
+| Node.js, Next.js | `npx netbridge npm run dev` | [Node.js](https://github.com/muhammedogz/netbridge/blob/main/docs/node.md) |
+| Bun, Deno | `npx netbridge bun --hot server.ts` | [Bun and Deno](https://github.com/muhammedogz/netbridge/blob/main/docs/bun-and-deno.md) |
+| Python | `npx netbridge python manage.py runserver` | [Python](https://github.com/muhammedogz/netbridge/blob/main/docs/python.md) |
+| Ruby | `npx netbridge bin/rails server` | [Ruby](https://github.com/muhammedogz/netbridge/blob/main/docs/ruby.md) |
+| .NET | `npx netbridge dotnet watch` | [.NET](https://github.com/muhammedogz/netbridge/blob/main/docs/dotnet.md) |
+| Java | `npx netbridge ./gradlew bootRun` | [Java](https://github.com/muhammedogz/netbridge/blob/main/docs/java.md) |
+| Kotlin | `npx netbridge ./gradlew run` | [Kotlin](https://github.com/muhammedogz/netbridge/blob/main/docs/kotlin.md) |
+| Shell scripts | `npx netbridge ./deploy.sh` | [Shell scripts](https://github.com/muhammedogz/netbridge/blob/main/docs/shell.md), on Linux |
+| C, C++ | `npx netbridge ./build/my-server` | [C and C++](https://github.com/muhammedogz/netbridge/blob/main/docs/c.md), on Linux |
 
 It follows every process that the command starts. If one command runs your Next.js app and the Rails API behind it, the calls of both are in one list.
 
@@ -57,12 +61,14 @@ gRPC calls show their messages as JSON and the code they ended with. A JWT shows
 
 ## Options
 
+Options go before the command:
+
 ```bash
-netbridge --port 5000 -- next dev                # another port for the UI
-netbridge --keep-open -- node import.js          # a script: keep the UI up after it ends
-netbridge --exclude localhost:4318 -- pnpm dev   # hide noise, such as OpenTelemetry exports
-netbridge --mocks api.mocks.json -- pnpm dev     # load and save mock rules
-netbridge --overlay -- next dev                  # a bubble on your pages with their server calls
+netbridge --open next dev                     # open the UI in the browser
+netbridge --port 5000 next dev                # another port for the UI
+netbridge --hide localhost:4318 pnpm dev      # hide noise, such as OpenTelemetry exports
+netbridge --mocks api.mocks.json pnpm dev     # load and save mock rules
+netbridge --overlay next dev                  # a bubble on your pages with their server calls
 ```
 
 [Configuration](https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md) lists the environment variables.

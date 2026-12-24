@@ -1,9 +1,9 @@
 # .NET
 
 ```bash
-netbridge -- dotnet watch
-netbridge -- dotnet run --project src/Shop.Api
-netbridge --keep-open -- dotnet test
+netbridge dotnet watch
+netbridge dotnet run --project src/Shop.Api
+netbridge --keep-open dotnet test
 ```
 
 This works from .NET 6 on, and you don't add a package to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.

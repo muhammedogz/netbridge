@@ -3,10 +3,10 @@
 netbridge shows the calls that `curl` makes in your scripts.
 
 ```bash
-netbridge --keep-open -- ./deploy.sh
-netbridge --keep-open -- bash scripts/smoke-test.sh
-netbridge --keep-open -- make deploy
-netbridge --keep-open -- npm run release
+npx netbridge ./deploy.sh
+npx netbridge bash scripts/smoke-test.sh
+npx netbridge make deploy
+npx netbridge npm run release
 netbridge --mocks mocks.json -- ./deploy.sh
 ```
 

@@ -204,7 +204,7 @@ export type Entry = Omit<NetbridgeEvent, 'phase'> & { state: EntryState };
 
 /** GET /api/config: CLI options that shape the UI's starting view. */
 export interface ViewConfig {
-  /** `--exclude` patterns to seed the filter box with. */
+  /** `--hide` patterns to seed the filter box with. */
   exclude: string[];
   /** When the collector started; tells netbridge runs apart. */
   startedAt: number;

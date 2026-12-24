@@ -1,10 +1,10 @@
 # Java
 
 ```bash
-netbridge -- ./gradlew bootRun
-netbridge -- mvn spring-boot:run
-netbridge -- java -jar build/libs/shop.jar
-netbridge --keep-open -- ./gradlew test
+netbridge ./gradlew bootRun
+netbridge mvn spring-boot:run
+netbridge java -jar build/libs/shop.jar
+netbridge --keep-open ./gradlew test
 ```
 
 This works from Java 8 on, for Kotlin as well, and you don't add a dependency to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.

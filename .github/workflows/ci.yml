@@ -331,6 +331,43 @@ jobs:
           NETBRIDGE_TEST_JAVA: ${{ steps.app.outputs.path }}/bin/java
         run: node test/run.mjs java
 
+  # Apps on Dart: the oldest version that works, one in between, and the newest.
+  dart:
+    name: Dart ${{ matrix.dart }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        dart: [stable]
+        include:
+          - os: ubuntu-latest
+            dart: 2.19.6
+          - os: ubuntu-latest
+            dart: 3.5.4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.dart }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on Dart
+        env:
+          NETBRIDGE_TEST_DART: dart
+        run: node test/run.mjs dart
+
   # curl in scripts, and programs in C with libcurl. Each image has a libcurl of
   # its own: 7.81, 8.5 and what is newest.
   curl:

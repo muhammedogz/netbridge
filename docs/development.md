@@ -26,7 +26,7 @@ The agent for .NET needs the .NET SDK, version 10 or later, and the one for Java
 ## How it works
 
 ```
-netbridge -- next dev
+netbridge next dev
    │
    ├─ starts a local collector + web UI (127.0.0.1, your machine only)
    └─ spawns your command with NODE_OPTIONS="--require netbridge/preload"

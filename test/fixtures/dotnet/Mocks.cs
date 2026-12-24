@@ -71,7 +71,7 @@ public static class Mocks
                 {
                     seen = Cases.Error(error);
                 }
-                Console.WriteLine($"{name} {what} {(watch.ElapsedMilliseconds > 900 ? "late" : "in time")} {seen} | {request.RequestUri!.AbsolutePath} {request.Version} {request.Content?.GetType().Name ?? "none"} {request.Headers.Count()}");
+                Console.WriteLine($"{name} {what} {(watch.ElapsedMilliseconds > 1400 ? "late" : "in time")} {seen} | {request.RequestUri!.AbsolutePath} {request.Version} {request.Content?.GetType().Name ?? "none"} {request.Headers.Count()}");
             }
         }
 

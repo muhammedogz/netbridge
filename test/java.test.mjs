@@ -524,7 +524,11 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         const [plain, { calls, ...run }] = await Promise.all([alone(args), under(args)]);
         assert.deepEqual(run, plain, way);
         assert.deepEqual(calls.map(queryOf).sort(), ['before', ...names].sort(), way);
-        for (const { url, status } of calls) assert.equal(status, 200, `${way} ${url}`);
+        for (const { url, status } of calls) {
+          // Windows drops what a process has just sent when it ends like that.
+          if (windows && way === 'AtOnce' && !status) continue;
+          assert.equal(status, 200, `${way} ${url}`);
+        }
       }
     }));
     assert.deepEqual(fs.readdirSync(dir).filter((name) => name.startsWith('nb-ends')), []);

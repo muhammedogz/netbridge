@@ -15,10 +15,10 @@ module Context
       end
     else
       # Up to Ruby 3.1 they don't. A thread gets it from the part for tasks, and
-      # a fiber sees that of its thread, unless each fiber handles a request of its own.
+      # a fiber sees that of its thread. That has none if each fiber handles a request of its own.
       def current
         thread = Thread.current
-        thread[:netbridge_request] || (thread.thread_variable_get(:netbridge_request) unless scheduled?)
+        thread[:netbridge_request] || thread.thread_variable_get(:netbridge_request)
       end
 
       def current=(request)

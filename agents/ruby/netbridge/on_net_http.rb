@@ -75,23 +75,28 @@ module NetHttp
       began, ended = variable(http, :@_netbridge_connected)
       http.instance_variable_set(:@_netbridge_connected, nil)
       exchange = Exchange.new(request.method, url, ended && AGENT.now - ended < AT_ONCE ? began : nil)
+      exchange.without_rule if exchange.mocked? && !to_collector?(http)
       # It has to connect once more. That can take long, or fail.
-      exchange.started(request.to_hash) if socket_of(http)&.closed?
+      exchange.started(request.to_hash) if exchange.refused? || socket_of(http)&.closed?
       exchange
     end
 
-    # Has the request go to the collector, or fail, in place of reaching the backend.
-    def divert(http, rule)
+    # Has the request fail, as a rule wants it to.
+    def refuse(http, rule)
       socket_of(http)&.close
-      if Mocks.action(rule) == 'fail'
-        sleep(Mocks.delay(rule))
-        # Net::HTTP puts it that way when nobody listens there.
-        error = Errno::ECONNREFUSED.new(rule['fail'])
-        raise error, "Failed to open TCP connection to #{http.address}:#{http.port} (#{error.message})"
-      end
-      use(http, ::TCPSocket.new('127.0.0.1', Link::PORT))
-      # Or it would be taken for one that has waited for the next request.
-      http.instance_variable_set(:@last_communicated, nil)
+      sleep(Mocks.delay(rule))
+      # Net::HTTP puts it that way when nobody listens there.
+      error = Errno::ECONNREFUSED.new(rule['fail'])
+      raise error, "Failed to open TCP connection to #{http.address}:#{http.port} (#{error.message})"
+    end
+
+    # Has an exchange see what goes over the connection.
+    def follow(io, exchange)
+      io.instance_variable_set(:@_netbridge, exchange)
+      # A server may have sent more than the last response was to have. Net::HTTP takes that for the start of the next one.
+      rest = variable(io, :@rbuf).to_s
+      rest = rest.byteslice(variable(io, :@rbuf_offset).to_i, rest.bytesize)
+      exchange.go_on if !rest.empty? && exchange.received(rest) == :too_early
     end
 
     # Whether the connection can wait for the request. It has to if a rule may
@@ -131,6 +136,18 @@ module NetHttp
 
     def patchable?(owner, method)
       (owner.method_defined?(method) || owner.private_method_defined?(method)) && !Patch.kept?(owner, method)
+    end
+
+    # Whether the request can go to the collector in place of the backend, which it then does.
+    def to_collector?(http)
+      socket = ::TCPSocket.new('127.0.0.1', Link::PORT)
+      socket_of(http)&.close
+      use(http, socket)
+      # Or it would be taken for one that has waited for the next request.
+      http.instance_variable_set(:@last_communicated, nil)
+      true
+    rescue SystemCallError # it has just ended
+      false
     end
 
     def net_of(object)
@@ -205,10 +222,10 @@ module NetHttp
           exchange = AGENT.quiet { NetHttp.exchange_for(self, request) }
           return _netbridge_begin_transport(request) unless exchange
           ready = false
-          NetHttp.divert(self, exchange.rule) if exchange.diverted?
+          NetHttp.refuse(self, exchange.rule) if exchange.refused?
           result = _netbridge_begin_transport(request)
           ready = true
-          AGENT.quiet { @socket.instance_variable_set(:@_netbridge, exchange) }
+          AGENT.quiet { NetHttp.follow(@socket, exchange) }
           result
         ensure
           exchange.failed(NetHttp.reason) if exchange && !ready

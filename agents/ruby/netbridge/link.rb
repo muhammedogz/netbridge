@@ -384,6 +384,7 @@ class Link
     return true if WINDOWS || file_of(@socket) == @file
     @socket.autoclose = false unless @socket.closed?
     @socket = nil
+    @known = false # the next connection gets a list of its own
     false
   end
 

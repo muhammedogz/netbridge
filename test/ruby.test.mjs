@@ -439,7 +439,8 @@ end
   for (const name of ["it's my folder", 'Bücher']) {
     it(`is captured by a netbridge in a folder that is called ${name}`, async () => {
       const home = path.join(dir, name);
-      for (const part of ['dist', 'ui', 'package.json']) fs.cpSync(path.join(ROOT, part), path.join(home, part), { recursive: true });
+      // Not by cpSync(): on Windows that of Node 22 gives the folder another name.
+      for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
       const file = write('english.rb', `
 require 'English'
 require 'net/http'
@@ -466,18 +467,24 @@ puts $CHILD_STATUS.exitstatus, $LOAD_PATH.grep(/my folder|cher/).size, Net::HTTP
       it(`has its calls under the requests: ${name}`, { skip: skip || (missing && 'not installed') }, async () => {
         const port = await freePort();
         const start = "load Gem.bin_path(*ARGV.shift(2))";
-        const nb = await runCli({ command: [ruby.command, '-e', start, gem, program, ...args(port), fixture('app.ru')], env: envOf({ RACK_ENV: 'production' }), cwd: dir });
+        // In CI falcon asks for the width of the terminal, and on macOS a socket in place of one is an error.
+        const env = envOf({ RACK_ENV: 'production', CONSOLE_OUTPUT: 'Serialized' });
+        const nb = await runCli({ command: [ruby.command, '-e', start, gem, program, ...args(port), fixture('app.ru')], env, cwd: dir });
         try {
-          const ask = (target) => fetch(`http://127.0.0.1:${port}${target}`).then(async (res) => [res.status, await res.text()]);
+          const ask = (target, method = 'GET') => fetch(`http://127.0.0.1:${port}${target}`, { method }).then(async (res) => [res.status, await res.text()]);
           await waitFor(() => ask('/up'), { timeoutMs: 60_000, label: `the server\n${nb.output}` });
           assert.deepEqual(await ask('/now?a=%20b'), [200, '{"route":"json","ok":true}']);
           assert.deepEqual(await ask('/later'), [200, '{"route":"terse"}']);
           assert.equal((await ask('/error'))[0], 500);
-          const list = await nb.waitForRequests((all) => all.length >= 6 && all.every(settled), `its calls\n${nb.output}`);
+          // Most servers don't read what the app has for a body there, they only close it.
+          assert.deepEqual(await ask('/nothing'), [204, '']);
+          assert.deepEqual(await ask('/nothing', 'HEAD'), [200, '']);
+          const list = await nb.waitForRequests((all) => all.length >= 10 && all.every(settled), `its calls\n${nb.output}`);
           const requests = list.filter((call) => call.source === 'inbound');
-          assert.deepEqual(requests.map((request) => request.url), ['/now?a=%20b', '/later', '/error'].map((target) => `http://127.0.0.1:${port}${target}`));
-          const made = requests.map((request) => list.filter((call) => call.parentId === request.id).map(pathOf).join());
-          assert.deepEqual(made, ['/json', '/terse', '/gzip']);
+          assert.deepEqual(requests.map((request) => request.url), ['/now?a=%20b', '/later', '/error', '/nothing', '/nothing'].map((target) => `http://127.0.0.1:${port}${target}`));
+          const made = requests.map((request) => pathOf(list.find((call) => call.parentId === request.id)));
+          assert.deepEqual(made, ['/json', '/terse', '/gzip', '/json', '/json']);
+          assert.deepEqual(requests.filter((request) => !request.url.endsWith('/error')).map((request) => request.state), Array(4).fill('done'));
           for (const { stack } of list.filter((call) => call.parentId)) assert.equal(path.basename(stack[0].file), 'app.ru');
         } finally {
           await nb.stop();
@@ -511,6 +518,38 @@ puts right.sum(&:value)
     for (const { url, reqBody, resBody } of calls) {
       const body = `body ${new URL(url).searchParams.get('n')}`;
       assert.deepEqual([reqBody, resBody], [body, JSON.stringify({ echoed: body })]);
+    }
+  });
+
+  it('has the error of the app in the list if a server says something odd', async () => {
+    const OK = 'HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok';
+    const server = net.createServer((socket) => {
+      socket.on('error', () => {}).on('data', (data) => {
+        if (/^GET/.test(data)) socket.write(`${OK}, and more`);
+        else if (/switch/.test(data)) socket.end('HTTP/1.1 101 Switching Protocols\r\nupgrade: other\r\n\r\nhello');
+        else if (/^POST/.test(data)) socket.write(OK);
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const code = `
+require 'net/http'
+told = ->(&call) { p((call[].body rescue $!.class)) }
+Net::HTTP.start('127.0.0.1', ${server.address().port}) do |http|
+  told.() { http.get('/more') }
+  told.() { http.post('/next', 'x') }
+end
+Net::HTTP.start('127.0.0.1', ${server.address().port}) { |http| told.() { http.post('/switch', 'x') } }
+`;
+      const { stdout, stderr, calls } = await under(['-e', code]);
+      assert.deepEqual([stdout, stderr], ['"ok"\nNet::HTTPBadResponse\nEOFError\n', '']);
+      assert.deepEqual(calls.map((call) => [pathOf(call), call.status, call.error?.split(':')[0]]), [
+        ['/more', 200, undefined],
+        ['/next', undefined, 'Net'],
+        ['/switch', undefined, 'EOFError'],
+      ]);
+    } finally {
+      server.close();
     }
   });
 
@@ -643,6 +682,17 @@ puts Net::HTTP.get(URI(ENV['ORIGIN'] + '/json')).size
       assert.deepEqual([await app.line(), await app.line()], ['78', '26']);
       await app.end();
       assert.deepEqual(app.calls(), []);
+    });
+
+    it('reaches the backend when nobody is there who could answer for that', async () => {
+      const app = await start({ after: 1, rules: [{ id: 'r', enabled: true, method: '', url: '*two', response: { status: 418 } }] });
+      assert.equal(await app.line(), '200');
+      app.collector.refuse();
+      app.goOn();
+      assert.equal(await app.line(), '200 200 at once');
+      await app.end();
+      assert.deepEqual(app.calls(), ['mocked end', 'two end', 'three end']);
+      assert.deepEqual(app.collector.told.filter((message) => message.mocked), []);
     });
 
     it('is not held up when nobody takes in what it tells', async () => {

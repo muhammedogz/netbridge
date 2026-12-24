@@ -10,6 +10,9 @@ module Inbound
   # Headers that have a name of their own in there.
   OTHER_HEADERS = { 'CONTENT_TYPE' => 'content-type', 'CONTENT_LENGTH' => 'content-length' }.freeze
   CLOSED = 'closed before the response was complete'
+  # A response with one of these has no body, nor does that to a HEAD request.
+  # Whatever the app has returned for it, the server only closes that.
+  NO_BODY = [204, 205, 304].freeze
 
   class << self
     # An app for a server to call, which calls that one.
@@ -24,7 +27,7 @@ module Inbound
       done = false
       response = Context.during(request) { yield }
       done = true
-      AGENT.quiet(response) { answered(request, response) }
+      AGENT.quiet(response) { answered(request, response, env['REQUEST_METHOD']) }
     ensure
       request.failed($! || CLOSED) if request && !done
     end
@@ -73,16 +76,16 @@ module Inbound
     end
 
     # The same response, or one with a body that is looked after.
-    def answered(request, response)
+    def answered(request, response, method)
       status, headers, body = response
       if status.to_i < 100 # the app has taken over the connection
         request.ended
         return response
       end
       request.response(status.to_i, '', pairs(headers))
-      return [status, headers, Body.new(body, request)] if later?(body)
-      request.ended
-      response
+      later = later?(body)
+      request.ended if !later || method == 'HEAD' || status.to_i < 200 || NO_BODY.include?(status.to_i)
+      later ? [status, headers, Body.new(body, request)] : response
     end
 
     # A header with several values is a list since Rack 3, and had a line for each before that.

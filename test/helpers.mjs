@@ -148,6 +148,8 @@ export async function startSlowCollector({ rules = [], after } = {}) {
     resume() {
       for (const socket of sockets) socket.resume();
     },
+    /** Take no more connections, as it does before it ends. */
+    refuse: () => server.close(),
     close() {
       for (const socket of sockets) socket.destroy();
       server.close();

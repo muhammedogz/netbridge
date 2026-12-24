@@ -44,7 +44,22 @@ class Exchange
 
   # Whether a rule keeps the request from the real backend.
   def diverted?
-    !@rule.nil? && Mocks.action(@rule) != 'delay'
+    mocked? || refused?
+  end
+
+  # Whether the collector answers it.
+  def mocked?
+    !@rule.nil? && Mocks.action(@rule) == 'response'
+  end
+
+  def refused?
+    !@rule.nil? && Mocks.action(@rule) == 'fail'
+  end
+
+  # The collector is gone, so the request goes to the backend after all.
+  def without_rule
+    @rule = nil
+    @held_back = true
   end
 
   quietly def started(headers)
@@ -138,13 +153,13 @@ class Exchange
       status, reason = head.match(Wire::STATUS)&.captures
       return unless status # the client will say so
       status = status.to_i
-      next if status < 200 && status != 101 # it only tells to wait for another
+      next if status < 200 # it only tells to wait for another
       headers = Wire.headers(head)
       body, @response_head = @response_head, nil
       started([])
       @call.response(status, reason, headers)
       @at = BODY
-      if @method == 'HEAD' || [101, 204, 304].include?(status) then @left = 0
+      if @method == 'HEAD' || [204, 304].include?(status) then @left = 0
       elsif Wire.chunked?(headers) then @response_chunks = Wire::Dechunker.new
       else @left = Wire.length(headers)
       end

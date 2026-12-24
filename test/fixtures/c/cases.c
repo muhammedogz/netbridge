@@ -5,6 +5,7 @@
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -38,6 +39,11 @@ int curl_multi_wait(void *, void *, unsigned, int, int *);
 CURLMsg *curl_multi_info_read(void *, int *);
 int curl_multi_cleanup(void *);
 int curl_multi_setopt(void *, int, ...);
+void *curl_share_init(void);
+int curl_share_setopt(void *, int, ...);
+int curl_share_cleanup(void *);
+int curl_easy_pause(CURL *, int);
+int curl_multi_socket_action(void *, int, int, int *);
 void *curl_slist_append(void *, const char *);
 void *curl_url(void);
 int curl_url_set(void *, int, const char *, unsigned);
@@ -47,7 +53,7 @@ enum {
   WRITEDATA = 10001, URL = 10002, ERRORBUFFER = 10010, POSTFIELDS = 10015, HTTPHEADER = 10023, CUSTOMREQUEST = 10036, STDERR_ = 10037,
   DEBUGDATA = 10095, CURLU_ = 10282, READDATA = 10009, WRITEFUNCTION = 20011, READFUNCTION = 20012, DEBUGFUNCTION = 20094,
   VERBOSE = 41, NOBODY = 44, UPLOAD = 46, POST = 47, FOLLOWLOCATION = 52, HTTPGET = 80, NOSIGNAL = 99, CONNECT_ONLY = 141, TIMEOUT_MS = 155,
-  HTTP_VERSION = 84, NOPROGRESS = 43, PORT = 3, HTTPAUTH = 107, USERPWD = 10005, XFERINFOFUNCTION = 20219, PUSHFUNCTION = 20014, PUSHDATA = 10015,
+  HTTP_VERSION = 84, NOPROGRESS = 43, PORT = 3, SHARE = 10100, SOCKETFUNCTION = 20001, SOCKETDATA = 10002, TIMERFUNCTION = 20004, TIMERDATA = 10005, HTTPAUTH = 107, USERPWD = 10005, XFERINFOFUNCTION = 20219, PUSHFUNCTION = 20014, PUSHDATA = 10015,
 };
 enum { EFFECTIVE_URL = 0x100001, REDIRECT_URL = 0x10001f, RESPONSE_CODE = 0x200002, PRIVATE = 0x100015 };
 
@@ -524,6 +530,101 @@ static void loads_a_library(void) {
   pthread_join(thread, NULL);
 }
 
+/* Two handles with the same connections. */
+static void shared(void) {
+  struct body body, other;
+  void *share = curl_share_init();
+  for (long what = 2; what <= 5; what++) curl_share_setopt(share, 1, what);
+  CURL *one = ask(&body, "/json"), *two = ask(&other, "/json");
+  curl_easy_setopt(one, SHARE, share);
+  curl_easy_setopt(two, SHARE, share);
+  run(one, &body);
+  run(two, &other);
+  curl_easy_cleanup(one);
+  run(two, &other);
+  curl_easy_cleanup(two);
+  printf("%s %d\n", name, curl_share_cleanup(share));
+}
+
+/* It takes nothing in at first, and goes on later. */
+static int pauses;
+static size_t take_later(char *data, size_t size, size_t count, void *of) {
+  if (!pauses++) return 0x10000001;
+  return take(data, size, count, of);
+}
+
+static void paused(void) {
+  struct body body;
+  void *multi = curl_multi_init();
+  CURL *easy = ask(&body, "/json");
+  int running = 1, left;
+  curl_easy_setopt(easy, WRITEFUNCTION, take_later);
+  curl_easy_setopt(easy, TIMEOUT_MS, 20000L);
+  curl_multi_add_handle(multi, easy);
+  while (running) {
+    curl_multi_perform(multi, &running);
+    if (pauses == 1) printf("goes on: %d\n", curl_easy_pause(easy, 0));
+    if (running) curl_multi_wait(multi, NULL, 0, 20, NULL);
+  }
+  CURLMsg *message = curl_multi_info_read(multi, &left);
+  show(easy, message ? message->data.result : -1, &body);
+  curl_multi_remove_handle(multi, easy);
+  curl_easy_cleanup(easy);
+  curl_multi_cleanup(multi);
+}
+
+/* As programs with an event loop do it. */
+struct loop {
+  struct pollfd files[8];
+  long timer;
+};
+
+static int on_socket(CURL *easy, int file, int what, void *of, void *own) {
+  struct loop *loop = of;
+  int free = -1;
+  for (int i = 0; i < 8; i++) {
+    if (loop->files[i].fd == file) loop->files[i].fd = -1;
+    if (loop->files[i].fd == -1) free = i;
+  }
+  if (what != 4) loop->files[free] = (struct pollfd){file, (what & 1 ? POLLIN : 0) | (what & 2 ? POLLOUT : 0)};
+  return 0;
+}
+
+static int on_timer(void *multi, long ms, void *of) {
+  ((struct loop *)of)->timer = ms;
+  return 0;
+}
+
+static void by_events(void) {
+  struct body bodies[3];
+  CURL *easy[3];
+  struct loop loop = {.timer = -1};
+  void *multi = curl_multi_init();
+  int running = 3, left;
+  for (int i = 0; i < 8; i++) loop.files[i].fd = -1;
+  curl_multi_setopt(multi, SOCKETFUNCTION, on_socket);
+  curl_multi_setopt(multi, SOCKETDATA, &loop);
+  curl_multi_setopt(multi, TIMERFUNCTION, on_timer);
+  curl_multi_setopt(multi, TIMERDATA, &loop);
+  for (int i = 0; i < 3; i++) curl_multi_add_handle(multi, easy[i] = ask(&bodies[i], i ? "/json" : "/answer"));
+  while (running) {
+    int count = poll(loop.files, 8, loop.timer < 0 || loop.timer > 100 ? 100 : loop.timer);
+    if (!count) curl_multi_socket_action(multi, -1, 0, &running);
+    for (int i = 0; count > 0 && i < 8; i++) {
+      if (loop.files[i].fd >= 0 && loop.files[i].revents) curl_multi_socket_action(multi, loop.files[i].fd, (loop.files[i].revents & ~POLLOUT ? 1 : 0) | (loop.files[i].revents & POLLOUT ? 2 : 0), &running);
+    }
+  }
+  int good = 0;
+  for (CURLMsg *message; (message = curl_multi_info_read(multi, &left));) good += !message->data.result;
+  for (int i = 0; i < 3; i++) {
+    if (i) show(easy[i], 0, &bodies[i]);
+    curl_multi_remove_handle(multi, easy[i]);
+    curl_easy_cleanup(easy[i]);
+  }
+  printf("%s %d\n", name, good);
+  curl_multi_cleanup(multi);
+}
+
 static int takes_push(CURL *parent, CURL *easy, size_t count, void *headers, void *of) {
   *(CURL **)of = easy;
   return !strcmp(name, "refuses_a_push");
@@ -564,7 +665,7 @@ static const struct {
   void (*run)(void);
 } others[] = {
   CASE(unset_data), CASE(left_in_multi), CASE(not_asked), CASE(reset_in_multi), CASE(only_connected), CASE(asked_twice), CASE(from_a_jump),
-  CASE(follows_by_code), CASE(port_apart), CASE(forks_meanwhile), CASE(loads_a_library), CASE(takes_a_push), {"refuses_a_push", takes_a_push},
+  CASE(follows_by_code), CASE(port_apart), CASE(shared), CASE(paused), CASE(by_events), CASE(forks_meanwhile), CASE(loads_a_library), CASE(takes_a_push), {"refuses_a_push", takes_a_push},
 };
 
 /* Ways to end, each after a call. */

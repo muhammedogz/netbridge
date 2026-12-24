@@ -30,6 +30,8 @@ Where one of these is missing, the script runs as always and the list stays empt
 - A script that starts `curl` by its full path, as `/usr/bin/curl`, goes past netbridge. So does `sudo curl`, and one that sets a new `PATH`.
 - `wget`, HTTPie and other programs are not captured. HTTPie is in Python, and has to be installed for the Python that netbridge finds.
 - Calls that a program on Node starts with `spawnSync` or `execSync` are left out. Those of npm scripts are there.
+- With `--doh-url` and a libcurl older than 8.4, only mocked calls show up.
+- In a script with a lot of `curl` in it, you may only get the file and not the line.
 - `which curl` names a file of netbridge.
 - A mocked redirect is not followed. With `curl -Z`, a rule with a delay holds up the calls next to it too.
 - Each `curl` takes a few milliseconds longer. If netbridge hangs, one can take up to four seconds longer.

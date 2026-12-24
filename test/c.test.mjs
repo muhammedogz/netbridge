@@ -122,6 +122,9 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
       from_a_jump: { calls: [JSON_, JSON_] },
       follows_by_code: { calls: [/^PATCH \/answer x > 200 /, /^PATCH \/method\/moved x > 302/, /^(GET|PATCH) \/method (x )?> 200 (GET|PATCH)$/] },
       port_apart: { calls: [/^GET \/private > 401/, 'GET /private > 200 {"route":"private"}'] },
+      shared: { calls: [JSON_, JSON_, JSON_] },
+      paused: { calls: [JSON_] },
+      by_events: { calls: [MOCKED, JSON_, JSON_] },
       forks_meanwhile: { stdout: 'forks_meanwhile 40\n' },
       loads_a_library: { stdout: 'the other thread went on\nfast\n', calls: [JSON_] },
     };

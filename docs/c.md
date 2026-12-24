@@ -30,4 +30,6 @@ Where one of these is missing, the program runs as always and the list stays emp
 - Calls of a server are not put under the request that they were made for.
 - A mock rule with a delay stops the thread that the call is made on. In a program with one event loop everything waits.
 - A mocked redirect is not followed.
+- Responses that a server pushes over HTTP/2 are left out, and so are connections made with `CURLOPT_CONNECT_ONLY`.
+- With DNS over HTTPS and a libcurl older than 8.4, only mocked calls show up.
 - Programs that yours starts are left out. A `fork()` that goes on in the same program is not.

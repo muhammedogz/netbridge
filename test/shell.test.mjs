@@ -186,6 +186,35 @@ curl $WAY "$ORIGIN/answer" "$ORIGIN/echo" -d both; echo " $?"
     assert.doesNotMatch(stdout + stderr, /token|__mock/);
   });
 
+  it('leaves what curl writes about itself as it is', async () => {
+    const script = write('writes.sh', `
+cd "$1"
+curl -s --libcurl code.c "$ORIGIN/json" && sed 's/curl [0-9.]*//' code.c
+curl -s --trace trace "$ORIGIN/json" && grep -v 'Date\\|^0' trace | grep -c '^[<=]'
+curl -s --trace-ascii ascii -d a=b "$ORIGIN/echo" && sed -n '/Send header/,/Recv header/p' ascii
+curl -s -o /dev/null -w '%{http_code} %{num_connects} %{size_download} %{size_upload} %{url_effective} %{content_type} %{method} %{scheme} %{exitcode} %{errormsg}\\n' "$ORIGIN/json"
+curl -sL -o /dev/null -w '%{num_redirects} %{url_effective} %{size_header} %{ssl_verify_result}\\n' "$ORIGIN/moved"
+`);
+    const folders = ['alone', 'with'].map((name) => path.dirname(write(`${name}/.keep`, '')));
+    const { ms, ...plain } = await alone(['sh', script, folders[0]], { env });
+    const { calls, ...run } = await under(['sh', script, folders[1]], { env });
+    assert.match(plain.stdout, /curl_easy_perform/);
+    assert.deepEqual(run, plain);
+    assert.equal(calls.length, 6);
+  });
+
+  it('is loaded next to a library that the script has in LD_PRELOAD', async () => {
+    const own = path.join(dir, 'own.so');
+    const source = write('own.c', '#include <unistd.h>\n__attribute__((constructor)) static void at_start(void) { write(1, "[own]", 5); }\n');
+    assert.equal(spawnSync('cc', ['-w', '-shared', '-fPIC', '-o', own, source], { encoding: 'utf8' }).stderr, '');
+    const command = ['sh', '-c', `LD_PRELOAD=${own} curl -s "$ORIGIN/json?case=own"`];
+    const { stdout, stderr, calls } = await under(command, { env });
+    // curl.sh is a program too, and so is what it starts.
+    assert.match(stdout, /^(\[own\])+\{"route":"json","ok":true\}$/);
+    assert.equal(stderr, '');
+    assert.deepEqual(calls.map(caseOf), ['own']);
+  });
+
   it('answers calls that may only use IPv6', { skip: !/IPv6/.test(features) && 'not in this curl' }, async () => {
     const mocks = write('six.json', JSON.stringify([{ id: 'a', url: '*/answer', response: { status: 200, headers: {}, body: 'mocked' } }]));
     const { stdout, stderr } = await under(['sh', '-c', 'curl -sS -6 http://api.test/answer; curl -sS -4 http://api.test/answer'], { env, options: ['--mocks', mocks] });

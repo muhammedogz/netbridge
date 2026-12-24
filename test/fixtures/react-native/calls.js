@@ -19,8 +19,8 @@ function viaXhr(method, path, { body, headers = {}, type = '', timeout = 0, stre
     for (const name of ['load', 'error', 'timeout', 'abort']) xhr[`on${name}`] = () => seen.push(name);
     xhr.onloadend = () => {
       const text = type === '' && !seen.includes('error') ? xhr.responseText : undefined;
-      const size = type === 'arraybuffer' ? xhr.response && xhr.response.byteLength : undefined;
-      resolve({ seen: seen.filter((one, i) => one !== seen[i - 1]), status: xhr.status, url: xhr.responseURL && xhr.responseURL.replace(ORIGIN, ''), type: xhr.getResponseHeader('content-type'), text, size });
+      const size = type === 'arraybuffer' ? xhr.response?.byteLength : undefined;
+      resolve({ seen: seen.filter((one, i) => one !== seen[i - 1]), status: xhr.status, url: xhr.responseURL?.replace(ORIGIN, ''), type: xhr.getResponseHeader('content-type'), text, size });
     };
     xhr.send(body);
     if (abortAfter !== undefined) setTimeout(() => xhr.abort(), abortAfter);
@@ -99,6 +99,44 @@ const steps = {
     Object.keys(globalThis).filter((name) => /bridge/i.test(name) && !/^(RN\$|__fb)/.test(name)),
   ],
 };
+/** The way that expo/fetch goes about it, for the bundle that has no Expo. Its number is that in metro/src/Server.js. */
+if (globalThis.nativeModules && !globalThis.moreSteps) {
+  const viaExpo = async (path, init, read) => {
+    const { ExpoFetchModule } = globalThis.__r(2);
+    const response = new ExpoFetchModule.NativeResponse();
+    const request = new ExpoFetchModule.NativeRequest(response);
+    await undefined;
+    try {
+      await request.start(ORIGIN + path, { method: 'GET', headers: [], ...init }, init?.body ? new TextEncoder().encode(init.body) : null);
+      return [response.status, response.url.replace(ORIGIN, ''), await read(response, request)];
+    } catch (err) {
+      return err.message;
+    }
+  };
+  Object.assign(steps, {
+    expoText: () => viaExpo('/json?n=20', {}, (res) => res.text()),
+    expoPost: () => viaExpo('/echo?n=21', { method: 'POST', headers: [['X-One', '1']], body: 'Zoë' }, (res) => res.arrayBuffer().then((data) => data.byteLength)),
+    expoStream: () =>
+      viaExpo('/slow?times=5', {}, (res) => new Promise((resolve) => {
+        let size = 0;
+        res.addListener('didReceiveResponseData', (data) => (size += data.length));
+        res.addListener('didComplete', () => resolve(size));
+        res.startStreaming();
+      })),
+    expoCancel: () => viaExpo('/slow?times=33', {}, (res, req) => {
+      setTimeout(() => req.cancel(), 50);
+      return res.text();
+    }),
+    expoRefused: () => viaExpo('/boom?n=1', {}, () => 'no'),
+    expoMocked: () => viaExpo('/mocked?n=3', { method: 'POST', body: 'x' }, (res) => res.text()),
+    expoFailing: () => viaExpo('/failing?n=3', {}, () => 'answered'),
+    expoLate: async () => {
+      const start = Date.now();
+      return [await viaExpo('/late?n=3', {}, (res) => res.text()), Date.now() - start >= 390];
+    },
+  });
+}
+
 // Those with libraries, which only a bundle of Metro's has (see libraries.js).
 Object.assign(steps, globalThis.moreSteps);
 

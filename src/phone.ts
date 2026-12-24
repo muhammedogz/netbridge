@@ -86,7 +86,9 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
     s.onopen = () => {
       isOpen = true;
       failures = 0;
-      for (const text of waiting.splice(0)) s.send(text);
+      quietly(() => {
+        for (const text of waiting.splice(0)) s.send(text);
+      });
     };
     s.onmessage = ({ data }: { data: unknown }) => {
       try {
@@ -235,7 +237,8 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
     tell(phase: PhoneMessage['phase'], more?: Omit<Partial<PhoneMessage>, 'n' | 'phase'>): void;
     rule?: MockRule;
     startedAt: number;
-    hasAnswer?: boolean;
+    /** When the app had the status and the headers. */
+    answeredAt?: number;
     isOver?: boolean;
   }
 
@@ -252,7 +255,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
       startedAt,
       tell(phase, more) {
         if (call.isOver) return;
-        if (phase === 'response') call.hasAnswer = true;
+        if (phase === 'response') call.answeredAt = now();
         if (phase === 'end' || phase === 'error') call.isOver = true;
         tell({ n, phase, ...more, ts: more?.ts ?? now() });
       },
@@ -343,7 +346,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
       });
       if (!call) return send.apply(this, args);
       const { rule } = call;
-      if (rule && mockAction(rule) === 'delay' && rule.delayMs) hold(this, call, rule.delayMs);
+      if (rule && mockAction(rule) === 'delay' && rule.delayMs) quietly(() => hold(this, call, rule.delayMs!));
       try {
         if (!isAnswered(rule)) return send.apply(this, args);
         this._url = mockUrl(rule!);
@@ -390,7 +393,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
     function listen(name: string, note: (xhr: any, call: Request, args: any[]) => undefined | false | (() => void)): void {
       wrap(prototype, name, (original) => function (this: any, ...args: any[]) {
         // They are told of every request there is.
-        const call = args[0] === this._requestId ? requests.get(this) : undefined;
+        const call = quietly(() => (args[0] === this._requestId ? requests.get(this) : undefined));
         if (!call) return original.apply(this, args);
         if (call.held) {
           call.held.push(() => this[name](...args));
@@ -465,7 +468,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
   }
 
   function cancelled(call: Call): void {
-    if (call.hasAnswer) call.tell('end', { cancelled: true });
+    if (call.answeredAt !== undefined) call.tell('end', { cancelled: true });
     else call.tell('error', { error: 'aborted', cancelled: true });
   }
 
@@ -539,7 +542,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
     wrap(request, 'start', (start) => function (this: any, ...args: any[]) {
       const [url, init, body] = args;
       const method = init?.method ?? 'GET';
-      const { response: answer, frames } = made.get(this) ?? {};
+      const { response: answer, frames } = quietly(() => made.get(this)) ?? {};
       const headers = quietly(() => (init?.headers ?? []).map(([name, value]: Header) => [String(name), String(value)])) ?? [];
       const call = quietly(() => newCall(method, String(url), headers, body, frames)) as Fetch | undefined;
       if (!call) return start.apply(this, args);
@@ -551,7 +554,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
         answer.addListener('readyForJSFinalization', () => {
           call.doneAt = now();
           later(() => {
-            if (!call.isRead) call.tell('end', { ts: call.doneAt });
+            if (!call.isRead) call.tell('end', { ts: endOf(call) });
           }, 1000);
         });
       });
@@ -597,6 +600,9 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
       });
     }
 
+    /** A rule may have held back an answer that was complete. */
+    const endOf = ({ doneAt = now(), answeredAt = 0 }: Fetch) => Math.max(doneAt, answeredAt);
+
     function failed(call: Fetch, err: unknown): void {
       call.tell('error', { error: String((err as Error)?.message ?? err) });
     }
@@ -618,7 +624,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
         quietly(() => {
           if (!call) return;
           call.isRead = true;
-          reading.then((value: any) => quietly(() => call.tell('end', { ts: call.doneAt, ...piece(value) })), (err: unknown) => failed(call, err));
+          reading.then((value: any) => quietly(() => call.tell('end', { ts: endOf(call), ...piece(value) })), (err: unknown) => failed(call, err));
         });
         return reading;
       });
@@ -637,7 +643,7 @@ function install({ url: home, rules: firstRules, port, bodyLimit }: Config): voi
       const streaming = stream.apply(this, args);
       quietly(() => {
         // All of it, if it was there already.
-        if (call) streaming.then((data: any) => data != null && quietly(() => call.tell('end', { ts: call.doneAt, ...ofBytes(data) })), (err: unknown) => failed(call, err));
+        if (call) streaming.then((data: any) => data != null && quietly(() => call.tell('end', { ts: endOf(call), ...ofBytes(data) })), (err: unknown) => failed(call, err));
       });
       return streaming;
     });

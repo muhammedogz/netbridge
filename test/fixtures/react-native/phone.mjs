@@ -333,7 +333,9 @@ const { env } = process;
 const quiet = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug', 'trace'].map((name) => [name, (...args) => env.PHONE_DEBUG && console.error(...args)]));
 const app = {
   ORIGIN,
-  STEPS: process.env.PHONE_STEPS?.split(","),
+  STEPS: process.env.PHONE_STEPS?.split(','),
+  /** Some code of a test's, for what netbridge needs to fail. */
+  breakIt: process.env.PHONE_BREAK && (() => vm.runInThisContext(process.env.PHONE_BREAK)),
   report: (name, value) => process.stdout.write(`${JSON.stringify([name, value])}\n`),
   done: () => later(() => process.exit(0), Number(process.env.PHONE_STAYS ?? 300)),
   console: quiet,
@@ -354,7 +356,7 @@ const app = {
   expo: { modules: { ExpoFetchModule: { NativeRequest, NativeResponse } }, EventEmitter: Emitter, SharedObject, SharedRef: SharedObject, NativeModule, expoModulesCoreVersion: { version: '58.0.0', major: 58, minor: 0, patch: 0 }, uuidv4: () => randomBytes(16).toString('hex'), uuidv5: () => '', getViewConfig: () => null, reloadAppAsync: noop },
 };
 // What no engine of a phone brings along.
-for (const name of ['fetch', 'Headers', 'Request', 'Response', 'FormData', 'WebSocket', 'EventSource', 'Blob', 'File', 'navigator', 'AbortController', 'AbortSignal', 'process', 'Buffer']) delete globalThis[name];
+for (const name of ['fetch', 'Headers', 'Request', 'Response', 'FormData', 'WebSocket', 'EventSource', 'Blob', 'File', 'navigator', 'process', 'Buffer']) delete globalThis[name];
 for (const [name, value] of Object.entries(app)) Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true });
 // Hermes has them all.
 Error.stackTraceLimit = 100;

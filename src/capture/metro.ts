@@ -88,7 +88,7 @@ function scriptFor(req: httpType.IncomingMessage): string {
   const settings = JSON.stringify({ url, rules: forPhone(knownRules()), port: config.port, bodyLimit: Math.min(config.bodyLimit, 1024 * 1024) });
   // Two characters that end a line in older engines.
   const safe = settings.replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
-  return script && script.replace('__NETBRIDGE__', () => safe);
+  return script.replace('__NETBRIDGE__', () => safe);
 }
 
 /** What a phone needs of the rules: Metro asks the collector for the rest. */

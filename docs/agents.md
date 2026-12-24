@@ -1,12 +1,12 @@
 # Agents for other languages
 
-netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. The one for Python is in [agents/python](../agents/python).
+netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. There is one for [Python](../agents/python) and one for [Ruby](../agents/ruby).
 
 This page is for people who change an agent or write a new one. It says what an agent has to do and what it sends.
 
 ## What an agent does
 
-1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own.
+1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, and for Ruby `RUBYOPT`, with an option that loads a file. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own.
 2. It wraps the HTTP clients of the language.
 3. It knows which request the app's server is handling when a call is made.
 4. It applies the mock rules.
@@ -36,7 +36,7 @@ When the process ends, send the last chunk and read until the collector closes t
 
 The answer has status 200 and a body that never ends. Its first line is the list of mock rules, a JSON array. Whenever the rules change, the whole list comes again as another line.
 
-The answer takes a few milliseconds, or longer on a busy machine. Until it comes, an agent can't know that it is the collector that listens there, so it holds its messages back. The first call waits for the rules, or one with a mock rule would reach the real backend. The Python agent has it wait for two seconds at most, and only once in a process. After that a thread waits for the answer and writes what has come up in the meantime. The end of the process waits for that too, again for two seconds at most.
+The answer takes a few milliseconds, or longer on a busy machine. Until it comes, an agent can't know that it is the collector that listens there, so it holds its messages back. The first call waits for the rules, or one with a mock rule would reach the real backend. The agents for Python and Ruby have it wait for two seconds at most, and only once in a process. After that a thread waits for the answer and writes what has come up in the meantime. The end of the process waits for that too, again for two seconds at most.
 
 These variables are set in every process:
 
@@ -146,4 +146,4 @@ An app can read the list of its calls or change the mock rules through [the HTTP
 
 ## Tests
 
-[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs) runs apps on Python with and without netbridge and compares what they get to see, has every function of the agent fail in turn, and checks how a process ends. An agent for another language needs the same.
+[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs) and [test/ruby.test.mjs](../test/ruby.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.

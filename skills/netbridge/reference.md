@@ -36,7 +36,7 @@ curl -s -X DELETE $B/api/mocks/m1          # remove one
 - A rule sees the method and the url, not the body: every GraphQL operation sent to one url gets the same answer.
 - A call that Next.js answers from its cache (`source: "cache"`) never gets to the rules. Request the page with `cache-control: no-cache` to have it go out.
 - Calls a rule touched stay in the capture with `mocked: "<rule id>"` and `mockAction`, so you see what the app actually received.
-- Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …), and every captured HTTP call of a Python app. gRPC calls are captured but not mocked. On Node, Bun and Deno the same goes for calls through undici's own API (`undici.request`, `Client`, `Pool`) or the `http2` module, and for those of Next.js Edge code.
+- Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …), and every captured HTTP call of a Python or Ruby app. gRPC calls are captured but not mocked. On Node, Bun and Deno the same goes for calls through undici's own API (`undici.request`, `Client`, `Pool`) or the `http2` module, and for those of Next.js Edge code.
 - `PUT /api/mocks` with a JSON array replaces the whole list. `npx netbridge --mocks mocks.json -- …` loads rules from a file and saves every change back to it, so a mock set can live in the repo. Edits to the file go live in about a second.
 - A malformed rule is refused with the reason (400 from the API; in the file, netbridge doesn't start, or keeps the rules from before the edit).
 - A process that has just started may make its first `http` calls before a rule added over the API reaches it. For calls at startup, use `--mocks`.
@@ -65,7 +65,7 @@ The collector sends it and returns the settled entry (`source: "replay"`, `repla
 
 ## Waterfalls and repeated calls
 
-Each outbound call made while the server handled an inbound request carries that request's id in `parentId`. The correlation follows `await`s, timers and promise chains via `AsyncLocalStorage`, with no app setup. In Python it follows `await`s and threads.
+Each outbound call made while the server handled an inbound request carries that request's id in `parentId`. The correlation follows `await`s, timers and promise chains via `AsyncLocalStorage`, with no app setup. In Python it follows `await`s and threads, in Ruby threads and fibers.
 
 ```bash
 curl -s "$B/api/requests?summary=1&source=inbound" | jq '.[] | {id, method, url, status, durationMs}'

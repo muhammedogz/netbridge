@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
 import { createRequire } from 'module';
+import net from 'net';
 import path from 'path';
 import zlib from 'zlib';
 import { ROOT, settled, waitFor } from './helpers.mjs';
@@ -182,11 +183,46 @@ describe('an agent', () => {
     agent.req.write('not json\n[1]\nnull\n"text"\n{"kind":"other"}\n{"id":"no-time","phase":"start"}\n');
     agent.tell([['end', 1, { status: 200 }]], 'never-started');
     agent.tell([['response', 1, { status: 200 }]], 'never-started');
-    const odd = agent.tell([['start', 0, {}], ['nonsense', 1, {}], ['body', 2, { body: '%%%' }], ['end', 3, { headers: [['a', 1]] }], ['end', 4, {}]]);
+    const odd = agent.tell([['start', 0, {}], ['nonsense', 1, {}], ['body', 2, { body: '%%%' }], ['end', 3, { error: null }], ['end', 4, {}]]);
     const call = await entry(odd);
-    assert.deepEqual([call.method, call.url, call.durationMs, call.resHeaders], ['GET', '', 3, { a: '1' }]);
+    assert.deepEqual([call.method, call.url, call.durationMs, call.error], ['GET', '', 3, undefined]);
     const all = await ids();
     assert.ok(!all.includes('no-time') && !all.includes('never-started'));
+  });
+
+  it('may have a field of the wrong type, and only that message is lost', async () => {
+    const agent = await connect();
+    const fields = { ts: 0, pid: 1, size: 1, status: 200, id: 'a', phase: 'start', method: 'GET', url: '/', body: '', source: 'http', parentId: 'a', mocked: 'a', mockAction: 'fail', statusText: 'OK', error: 'no', decoded: true, cancelled: true, headers: [], stack: [] };
+    const values = [5, 'text', true, {}, [], [null], [5], [[]], [['a']], [['a', 5]], [{}], [{ file: 5, line: 1 }], [{ file: 'a.py', line: 'x' }], [{ file: 'a.py', line: 1, name: 5 }]];
+    const lost = [];
+    for (const [field, right] of Object.entries(fields)) {
+      for (const value of values) {
+        if (JSON.stringify(value) === '[]' && Array.isArray(right)) continue;
+        if (typeof value === typeof right && !Array.isArray(right)) continue;
+        lost.push(agent.tell([['start', 0, start({ [field]: value })]]));
+      }
+    }
+    const id = agent.tell([['start', 0, start()], ['response', 1, { status: '200' }], ['end', 2, { status: 200, headers: 'none' }], ['end', 3, { status: 204 }]]);
+    const call = await entry(id);
+    assert.deepEqual([call.status, call.durationMs], [204, 3]);
+    const all = await ids();
+    assert.deepEqual(lost.filter((one) => all.includes(one)), []);
+    assert.ok(lost.length > 200);
+  });
+
+  it('knows that nothing was lost when the collector closes the connection', async () => {
+    const line = JSON.stringify({ id: 'the-last', phase: 'start', ts: T0, ...start() });
+    const socket = net.connect(collector.port, '127.0.0.1');
+    agents.push({ req: socket });
+    let answer = '';
+    socket.setEncoding('utf8').on('data', (text) => (answer += text));
+    const head = ['POST /ingest HTTP/1.1', 'host: 127.0.0.1', `x-netbridge-token: ${TOKEN}`, 'x-netbridge-live: 1', 'x-netbridge-agent: test', 'transfer-encoding: chunked', 'connection: close'];
+    socket.write(`${head.join('\r\n')}\r\n\r\n`);
+    await waitFor(() => answer.includes(']\n'), { label: 'the rules' });
+    const closed = new Promise((resolve) => socket.on('close', resolve));
+    socket.write(`${(line.length + 1).toString(16)}\r\n${line}\n\r\n0\r\n\r\n`);
+    await closed;
+    assert.ok((await ids()).includes('the-last'));
   });
 
   it('is gone when its connection closes, and its open calls are over', async () => {

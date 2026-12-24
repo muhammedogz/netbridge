@@ -58,6 +58,48 @@ interface AgentMessage {
   error?: string;
 }
 
+const isPair = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every((part) => typeof part === 'string');
+const isLine = (value: any) => typeof value?.file === 'string' && typeof value.line === 'number' && typeof (value.name ?? '') === 'string';
+const listOf = (isOne: (value: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(isOne);
+
+/** What the fields of a message have to be. */
+const FIELDS: Record<keyof AgentMessage, string | ((value: unknown) => boolean)> = {
+  id: 'string',
+  phase: 'string',
+  ts: Number.isFinite,
+  headers: listOf(isPair),
+  body: 'string',
+  size: 'number',
+  pid: 'number',
+  source: 'string',
+  method: 'string',
+  url: 'string',
+  parentId: 'string',
+  stack: listOf(isLine),
+  mocked: 'string',
+  mockAction: 'string',
+  status: 'number',
+  statusText: 'string',
+  decoded: 'boolean',
+  cancelled: 'boolean',
+  error: 'string',
+};
+
+/** The message in a line, unless it makes no sense. A mistake in an agent must not take the collector down. */
+function messageIn(raw: unknown): AgentMessage | undefined {
+  const message = raw as AgentMessage | null;
+  if (typeof message !== 'object' || !message?.id || !message.phase || message.ts === undefined) return undefined;
+  for (const [field, is] of Object.entries(FIELDS)) {
+    const value = message[field as keyof AgentMessage];
+    if (value === null) delete message[field as keyof AgentMessage];
+    else if (value !== undefined && !(typeof is === 'function' ? is(value) : typeof value === is)) {
+      if (process.env.NETBRIDGE_DEBUG) console.error(`[netbridge] left out a message of an agent: its ${field} is ${JSON.stringify(value)}`);
+      return undefined;
+    }
+  }
+  return message;
+}
+
 /** A request body that is still on its way is shown after this long, and a response after that. */
 const SHOW_REQUEST_MS = 100;
 const SHOW_RESPONSE_MS = 500;
@@ -65,7 +107,7 @@ const SHOW_RESPONSE_MS = 500;
 /** Headers by their name in lower case, each with all of its values. */
 function byName(headers: AgentMessage['headers']): Headers {
   const out: Headers = Object.create(null);
-  for (const [name, value] of headers ?? []) (out[String(name).toLowerCase()] ??= []).push(String(value));
+  for (const [name, value] of headers ?? []) (out[name.toLowerCase()] ??= []).push(value);
   return out;
 }
 
@@ -198,8 +240,8 @@ export class AgentReader {
   ) {}
 
   read(raw: unknown): void {
-    const message = raw as AgentMessage;
-    if (typeof message?.id !== 'string' || !Number.isFinite(message.ts)) return;
+    const message = messageIn(raw);
+    if (!message) return;
     if (message.phase === 'start') {
       this.start(message);
       return;

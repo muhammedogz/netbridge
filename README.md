@@ -226,7 +226,7 @@ What doesn't work yet:
 
 - [Mock rules](#mocking-backends) don't apply to gRPC calls, or to anything else that goes through Node's `http2` module.
 - netbridge can't [send a gRPC call again](#replay). Copy it as `grpcurl` and run that.
-- On Python, a request to a gRPC server on asyncio shows up without the headers of its response.
+- On Python, a request to a gRPC server on asyncio shows up without the headers of its response, and one to a server with several ports may show up without its port.
 - On Bun 1.2.15 `@grpc/grpc-js` gets no answers, and on Deno 2.6.7 the `http2` module is incomplete. Both are like that without netbridge too. Bun 1.3.14 and Deno 2.7.14 are fine.
 
 ## Tokens

@@ -8,7 +8,7 @@ npx netbridge react-native start
 npx netbridge
 ```
 
-This works from React Native 0.76 and Expo SDK 52 on. You don't add a package or change a file of your project. If the app is already open, reload it once. You see each call with its headers, bodies, timing and the line of your code it came from. [Mock rules](mocks.md) apply to the calls on the phone too, also when you change them while the app runs.
+This works from React Native 0.76 and Expo SDK 52 on. It was tried in the Android emulator and the iOS simulator, not on a real phone yet. You don't add a package or change a file of your project. If the app is already open, reload it once. You see each call with its headers, bodies, timing and the line of your code it came from. [Mock rules](mocks.md) apply to the calls on the phone too, also when you change them while the app runs.
 
 | Your setup | Command |
 | --- | --- |

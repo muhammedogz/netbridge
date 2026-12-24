@@ -50,9 +50,10 @@ final class Link {
     private static final int RETRY = 1000, MAX_RETRY = 60000;
     /**
      * Characters that may wait for a slow collector. Past it messages go without their bodies, past twice that not at
-     * all: a tool for debugging must never be the reason why the app runs out of memory.
+     * all: a tool for debugging must never be the reason why the app runs out of memory. An app with little of it leaves
+     * less for them.
      */
-    private static final int MAX_UNSENT = 32 * 1024 * 1024;
+    private static final int MAX_UNSENT = (int) Math.min(32 * 1024 * 1024, Runtime.getRuntime().maxMemory() / 32);
 
     /** Whoever has it may read and change all that follows. Nobody waits for the network in the meantime. */
     private static final Object LOCK = new Object();
@@ -310,9 +311,8 @@ final class Link {
             try {
                 LOCK.wait(left);
             } catch (InterruptedException error) {
-                // That was meant for the app.
+                // That was meant for the app. It isn't for long.
                 isInterrupted = true;
-                break;
             }
         }
         if (isInterrupted) Thread.currentThread().interrupt();
@@ -323,6 +323,8 @@ final class Link {
      * listens to those it has.
      */
     static boolean takesCalls() {
+        // A virtual thread can't connect while it has one.
+        boolean isInterrupted = Thread.interrupted();
         try {
             Socket probe = dial();
             // One that is reset leaves nothing behind that takes up a port for a while.
@@ -332,6 +334,8 @@ final class Link {
         } catch (IOException error) {
             rules = Rule.NONE;
             return false;
+        } finally {
+            if (isInterrupted) Thread.currentThread().interrupt();
         }
     }
 

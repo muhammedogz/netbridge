@@ -8,6 +8,8 @@ final class Quiet {
     }
 
     static void trouble(Throwable error) {
+        // That was meant for the app.
+        if (error instanceof InterruptedException) Thread.currentThread().interrupt();
         if (!IS_DEBUG) return;
         StringBuilder text = new StringBuilder("[netbridge] error in the Java agent: ").append(error).append('\n');
         StackTraceElement[] stack = error.getStackTrace();

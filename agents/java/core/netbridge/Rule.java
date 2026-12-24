@@ -92,10 +92,21 @@ final class Rule {
         return new ConnectException("Connection refused (" + fail + ")");
     }
 
-    /** Hold back the answer. False if `timeout`, in milliseconds, is over before that. */
-    boolean hold(int timeout) throws InterruptedException {
-        boolean isInTime = timeout <= 0 || delay < timeout;
-        Thread.sleep(isInTime ? delay : timeout);
+    /**
+     * Hold back the answer. False if `timeout`, in milliseconds, is over before that. An interrupt is for the app to
+     * see: reading from a slow server would go on too.
+     */
+    boolean hold(int timeout) {
+        boolean isInTime = timeout <= 0 || delay < timeout, isInterrupted = false;
+        long until = System.nanoTime() + (isInTime ? delay : timeout) * 1000000L;
+        for (long left; (left = until - System.nanoTime()) > 0; ) {
+            try {
+                java.util.concurrent.TimeUnit.NANOSECONDS.sleep(left);
+            } catch (InterruptedException error) {
+                isInterrupted = true;
+            }
+        }
+        if (isInterrupted) Thread.currentThread().interrupt();
         return isInTime;
     }
 }

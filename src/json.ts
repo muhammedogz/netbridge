@@ -31,6 +31,17 @@ function afterString(text: string, from: number): number {
   return i + 1;
 }
 
+/** Whether `text` is an object or an array, from its first bracket to its last. */
+export function isWholeJson(text: string): boolean {
+  if (!/^\s*[[{]/.test(text)) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const LITERAL = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
 
 /**

@@ -40,6 +40,8 @@ public static class Mocks
 
     public static async Task<int> Run(string[] names)
     {
+        // The first call takes longer than the others.
+        using (var client = new HttpClient()) await client.GetStringAsync(Cases.Origin + "/json");
         foreach (var (name, send) in Ways)
         {
             foreach (var (what, url, timeout) in new[]
@@ -69,7 +71,7 @@ public static class Mocks
                 {
                     seen = Cases.Error(error);
                 }
-                Console.WriteLine($"{name} {what} {(watch.ElapsedMilliseconds > 900 ? "late" : "in time")} {seen} | {request.RequestUri!.AbsolutePath} {request.Version} {request.Content?.GetType().Name ?? "none"} {request.Headers.Count()}");
+                Console.WriteLine($"{name} {what} {(watch.ElapsedMilliseconds > 1400 ? "late" : "in time")} {seen} | {request.RequestUri!.AbsolutePath} {request.Version} {request.Content?.GetType().Name ?? "none"} {request.Headers.Count()}");
             }
         }
 

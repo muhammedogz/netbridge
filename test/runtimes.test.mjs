@@ -444,8 +444,8 @@ export async function load(name: string): Promise<Stock> {
         const dir = project({ 'app.cjs': app, 'package.json': JSON.stringify({ private: true, scripts }) });
         const { calls, output } = await callsOf(['bun', 'run', 'dev'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 2);
         assert.deepEqual(Object.keys(calls).sort(), ['bun', 'node'], output);
-        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?NODE_OPTIONS,PYTHONPATH,RUBYOPT$/m);
-        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?PYTHONPATH,RUBYOPT$/m);
+        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?(JAVA_TOOL_OPTIONS,)?NODE_OPTIONS,PYTHONPATH,RUBYOPT$/m);
+        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?(JAVA_TOOL_OPTIONS,)?PYTHONPATH,RUBYOPT$/m);
       });
 
       // Which knows the PATH and NODE_OPTIONS, but not the variable for Bun.

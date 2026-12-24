@@ -113,8 +113,8 @@ final class JdkHttp {
                     break;
                 case "onNext":
                     for (Object buffer : (List<?>) args[0]) {
-                        byte[] data = bytesIn((ByteBuffer) buffer);
-                        call.responseBody(data, 0, data.length, null);
+                        int count = ((ByteBuffer) buffer).remaining();
+                        call.responseBody(bytesIn((ByteBuffer) buffer, call.wantedOfResponse(count)), 0, count, null);
                     }
                     break;
                 case "onError":
@@ -128,8 +128,8 @@ final class JdkHttp {
         }
     }
 
-    private static byte[] bytesIn(ByteBuffer buffer) {
-        byte[] data = new byte[buffer.remaining()];
+    private static byte[] bytesIn(ByteBuffer buffer, int count) {
+        byte[] data = new byte[count];
         buffer.duplicate().get(data);
         return data;
     }
@@ -353,7 +353,7 @@ final class JdkHttp {
             // For a rule it is one that goes to the collector.
             if (call == null || isToCollector(request)) return result;
             StringBuilder text = new StringBuilder();
-            for (Object buffer : (List<?>) result) text.append(new String(bytesIn((ByteBuffer) buffer), StandardCharsets.ISO_8859_1));
+            for (Object buffer : (List<?>) result) text.append(new String(bytesIn((ByteBuffer) buffer, ((ByteBuffer) buffer).remaining()), StandardCharsets.ISO_8859_1));
             Headers headers = new Headers();
             String[] lines = text.toString().split("\r\n");
             for (int i = 1; i < lines.length; i++) {
@@ -386,8 +386,8 @@ final class JdkHttp {
         Object before(Object self, Object[] args) throws Throwable {
             Call call = CALLS.get(Its.get(Its.get(self, "this$0"), "request"));
             if (call == null || args[0] == null) return null;
-            byte[] data = bytesIn((ByteBuffer) args[0]);
-            call.requestBody(data, 0, data.length, null);
+            int count = ((ByteBuffer) args[0]).remaining();
+            call.requestBody(bytesIn((ByteBuffer) args[0], call.wantedOfRequest(count)), 0, count, null);
             return null;
         }
     };

@@ -55,8 +55,17 @@ def with_a_call_at_the_end
 end
 
 def with_a_call_that_goes_on
-  Thread.new { call('goes-on', '/slow') }
-  sleep 0.3
+  uri = URI(ORIGIN)
+  answered = Queue.new
+  Thread.new do
+    Net::HTTP.start(uri.host, uri.port) do |http|
+      http.request_get('/slow?goes-on') do |response|
+        answered << true
+        response.read_body
+      end
+    end
+  end
+  answered.pop
 end
 
 # In the middle of a response.

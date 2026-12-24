@@ -7,10 +7,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -106,7 +106,9 @@ var cases = []struct {
 	{"post", func(name string) string {
 		return show(http.Post(at(name, "/echo"), "text/plain", strings.NewReader("hello ü")))
 	}},
-	{"form", func(name string) string { return show(http.PostForm(at(name, "/echo"), url.Values{"a": {"1"}, "b": {"ü"}})) }},
+	{"form", func(name string) string {
+		return show(http.PostForm(at(name, "/echo"), url.Values{"a": {"1"}, "b": {"ü"}}))
+	}},
 	{"stream_up", func(name string) string {
 		closed := false
 		request, _ := http.NewRequest("PUT", at(name, "/echo"), &pieces{[]string{"one ", "two ", "three"}, &closed})
@@ -270,10 +272,10 @@ var cases = []struct {
 		return fmt.Sprint(response.Status, string(body), err, response.Trailer, response.TLS.NegotiatedProtocol, response.Header["Content-Type"])
 	}},
 	{"tls_refused", func(name string) string {
-		server := httptest.NewTLSServer(http.NotFoundHandler())
-		server.Config.ErrorLog = nil
+		server := httptest.NewUnstartedServer(http.NotFoundHandler())
+		server.Config.ErrorLog = log.New(io.Discard, "", 0)
+		server.StartTLS()
 		defer server.Close()
-		server.Config.TLSConfig = &tls.Config{}
 		_, err := (&http.Client{Transport: &http.Transport{}}).Get(server.URL + "/?case=" + name)
 		return fmt.Sprint(strings.Contains(err.Error(), "certificate"))
 	}},

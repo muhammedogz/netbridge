@@ -151,7 +151,7 @@ func (nbCalls) HandleRPC(ctx context.Context, what stats.RPCStats) {
 	case *stats.OutPayload:
 		nbMessage(call.Call, true, what.Payload, what.Length)
 	case *stats.InHeader:
-		call.Response(200, "", nbHeaders(what.Header), true, false, -1)
+		call.Response(200, "", nbHeaders(what.Header), true, false, -1, false)
 	case *stats.InPayload:
 		nbMessage(call.Call, false, what.Payload, what.Length)
 	case *stats.InTrailer:
@@ -216,7 +216,7 @@ func (nbRequests) HandleRPC(ctx context.Context, what stats.RPCStats) {
 		request.trailers = nbPairs(what.Trailer)
 	case *stats.End:
 		if request.Call != nil {
-			request.Response(200, "", request.headers, true, false, -1)
+			request.Response(200, "", request.headers, true, false, -1, false)
 			request.End(false, request.trailers, nbOutcome(what.Error))
 		}
 	}

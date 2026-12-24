@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math/rand"
+	"net"
 	"os"
 	"strconv"
 	"sync"
@@ -113,7 +114,9 @@ type Call struct {
 	isOver         bool
 	// The bytes that the response has, or -1.
 	expected int64
-	timer    *time.Timer
+	// Trailers can come after them.
+	hasMore bool
+	timer   *time.Timer
 }
 
 // Begin tells of a call that goes out now.
@@ -171,13 +174,13 @@ func (c *Call) RequestBody(data []byte) {
 	c.piece(&c.sent, data, len(data))
 }
 
-// Response has the status and the headers. `expected` is the length of the body, or -1.
-func (c *Call) Response(status int, reason string, headers []Header, isHTTP2, isDecoded bool, expected int64) {
+// Response has the status and the headers. `expected` is the length of the body, or -1. `hasMore`: there may be trailers behind it.
+func (c *Call) Response(status int, reason string, headers []Header, isHTTP2, isDecoded bool, expected int64, hasMore bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	c.flush(&c.sent)
 	c.isAnswered = true
-	c.expected = expected
+	c.expected, c.hasMore = expected, hasMore
 	c.tell("response", &message{Status: status, StatusText: &reason, Headers: listOf(headers), HTTP2: isHTTP2, Decoded: isDecoded})
 }
 
@@ -194,7 +197,7 @@ func (c *Call) ResponseBody(data []byte) {
 	defer c.lock.Unlock()
 	c.piece(&c.received, data, len(data))
 	// Few look for more after the last one.
-	if c.expected >= 0 && c.received.all >= c.expected {
+	if c.isWhole() && !c.hasMore {
 		c.finish("end", &message{})
 	}
 }
@@ -218,6 +221,8 @@ func (c *Call) Message(isRequest bool, data []byte, size int, typeName string) {
 	}
 	c.tell(phase, what)
 }
+
+func (c *Call) isWhole() bool { return c.expected >= 0 && c.received.all >= c.expected }
 
 func encoded(data []byte) *string {
 	text := base64.StdEncoding.EncodeToString(data)
@@ -275,7 +280,7 @@ func (c *Call) flushFew() {
 func (c *Call) End(isCancelled bool, trailers []Header, how *Outcome) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
-	c.finish("end", &message{Cancelled: isCancelled, Trailers: trailers, GRPC: how})
+	c.finish("end", &message{Cancelled: isCancelled && !c.isWhole(), Trailers: trailers, GRPC: how})
 }
 
 // Fail is for a call that got no response, or only a part of it.
@@ -312,6 +317,17 @@ var ports sync.Map
 func Listens(port int) {
 	if _, isKnown := ports.LoadOrStore(port, true); !isKnown && port > 0 {
 		link.send(&message{Kind: "listen", PID: pid, Port: port})
+	}
+}
+
+// ListensAt is Listens for a server that starts with this.
+func ListensAt(listener net.Listener) {
+	if !On {
+		return
+	}
+	defer Quiet()
+	if address, ok := listener.Addr().(*net.TCPAddr); ok && IsOn() {
+		Listens(address.Port)
 	}
 }
 

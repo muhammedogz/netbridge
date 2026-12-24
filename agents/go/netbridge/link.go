@@ -174,6 +174,7 @@ func (l *connection) write() (passedOn bool) {
 }
 
 func (l *connection) writeRest() {
+	defer Quiet()
 	defer func() {
 		if what := recover(); what != nil {
 			trouble(what)

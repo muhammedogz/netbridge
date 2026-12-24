@@ -20,8 +20,6 @@ import * as os from 'os';
 import * as path from 'path';
 
 const AGENT = path.join(__dirname, 'agents', 'go');
-const GRPC = 'google.golang.org/grpc';
-const NET = 'golang.org/x/net';
 /** Go prints the longest of them, `go: updates to go.mod needed`, without looking at it. */
 const MAX_OUTPUT = 64 << 20;
 
@@ -97,7 +95,9 @@ function ownFolder(): string {
 class Overlay {
   constructor(
     readonly folder: string,
-    readonly replace: Replace = {}
+    readonly replace: Replace = {},
+    /** Where the package of the agent is, and so what the others import. */
+    readonly home = 'net/http/netbridge'
   ) {}
 
   /** Have the go command find that text in a file. */
@@ -110,7 +110,7 @@ class Overlay {
   /** Files of the agent that are new in a package. */
   add(folder: string, ...names: string[]): void {
     for (const name of names) {
-      const text = fs.readFileSync(path.join(AGENT, name), 'utf8');
+      const text = fs.readFileSync(path.join(AGENT, name), 'utf8').replace('"net/http/netbridge"', `netbridge "${this.home}"`);
       this.put(path.join(folder, name.startsWith('netbridge/') ? path.basename(name) : `netbridge_${name.replace('/', '_')}`), text);
     }
   }
@@ -139,6 +139,18 @@ function write(file: string, text: string): void {
 }
 
 const has = (file: string) => fs.existsSync(file);
+
+/**
+ * Older versions of Go look on the disk for the folder of a package, so ours
+ * can't have a new one. `debug` has been there forever, with nothing but other
+ * packages in it.
+ */
+function homeIn({ GOROOT }: GoEnv): string {
+  const looks = fs.readFileSync(path.join(GOROOT, 'src', 'internal', 'goroot', 'gc.go'), 'utf8');
+  if (/^func IsStandardPackage\(readDir /m.test(looks)) return 'net/http/netbridge';
+  if (fs.readdirSync(path.join(GOROOT, 'src', 'debug')).some((name) => name.endsWith('.go'))) throw new NotThis('there is something in debug');
+  return 'debug';
+}
 
 /** The standard library: the agent itself, net/http that calls it, and goroutines that inherit what they work for. */
 function standardLibrary(overlay: Overlay, env: GoEnv): void {
@@ -170,7 +182,7 @@ func NetbridgeInBubble() bool { return ${bubble ? `getg().${bubble} != nil` : 'f
 `
   );
 
-  const agent = path.join(http, 'netbridge');
+  const agent = path.join(src, overlay.home);
   overlay.add(agent, ...['start', 'link', 'call', 'rules', 'lines'].map((name) => `netbridge/${name}.go`));
   overlay.put(
     path.join(agent, 'paths.go'),
@@ -194,7 +206,7 @@ const (
     path.join(http, 'server.go'),
     [/^(func \(sh serverHandler\) ServeHTTP\(rw ResponseWriter, req \*Request\) \{)$/, '$1 nbServed := NetbridgeServe(rw, req); defer nbServed.End()'],
     [/^(\thandler\.ServeHTTP\(rw, req\))$(?=\n\}\n\n(?:func badServeHTTP|\/\/ AllowQuerySemicolons))/, '$1; nbServed.Returned()'],
-    [/^(func \(\w+ \*Server\) Serve\(l net\.Listener\) error \{)$/, '$1 nbListens(l)']
+    [/^(func \(\w+ \*Server\) Serve\(l net\.Listener\) error \{)$/, '$1 nbListensAt(l)']
   );
   if (has(path.join(http, 'internal', 'http2', 'server.go'))) {
     overlay.add(path.join(http, 'internal', 'http2'), 'http2/answer.go');
@@ -232,7 +244,7 @@ function modules(overlay: Overlay, env: GoEnv, run: (...args: string[]) => strin
   if (/(?:^|\s)--?(?:mod=mod|modfile\b)/.test(given) || args.some((arg) => /^[^-./][^=]*@/.test(arg))) return [];
   const vendor = path.join(path.dirname(main), 'vendor');
   const isVendored = has(path.join(vendor, 'modules.txt')) && !/(?:^|\s)--?mod=readonly/.test(given);
-  const wanted = [GRPC, NET];
+  const wanted = Object.keys(MODULES);
   let found: Module[];
   if (isVendored) {
     found = wanted.map((Path) => ({ Path, Dir: path.join(vendor, Path) }));
@@ -251,8 +263,7 @@ function modules(overlay: Overlay, env: GoEnv, run: (...args: string[]) => strin
   const packages: string[] = [];
   const replaced: string[] = [];
   for (const { Path, Version, Dir } of found) {
-    const isGrpc = Path === GRPC;
-    const inside = isGrpc ? '' : 'http2';
+    const { inside, change } = MODULES[Path];
     if (!Dir || !has(path.join(Dir, inside, 'server.go'))) continue;
     let folder = Dir;
     if (Dir.startsWith(env.GOMODCACHE + path.sep)) {
@@ -267,8 +278,7 @@ function modules(overlay: Overlay, env: GoEnv, run: (...args: string[]) => strin
     }
     const before = { ...overlay.replace };
     try {
-      if (isGrpc) grpc(overlay, folder);
-      else http2(overlay, path.join(folder, inside));
+      change(overlay, path.join(folder, inside));
       packages.push(path.posix.join(Path, inside));
     } catch (error) {
       debug(`${Path}: ${(error as Error).message}`);
@@ -306,6 +316,23 @@ function http2(overlay: Overlay, folder: string): void {
   overlay.put(path.join(folder, 'netbridge_answer.go'), `${constraint}\n\n${fs.readFileSync(path.join(AGENT, 'http2', 'answer.go'), 'utf8')}`);
 }
 
+/** What Fiber has for a server. */
+function fasthttp(overlay: Overlay, folder: string): void {
+  overlay.add(folder, 'fasthttp/netbridge.go');
+  overlay.change(
+    path.join(folder, 'server.go'),
+    [/^(\t+)s\.Handler\(ctx\)$/, '$1nbServed := nbServe(ctx); s.Handler(ctx); nbServed.end(ctx)'],
+    [/^(func \(s \*Server\) Serve\(ln net\.Listener\) error \{)$/, '$1 nbListensAt(ln)']
+  );
+}
+
+/** Modules that make calls or get requests by themselves: which package of them, and what changes in it. */
+const MODULES: Record<string, { inside: string; change(overlay: Overlay, folder: string): void }> = {
+  'google.golang.org/grpc': { inside: '', change: grpc },
+  'golang.org/x/net': { inside: 'http2', change: http2 },
+  'github.com/valyala/fasthttp': { inside: '', change: fasthttp },
+};
+
 /** The files that the user has in an overlay of their own. */
 function given(file: string, cwd: string): Replace {
   const { Replace: replace = {} } = JSON.parse(fs.readFileSync(path.resolve(cwd, file), 'utf8')) as { Replace?: Replace };
@@ -342,7 +369,7 @@ function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   if (!['default', 'exe', 'pie'].includes(flag('buildmode') || 'default') || flag('linkshared') !== undefined) throw new NotThis('that is not a program');
   const own = flag('overlay');
 
-  const overlay = new Overlay(ownFolder(), own ? given(own, cwd) : {});
+  const overlay = new Overlay(ownFolder(), own ? given(own, cwd) : {}, homeIn(env));
   const before = Object.keys(overlay.replace);
   if (before.some((file) => file.startsWith(env.GOROOT + path.sep) || /go\.(mod|work)$/.test(file))) throw new NotThis('the overlay of the user is about the same files');
   standardLibrary(overlay, env);
@@ -362,7 +389,7 @@ function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   } catch (error) {
     debug((error as Error).message);
   }
-  file ??= tried(go, cwd, env, new Overlay(overlay.folder, withoutModules), more, ['net/http']);
+  file ??= tried(go, cwd, env, new Overlay(overlay.folder, withoutModules, overlay.home), more, ['net/http']);
   if (!file) throw new NotThis('the files of netbridge could not be compiled');
 
   // The last one counts, and that is the user's own.

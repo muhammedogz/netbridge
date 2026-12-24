@@ -247,7 +247,7 @@ func (c *NetbridgeCall) tell(response *Response, err error) {
 	if response.Uncompressed || expected == 0 {
 		expected = -1
 	}
-	c.Response(response.StatusCode, reason, headers, response.ProtoMajor == 2, response.Uncompressed, expected)
+	c.Response(response.StatusCode, reason, headers, response.ProtoMajor == 2, response.Uncompressed, expected, response.ProtoMajor == 2 || len(response.Trailer) > 0)
 	if _, isTunnel := response.Body.(io.Writer); isTunnel || response.Body == nil || response.Body == NoBody {
 		c.End(false, nil, nil)
 		return
@@ -355,16 +355,6 @@ func (c *NetbridgeCall) Divert() (*Response, error) {
 // Requests that a server of the app gets
 // ---------------------------------------------------------------------------
 
-func nbListens(listener net.Listener) {
-	if !netbridge.On {
-		return
-	}
-	defer netbridge.Quiet()
-	if address, ok := listener.Addr().(*net.TCPAddr); ok && netbridge.IsOn() {
-		netbridge.Listens(address.Port)
-	}
-}
-
 // NetbridgeRequest is a request while a handler of the app works on it. nil if it is none that is told of.
 type NetbridgeRequest struct {
 	inbound, before *netbridge.Inbound
@@ -448,7 +438,7 @@ func (r *NetbridgeRequest) End() {
 		}
 		status = StatusOK
 	}
-	r.inbound.Response(status, "", nbHeaders(headers), false, false, -1)
+	r.inbound.Response(status, "", nbHeaders(headers), false, false, -1, false)
 	r.inbound.End(false, nil, nil)
 }
 
@@ -459,3 +449,5 @@ func (w *response) NetbridgeAnswer() (int, map[string][]string) {
 	}
 	return w.status, nil
 }
+
+func nbListensAt(listener net.Listener) { netbridge.ListensAt(listener) }

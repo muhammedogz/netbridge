@@ -72,13 +72,14 @@ jobs:
           grep -q "dist/preload.js" pack.txt
           grep -q "dist/bin/node/node" pack.txt
           grep -q "dist/bin/bun/bun" pack.txt
+          grep -q "dist/bin/curl/curl" pack.txt
+          grep -q "dist/agents/c/netbridge.c" pack.txt
           grep -q "dist/collector/index.js" pack.txt
           grep -q "ui/index.html" pack.txt
           grep -q "ui/assets/" pack.txt
           grep -q "ui/overlay.html" pack.txt
           grep -q "ui/overlay.js" pack.txt
           grep -q "dist/mcp.js" pack.txt
-          grep -q "dist/phone.js" pack.txt
           grep -q "dist/agents/python/sitecustomize.py" pack.txt
           grep -q "dist/agents/python/_netbridge/link.py" pack.txt
           grep -q "dist/agents/ruby/_netbridge.rb" pack.txt
@@ -366,6 +367,35 @@ jobs:
         env:
           NETBRIDGE_TEST_DART: dart
         run: node test/run.mjs dart
+
+  # curl in scripts, and programs in C with libcurl. Each image has a libcurl of
+  # its own: 7.81, 8.5 and what is newest.
+  curl:
+    name: curl (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test curl in scripts and libcurl in programs
+        env:
+          NETBRIDGE_TEST_CURL: '1'
+        run: node --test test/shell.test.mjs test/c.test.mjs
 
   # Apps on a phone. There is no phone here: a stand-in for one runs the
   # bundle that the real Metro makes. The versions of Expo and of React Native

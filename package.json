@@ -1,7 +1,7 @@
 {
   "name": "netbridge",
   "version": "0.9.0",
-  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP and gRPC traffic (fetch, axios, ky, got, grpc-js) in Next.js and any Node.js, Bun, Deno, Python, Ruby, .NET or Java app, bodies included.",
+  "description": "The network tab your server never had. Zero-config inspector for server-side HTTP and gRPC traffic (fetch, axios, ky, got, grpc-js) in Next.js and any Node.js, Bun, Deno, Python, Ruby, .NET or Java app, and in curl scripts and C programs on Linux, bodies included.",
   "keywords": [
     "debug",
     "devtools",
@@ -23,6 +23,8 @@
     "java",
     "kotlin",
     "spring-boot",
+    "curl",
+    "libcurl",
     "fetch",
     "axios",
     "server-side",
@@ -52,8 +54,8 @@
   },
   "packageManager": "pnpm@10.34.1",
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:cli && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\" && tsc -p ui-src/tsconfig.json && vite build --config ui-src/vite.config.ts",
-    "build:cli": "tsc && esbuild src/preload.ts --bundle --platform=node --target=node18 --outfile=dist/preload.js && esbuild src/phone.ts --bundle --minify --format=iife --target=safari11 --outfile=dist/phone.js && node -e \"const fs=require('fs');for(const n of ['node','bun','dart']){const to='dist/bin/'+n+'/'+n;fs.cpSync(n==='dart'?'src/front-dart.sh':'src/front.sh',to);fs.chmodSync(to,0o755)}fs.cpSync('agents','dist/agents',{recursive:true,filter:(f)=>!/__pycache__|^agents.(dotnet|java)/.test(f)})\" && node agents/dotnet/build.mjs && node agents/java/build.mjs",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:cli && tsc -p ui-src/tsconfig.json && vite build --config ui-src/vite.config.ts",
+    "build:cli": "tsc && node build.mjs",
     "build:ui": "vite build --config ui-src/vite.config.ts",
     "typecheck:ui": "tsc -p ui-src/tsconfig.json",
     "dev:ui": "vite --config ui-src/vite.config.ts",

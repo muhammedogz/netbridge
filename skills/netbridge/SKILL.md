@@ -1,6 +1,6 @@
 ---
 name: netbridge
-description: netbridge captures the outbound HTTP and gRPC calls a Node.js, Next.js, Bun, Deno, Python, Ruby, .NET or Java server makes (fetch, axios, got, ky, undici, http, http2, grpc-js; requests, httpx, aiohttp, urllib, grpcio in Django, Flask, FastAPI and others; Net::HTTP, Faraday, HTTParty, the grpc gem in Rails, Sinatra and others; HttpClient, RestSharp, Refit, Grpc.Net.Client in ASP.NET Core; HttpURLConnection, java.net.http, OkHttp, Apache HttpClient, RestTemplate, grpc-java in Spring Boot and others, Kotlin included) with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
+description: netbridge captures the outbound HTTP and gRPC calls a Node.js, Next.js, Bun, Deno, Python, Ruby, .NET or Java server makes (fetch, axios, got, ky, undici, http, http2, grpc-js; requests, httpx, aiohttp, urllib, grpcio in Django, Flask, FastAPI and others; Net::HTTP, Faraday, HTTParty, the grpc gem in Rails, Sinatra and others; HttpClient, RestSharp, Refit, Grpc.Net.Client in ASP.NET Core; HttpURLConnection, java.net.http, OkHttp, Apache HttpClient, RestTemplate, grpc-java in Spring Boot and others, Kotlin included), and on Linux those of curl in shell scripts and of C and C++ programs with libcurl, with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
 ---
 
 # netbridge
@@ -15,9 +15,11 @@ npx netbridge python manage.py runserver     # or: uvicorn main:app --reload, fl
 npx netbridge bin/rails server               # or: bin/dev, bundle exec puma, ruby script.rb, …
 npx netbridge dotnet watch                   # or: dotnet run, dotnet test, dotnet App.dll, …
 npx netbridge ./gradlew bootRun              # or: mvn spring-boot:run, java -jar app.jar, ./gradlew test, …
+npx netbridge --keep-open ./deploy.sh        # curl in scripts, on Linux
+npx netbridge ./build/my-server              # C or C++ with libcurl, on Linux
 ```
 
-- The command runs as usual. Every Node, Bun (1.2.15 or later), Deno (2.6.7 or later), Python (3.8 or later), Ruby (2.7 or later), .NET (6 or later) and Java (8 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) is captured; others (curl, Go) are invisible.
+- The command runs as usual. Every Node, Bun (1.2.15 or later), Deno (2.6.7 or later), Python (3.8 or later), Ruby (2.7 or later), .NET (6 or later) and Java (8 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) is captured. On Linux with glibc and a C compiler (`cc`), so are `curl` in scripts and a C or C++ program with libcurl that is the command itself, not one that `make run` or a script starts. Others (Go, wget) are invisible.
 - The banner prints the UI address: `netbridge vX.Y.Z  UI  →  http://localhost:4499`. 4499 is the default; a busy port moves to the next free one, so **read the port from the banner** (or probe `GET /api/health` on 4499–4518: the collector answers `{"app":"netbridge", …, "ports":[<app ports>], "cwd", "command"}`).
 - The collector lives exactly as long as the wrapped command. Start a dev server in the background (your shell's background mode, or `nohup … &`) and keep it running while you work. For a one-shot script, `--keep-open` holds the collector open after the script exits, until you stop it, so run it in the background too:
   ```bash
@@ -80,6 +82,7 @@ Check these before suspecting netbridge:
 - It went over a WebSocket: of that you see the handshake at most.
 - The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: under `deno task`, in a shell file, a Makefile or a `bun run` script that something else than netbridge starts, or on Windows under `bun run`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
 - It came from a process on something other than Node, Bun, Deno, Python, Ruby, .NET or Java.
+- It was made by `curl`, or by a C or C++ program: that works on Linux with glibc and `cc` only, and not for `/usr/bin/curl`, `sudo curl`, wget, a static libcurl or a script that sets a new `PATH`. `NETBRIDGE_DEBUG=1 npx netbridge …` says why the library was left out.
 - On Python: `PYTHONPATH` was replaced in a Makefile, a Procfile or a shell file. Write `PYTHONPATH="src:$PYTHONPATH"` there, or `$$PYTHONPATH` in a Makefile.
 - On Python: the process runs with `python -I`, `-E` or `-S`, or was packed with PyInstaller or pex.
 - On Python: it was made through a C library (pycurl, curl_cffi), niquests, grpclib, grpcio before 1.32, httpx before 0.21 or Tornado's `AsyncHTTPClient`.

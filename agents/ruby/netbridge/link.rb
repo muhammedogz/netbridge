@@ -339,12 +339,12 @@ class Link
 
   def start_thread
     thread = Thread.new do
+      Thread.current.report_on_exception = false # here, since it can be over before the next line of the other thread
       # It has our mask for interrupts from this one. But the process may want to end while it waits.
       Thread.handle_interrupt(Object => :immediate) { write_rest }
     end
     @holder = thread
     thread.name = 'netbridge'
-    thread.report_on_exception = false
     thread.thread_variable_set(:fork_safe, true) # or Puma would warn of it
     true
   rescue ThreadError

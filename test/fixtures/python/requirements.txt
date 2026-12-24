@@ -2,6 +2,7 @@
 aiohttp
 anyio
 flask
+grpcio-tools; platform_python_implementation == "CPython"
 httpx
 requests
 starlette

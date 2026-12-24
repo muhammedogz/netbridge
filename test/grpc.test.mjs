@@ -6,31 +6,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'module';
 import zlib from 'zlib';
+import { bytes, eight, field, four, int } from './protobuf.mjs';
 
 const require = createRequire(import.meta.url);
 const { grpcAsHttp, grpcCodeName, hasOnlyNumbers, isGrpc, isGrpcCode, isProtobuf, outcomeOf, readMessages, unpackFrames } = require('../dist/grpc.js');
 const { SHOE, Shop } = require('./fixtures/shop.cjs');
 
-// --- protobuf as it is written: the number of a field, how it is written, the value ---
-const varint = (n) => {
-  const out = [];
-  let left = BigInt.asUintN(64, BigInt(n));
-  for (; left > 127n; left >>= 7n) out.push(Number(left & 127n) | 128);
-  return Buffer.from([...out, Number(left)]);
-};
-const field = (number, kind, ...parts) => Buffer.concat([varint(number * 8 + kind), ...parts.map((part) => Buffer.from(part))]);
-const int = (number, n) => field(number, 0, varint(n));
-const bytes = (number, value) => field(number, 2, varint(Buffer.from(value).length), value);
-const eight = (number, write, n) => {
-  const data = Buffer.alloc(8);
-  data[write](n);
-  return field(number, 1, data);
-};
-const four = (number, write, n) => {
-  const data = Buffer.alloc(4);
-  data[write](n);
-  return field(number, 5, data);
-};
 const frame = (data, flag = 0) => {
   const head = Buffer.alloc(5);
   head[0] = flag;

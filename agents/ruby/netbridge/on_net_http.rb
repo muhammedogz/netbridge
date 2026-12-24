@@ -140,14 +140,12 @@ module NetHttp
 
     # Whether the request can go to the collector in place of the backend, which it then does.
     def to_collector?(http)
-      socket = ::TCPSocket.new('127.0.0.1', Link::PORT)
+      socket = Link.dial or return false
       socket_of(http)&.close
       use(http, socket)
       # Or it would be taken for one that has waited for the next request.
       http.instance_variable_set(:@last_communicated, nil)
       true
-    rescue SystemCallError # it has just ended
-      false
     end
 
     def net_of(object)

@@ -97,6 +97,24 @@ class Link
       current.rules
     end
 
+    # One more connection, for a call that the collector answers. Nil if it takes no more.
+    def dial
+      # Up to Ruby 2.7 there is no limit. Windows takes 2 seconds to say that nobody listens.
+      limit = RUBY_VERSION < '3.0' ? {} : { connect_timeout: PATIENCE }
+      unscheduled { ::TCPSocket.new('127.0.0.1', PORT, **limit) }
+    rescue SystemCallError, IOError
+      nil
+    end
+
+    # Has a fiber wait in the block, along with its thread. A scheduler would have
+    # others go on, which may want to tell something as well.
+    def unscheduled(&block)
+      if !Fiber.respond_to?(:current_scheduler) || !Fiber.current_scheduler then yield
+      elsif Fiber.respond_to?(:blocking) then Fiber.blocking(&block)
+      else Fiber.new(blocking: true, &block).resume
+      end
+    end
+
     # The process ends.
     def close
       current.close if AGENT.state[:link]
@@ -212,7 +230,7 @@ class Link
       return false if seconds <= 0 || @holder.equal?(Thread.current)
       give_up_at ||= AGENT.now + seconds
       return false if AGENT.now >= give_up_at
-      unscheduled { sleep(0.002) }
+      Link.unscheduled { sleep(0.002) }
     end
     @holder = Thread.current
     true
@@ -361,16 +379,7 @@ class Link
 
   # Returns false if that takes longer.
   def wait_for(what, seconds)
-    unscheduled { what == :read ? IO.select([@socket], nil, nil, seconds) : IO.select(nil, [@socket], nil, seconds) } ? true : false
-  end
-
-  # Has a fiber wait here, along with its thread. A scheduler would have others
-  # go on, which may want to tell something as well.
-  def unscheduled(&block)
-    if !Fiber.respond_to?(:current_scheduler) || !Fiber.current_scheduler then yield
-    elsif Fiber.respond_to?(:blocking) then Fiber.blocking(&block)
-    else Fiber.new(blocking: true, &block).resume
-    end
+    Link.unscheduled { what == :read ? IO.select([@socket], nil, nil, seconds) : IO.select(nil, [@socket], nil, seconds) } ? true : false
   end
 
   # -------------------------------------------------------------------------
@@ -402,7 +411,7 @@ class Link
     begin
       if socket.__send__(:__connect_nonblock, Socket.pack_sockaddr_in(PORT, '127.0.0.1'), false) == :wait_writable
         # Windows takes an error for something exceptional.
-        raise Gone unless unscheduled { IO.select(nil, [socket], [socket], PATIENCE) }
+        raise Gone unless Link.unscheduled { IO.select(nil, [socket], [socket], PATIENCE) }
         raise Gone unless socket.getsockopt(Socket::SOL_SOCKET, Socket::SO_ERROR).int.zero?
       end
       socket.setsockopt(Socket::IPPROTO_TCP, Socket::TCP_NODELAY, 1)

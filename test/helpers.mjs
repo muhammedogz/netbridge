@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import http from 'http';
+import net from 'net';
 import path from 'path';
 import readline from 'readline';
 import zlib from 'zlib';
@@ -107,6 +108,54 @@ export async function startOrigin() {
 }
 
 /**
+ * A collector that is slow. It takes connections, but says nothing until
+ * `answer()`, which comes by itself after `after` ms if that is given. `told`
+ * has the messages that came in, with whether they came before the answer.
+ */
+export async function startSlowCollector({ rules = [], after } = {}) {
+  const told = [];
+  const sockets = new Set();
+  let hasAnswered = false;
+  const greet = (socket) => socket.write(`HTTP/1.1 200 OK\r\n\r\n${JSON.stringify(rules)}\n`);
+  const answer = () => {
+    hasAnswered = true;
+    for (const socket of sockets) greet(socket);
+  };
+  const server = net.createServer((socket) => {
+    if (hasAnswered) greet(socket);
+    else if (after && sockets.size === 0) setTimeout(answer, after);
+    sockets.add(socket);
+    let rest = '';
+    socket.setEncoding('utf8').on('error', () => {});
+    socket.on('data', (data) => {
+      const lines = (rest + data).split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        if (line.startsWith('{')) told.push({ ...JSON.parse(line), isEarly: !hasAnswered });
+        else if (line === '0\r') socket.end(); // that was the last chunk
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    port: server.address().port,
+    told,
+    answer,
+    /** Take in no more, or go on with that. */
+    pause() {
+      for (const socket of sockets) socket.pause();
+    },
+    resume() {
+      for (const socket of sockets) socket.resume();
+    },
+    close() {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    },
+  };
+}
+
+/**
  * End a netbridge that was spawned here, and with it the command it runs.
  * Windows ends a process without a signal it could pass on.
  */
@@ -188,13 +237,33 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
 /** The command as a test runs it: an app on `process.execPath` is one on the runtime that is tested. */
 const onRuntime = (command) => (command[0] === process.execPath ? [...RUNTIME, ...command.slice(1)] : command);
 
-/** Run a command to its end without netbridge. Resolves with all it printed. */
+/** Run a command to its end without netbridge. Resolves with all it printed, and with how it ended if not well. */
 export function runAlone(command, env = {}) {
   const [file, ...args] = onRuntime(command);
   const child = spawn(file, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (c) => (output += c));
-  return new Promise((resolve) => child.on('close', () => resolve(output)));
+  return new Promise((resolve) => child.on('close', (code, signal) => resolve(code === 0 ? output : `${output}(${signal ?? `exit code ${code}`})`)));
+}
+
+/** A crash of the runtime itself, which netbridge, all JavaScript, is no part of. Windows has a number for it. */
+const CRASH = /SIGSEGV|SIGBUS|SIGABRT|SIGTRAP|exit code 3221\d{6}/;
+
+/**
+ * Run an app and return what `attempt` does, or start over if the error it
+ * throws tells of a crash. Deno 2.9 has them now and then in `node:http2`,
+ * on macOS above all, and without netbridge as well.
+ */
+export async function despiteCrashes(attempt) {
+  for (let left = 3; ; left--) {
+    try {
+      return await attempt();
+    } catch (err) {
+      const [crash] = CRASH.exec(err.message) ?? [];
+      if (!crash || left === 1) throw err;
+      console.log(`The runtime crashed (${crash}). Once more.`);
+    }
+  }
 }
 
 /** Start `netbridge mcp` and talk to it. */

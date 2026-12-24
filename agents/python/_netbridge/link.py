@@ -5,9 +5,11 @@ again that list whenever it changes.
 - Messages go out as they come, so what a process did right before it crashed
   is known. When the process ends, so does the connection: that tells the
   collector that calls which are still open won't finish.
-- Nothing waits for the collector. If it is slow to take in what there is, a
-  thread writes the rest. There is one only for that long: a process with
-  threads can't fork without a warning.
+- The app waits for the collector twice at most, and not for long: with the
+  first call, as there may be a mock rule for it, and when it ends. If the
+  collector is slow to answer, or to take in what there is, a thread writes the
+  rest. There is one only for that long: a process with threads can't fork
+  without a warning.
 - It is made with what Python has at the start, before gevent and the like put
   something of their own in its place.
 """
@@ -41,13 +43,13 @@ _HEAD = '\r\n'.join([
 
 _ITS_URLS = tuple('http://%s:%d/' % (host, PORT) for host in ('127.0.0.1', 'localhost'))
 
-#: Seconds that connecting may take, and then the first list of rules.
+#: Seconds that connecting may take, and that a message waits for the first answer before a thread does.
 _PATIENCE = 0.3
+#: Seconds that a call waits for the first list of rules, and the end of the process for all to be told.
+_LONG_PATIENCE = 2.0
 #: Seconds until the next try, once the collector is gone. Twice as many after each that failed.
 _RETRY = 1.0
 _MAX_RETRY = 60.0
-#: A collector that takes nothing for this many seconds is stuck.
-_STALL = 2.0
 #: Bytes that may wait for a slow collector. Past it messages go without their
 #: bodies, past twice that not at all: a tool for debugging must never be the
 #: reason why the app runs out of memory.
@@ -58,6 +60,9 @@ _MAX_UNSENT = 32 * 1024 * 1024
 _MACOS = sys.platform == 'darwin'
 _NO_SIGPIPE = 0 if _MACOS else getattr(_socket, 'MSG_NOSIGNAL', 0)
 _SO_NOSIGPIPE = 0x1022  # what macOS has for that
+
+#: What a socket raises if the collector has nothing to say yet, or can't take any more.
+_NOT_YET = (BlockingIOError, InterruptedError, _socket.timeout)
 
 # As defaults of functions and not as globals: freezegun looks for the clock in
 # all modules, and replaces it.
@@ -83,6 +88,10 @@ class _Link(object):
     def __init__(self):
         self.lock = allocate_lock()
         self.socket = None
+        #: Whether the first list of rules has come. Only the collector sends one, and nobody else is told anything.
+        self.is_known = False
+        #: The app doesn't wait for the collector any longer than until then.
+        self.wait_until = 0.0
         self.retry = _RETRY
         self.retry_at = 0.0
         #: Messages from any thread, and the bytes that go out next.
@@ -127,9 +136,11 @@ class _Link(object):
             self.discard()
             return False
         try:
+            self.take()  # flush() goes on until the queue is empty, also if nothing can be written
+            self.meet(min(_PATIENCE, self.patience()))
             while self.take():
                 self.wrote(self.socket.send(self.unsent, _NO_SIGPIPE))
-        except (BlockingIOError, InterruptedError):
+        except _NOT_YET:
             try:
                 start_new_thread(quiet(self.write_rest), ())
                 return True
@@ -141,7 +152,9 @@ class _Link(object):
 
     def write_rest(self):
         try:
-            self.write_all(_STALL)
+            # However long that takes. What comes up in the meantime is in the queue.
+            self.meet(None)
+            self.write_all(None)
         except OSError:
             self.disconnect()
         except Exception:  # Python is ending, and takes its modules apart
@@ -152,9 +165,11 @@ class _Link(object):
 
     def write_all(self, patience):
         self.socket.settimeout(patience)
-        while self.take():
-            self.wrote(self.socket.send(self.unsent[:65536], _NO_SIGPIPE))
-        self.socket.settimeout(0)
+        try:
+            while self.take():
+                self.wrote(self.socket.send(self.unsent[:65536], _NO_SIGPIPE))
+        finally:
+            self.socket.settimeout(0)  # or the next one that looks for new rules waits forever
 
     def take(self):
         while self.queue:
@@ -183,19 +198,15 @@ class _Link(object):
             if _MACOS:
                 link.setsockopt(_socket.SOL_SOCKET, _SO_NOSIGPIPE, 1)
             link.sendall(_HEAD)
-            self.received = b''
-            self.files = set()
-            while not self.read(link):
-                pass
             link.settimeout(0)
         except OSError:
             link.close()
-            self.retry_at = clock() + self.retry
-            self.retry = min(2 * self.retry, _MAX_RETRY)
+            self.disconnect()
             return False
+        self.received = b''
+        self.files = set()
+        self.wait_until = clock() + _LONG_PATIENCE
         self.socket = link
-        self.retry = _RETRY
-        _announce()
         return True
 
     def disconnect(self, clock=time.monotonic):
@@ -203,12 +214,33 @@ class _Link(object):
             self.socket.close()
         self.socket = None
         self.rules = []  # nobody is there who could answer for them
+        if self.is_known:
+            self.retry = _RETRY
         self.retry_at = clock() + self.retry
+        self.retry = min(2 * self.retry, _MAX_RETRY)
+        self.is_known = False
         self.discard()
 
-    def read(self, link):
+    def patience(self, clock=time.monotonic):
+        """Seconds that the app may still wait for the collector."""
+        return max(0, self.wait_until - clock())
+
+    def meet(self, patience):
+        """Wait for the first list of rules, if it hasn't come yet."""
+        if self.is_known:
+            return
+        self.socket.settimeout(patience)
+        try:
+            while not self.read():
+                pass
+        finally:
+            self.socket.settimeout(0)
+        self.is_known = True
+        _announce()
+
+    def read(self):
         """Take in what the collector sent. True if it was the list of rules."""
-        data = link.recv(65536)
+        data = self.socket.recv(65536)
         if not data:
             raise OSError('the collector is gone')
         lines = (self.received + data).split(b'\n')
@@ -225,11 +257,13 @@ class _Link(object):
     def current_rules(self):
         """The mock rules as they are now."""
         # The first list is waited for, by all threads that make a call.
-        if self.lock.acquire(True, _PATIENCE if not self.socket else 0):
+        if self.lock.acquire(True, 0 if self.is_known else self.patience() if self.socket else _LONG_PATIENCE):
             try:
-                while self.socket or self.connect():
-                    self.read(self.socket)
-            except (BlockingIOError, InterruptedError):
+                if self.socket or self.connect():
+                    self.meet(self.patience())
+                    while True:
+                        self.read()
+            except _NOT_YET:
                 pass
             except OSError:
                 self.disconnect()
@@ -238,15 +272,17 @@ class _Link(object):
             self.flush()
         return self.rules
 
-    def close(self):
+    def close(self, clock=time.monotonic):
         """The process ends. Write what is left, and close without cutting anything off."""
-        if not self.lock.acquire(True, _PATIENCE):
+        self.wait_until = clock() + _LONG_PATIENCE
+        if not self.lock.acquire(True, _LONG_PATIENCE):
             return
         self.over = True
         try:
             if self.socket:
-                self.write_all(_PATIENCE)
-                self.socket.settimeout(_PATIENCE)
+                self.meet(self.patience())
+                self.write_all(self.patience())
+                self.socket.settimeout(self.patience())
                 self.socket.sendall(b'0\r\n\r\n', _NO_SIGPIPE)
                 while self.socket.recv(65536):
                     pass
@@ -268,6 +304,7 @@ def _start_over():
         inherited.close()
 
 
+@quiet
 def _announce():
     # For a person at a terminal only: a program that runs this one may read what it prints.
     if os.environ.get('NETBRIDGE_QUIET') != '1' and os.isatty(2):

@@ -30,7 +30,11 @@ export async function startOddOrigin() {
       const answer = (tries) => (seen.has(what) || !tries ? res.end(String(seen.has(what))) : setTimeout(answer, 20, tries - 1));
       answer(searchParams.get('now') ? 0 : 100);
     },
-    '/full': (_req, res) => res.writeHead(413, { connection: 'close' }).end('too large'),
+    '/full'(req) {
+      req.resume().socket.write('HTTP/1.1 413 Payload Too Large\r\nconnection: close\r\ncontent-length: 9\r\n\r\ntoo large');
+      // Node would hang up at once, and that can take the answer away from a client that is still writing.
+      setTimeout(() => req.socket.destroy(), 100);
+    },
     '/empty': (_req, res) => res.writeHead(204).end(),
     '/flood'(_req, res, name) {
       const megabyte = Buffer.alloc(1024 * 1024, 'x');

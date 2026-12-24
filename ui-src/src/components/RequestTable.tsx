@@ -177,8 +177,9 @@ function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls
         </li>
         <li>only the server's calls show here; the browser's own are in its DevTools</li>
         <li>
-          a shell file or Makefile that sets <code>NODE_OPTIONS</code> can leave netbridge out; have it add to the
-          value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>
+          a shell file or Makefile that sets <code>NODE_OPTIONS</code> or <code>PYTHONPATH</code> can leave netbridge
+          out; have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}
+          <code>PYTHONPATH="src:$PYTHONPATH"</code>
         </li>
       </ul>
       <button type="button" className="linkbtn" onClick={onHelp}>

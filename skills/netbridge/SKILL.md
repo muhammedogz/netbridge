@@ -1,19 +1,20 @@
 ---
 name: netbridge
-description: netbridge captures the outbound HTTP a Node.js, Next.js, Bun or Deno server makes (fetch, axios, got, ky, undici, http) with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
+description: netbridge captures the outbound HTTP a Node.js, Next.js, Bun, Deno or Python server makes (fetch, axios, got, ky, undici, http; requests, httpx, aiohttp, urllib in Django, Flask, FastAPI and others) with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. It also lists the fetches Next.js answered from its cache. Use when you need to see what a server-side app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
 ---
 
 # netbridge
 
-Browser DevTools shows browser → server traffic. netbridge shows the other half: what the server process itself sends **out**, with request and response bodies, and which inbound request (page render, API route, server action) each call belongs to. No code changes: it preloads into the process through `NODE_OPTIONS` (`BUN_INSPECT_PRELOAD` for Bun).
+Browser DevTools shows browser → server traffic. netbridge shows the other half: what the server process itself sends **out**, with request and response bodies, and which inbound request (page render, API route, server action) each call belongs to. No code changes: it preloads into the process through `NODE_OPTIONS` (`BUN_INSPECT_PRELOAD` for Bun, `PYTHONPATH` for Python).
 
 ## 1. Run the app through it
 
 ```bash
 npx netbridge -- pnpm dev          # or: next dev, node server.js, tsx script.ts, bun server.ts, deno run -A server.ts, …
+npx netbridge -- python manage.py runserver     # or: uvicorn main:app --reload, flask run, python script.py, …
 ```
 
-- Everything after `--` runs as usual. Every Node, Bun (1.2.15 or later) and Deno (2.6.7 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) gets the preload; others (curl, python) are invisible.
+- Everything after `--` runs as usual. Every Node, Bun (1.2.15 or later), Deno (2.6.7 or later) and Python (3.8 or later) process it starts (Next.js workers, `pnpm` → `tsx` → `node` chains) is captured; others (curl, Go) are invisible.
 - The banner prints the UI address: `netbridge vX.Y.Z  UI  →  http://localhost:4499`. 4499 is the default; a busy port moves to the next free one, so **read the port from the banner** (or probe `GET /api/health` on 4499–4518: the collector answers `{"app":"netbridge", …, "ports":[<app ports>], "cwd", "command"}`).
 - The collector lives exactly as long as the wrapped command. Start a dev server in the background (your shell's background mode, or `nohup … &`) and keep it running while you work. For a one-shot script, `--keep-open` holds the collector open after the script exits, until you stop it, so run it in the background too:
   ```bash
@@ -39,8 +40,8 @@ curl -s $B/api/requests/<id> | jq        # one entry with headers and bodies
 Reading entries:
 
 - `state` is `pending`, `done` or `error`. An `error` entry carries `error` (the network failure, with its cause such as `ECONNREFUSED`); a `done` entry carries `status`.
-- `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…), `undici`, `cache` (Next.js answered it, no request went out), `replay` (a resend), or `inbound` (a request **your server received**).
-- `stack` lists the lines of the app's code that led to the call, the innermost first: `{ file, line, column, name }`, with `file` relative to where netbridge was started. The first is often a shared API helper; the page or component is further down. **Open that file instead of searching for the url.** It names a file in `node_modules` when only a package was on the stack. It is missing for clients that send later (got, superagent), for Edge code, and under `next start` when the build made no source maps for the server (webpack builds without `experimental.serverSourceMaps`).
+- `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…, and every call of a Python app), `undici`, `cache` (Next.js answered it, no request went out), `replay` (a resend), or `inbound` (a request **your server received**).
+- `stack` lists the lines of the app's code that led to the call, the innermost first: `{ file, line, column, name }`, with `file` relative to where netbridge was started. The first is often a shared API helper; the page or component is further down. **Open that file instead of searching for the url.** It names a file in `node_modules` or `site-packages` when only a package was on the stack. It is missing for clients that send later (got, superagent), for Edge code, and under `next start` when the build made no source maps for the server (webpack builds without `experimental.serverSourceMaps`).
 - `cache` on a `source: "cache"` entry: `hit` means the Next.js cache had the answer (`cacheReason` says why: `revalidate: 60`, `force-cache`), `shared` means it was given the response to an equal call of the same render, or its error. The body is what the app got.
 - `parentId` links a call to the `inbound` entry it was made for. Summaries of inbound entries carry `kind` (`page`, `navigation`, `prefetch`, `action`, `api`), and a Next.js server action carries `serverAction: { id, name, file }`. `GET /api/requests?parent=<inbound id>` lists one page render's calls. An inbound request appears only once it made an outbound call.
 - Response bodies are decompressed (gzip/br/deflate); a compressed request body is kept as it is. Binary bodies are base64 (`reqBodyEncoding` / `resBodyEncoding: "base64"`); text that wasn't UTF-8 on the wire names its charset (`reqBodyCharset` / `resBodyCharset`); bodies over the cap set `reqBodyTruncated` / `resBodyTruncated`. Redacted header values read `«redacted»`.
@@ -74,7 +75,10 @@ Check these before suspecting netbridge:
 - It was a `fetch` that a mock library inside the app (MSW, nock) answered.
 - It went over HTTP/2 (`http2`, gRPC) or a WebSocket: neither is captured.
 - The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: under `deno task`, in a shell file, a Makefile or a `bun run` script that something else than netbridge starts, or on Windows under `bun run`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
-- It came from a process on something other than Node, Bun or Deno.
+- It came from a process on something other than Node, Bun, Deno or Python.
+- On Python: `PYTHONPATH` was replaced in a Makefile, a Procfile or a shell file. Write `PYTHONPATH="src:$PYTHONPATH"` there.
+- On Python: the process runs with `python -I`, `-E` or `-S`, or was packed with PyInstaller or pex.
+- On Python: it was made through a C library (pycurl, curl_cffi, gRPC), niquests, httpx before 0.21 or Tornado's `AsyncHTTPClient`.
 - On Deno: the server runs with `deno serve`, which loads no preload. Use `DENO_AUTO_SERVE=1 deno run -A <file>`.
 - On Deno: it was made in a `Worker`.
 - On Bun: it was made by a program that `bun build --compile` made, or before Bun 1.5 through node-fetch, undici or `Bun.fetch()`.

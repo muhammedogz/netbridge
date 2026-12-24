@@ -78,6 +78,8 @@ jobs:
           grep -q "ui/overlay.html" pack.txt
           grep -q "ui/overlay.js" pack.txt
           grep -q "dist/mcp.js" pack.txt
+          grep -q "dist/agents/python/sitecustomize.py" pack.txt
+          grep -q "dist/agents/python/_netbridge/link.py" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
 
@@ -137,3 +139,41 @@ jobs:
           NETBRIDGE_TEST_RUNTIME: deno run -A
         # The apps of the last three don't run on Deno 2.6, with netbridge or without.
         run: node test/run.mjs capture clients limits ${{ matrix.deno == 'v2.x' && 'correlation edge inbound' || '' }}
+
+  # Apps on Python: the oldest version that works and the newest, and PyPy.
+  python:
+    name: python ${{ matrix.python }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.x']
+        include:
+          # There is no 3.8 for a newer Ubuntu.
+          - os: ubuntu-24.04
+            python: '3.8'
+          - os: ubuntu-latest
+            python: pypy3.11
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile && python -m pip install -r test/fixtures/python/requirements.txt
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on Python
+        env:
+          NETBRIDGE_TEST_PYTHON: python
+        run: node test/run.mjs python

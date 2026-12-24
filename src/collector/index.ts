@@ -148,7 +148,13 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     if (store.record(event)) hub.event(event);
   }
 
-  const ingest = new Ingest({ store, record, onListen: (port, pid) => ports.set(port, pid) });
+  const ingest = new Ingest({
+    store,
+    mocks,
+    cwd: options.cwd ?? process.cwd(),
+    record,
+    onListen: (port, pid) => ports.set(port, pid),
+  });
 
   async function resend(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     // This endpoint makes the collector issue outbound requests. On top of the

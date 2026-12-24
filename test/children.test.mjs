@@ -1,6 +1,7 @@
 /**
- * Scripts and programs that give NODE_OPTIONS a value of their own. What they
- * start would be without netbridge, which is loaded by an option in there.
+ * Scripts and programs that give NODE_OPTIONS or PYTHONPATH a value of their
+ * own. What they start would be without netbridge, which is loaded by an
+ * option or a folder in there.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,15 +19,17 @@ const { pathForCommand, pathForTasks } = require(path.join(DIST, 'front.js'));
 const windows = process.platform === 'win32';
 
 describe('NODE_OPTIONS in the script of a shell', () => {
-  const inSh = (script) => keepInScript(script, 'OURS', 'sh');
-  const inCmd = (script) => keepInScript(script, 'OURS', 'cmd');
+  const name = 'NODE_OPTIONS';
+  const inSh = (script) => keepInScript(script, { name, front: 'OURS ' }, 'sh');
+  const inCmd = (script) => keepInScript(script, { name, front: 'OURS ' }, 'cmd');
 
   it('gets our option next to its own', () => {
     assert.equal(inSh('NODE_OPTIONS=--a next dev'), "NODE_OPTIONS='OURS '--a next dev");
     assert.equal(inSh(`NODE_OPTIONS='--a --b' next dev`), `NODE_OPTIONS='OURS ''--a --b' next dev`);
     assert.equal(inSh('A="b c" NODE_OPTIONS="--a $B" next dev'), `A="b c" NODE_OPTIONS='OURS '"--a $B" next dev`);
     assert.equal(inSh('NODE_OPTIONS=$(cat options) next dev'), "NODE_OPTIONS='OURS '$(cat options) next dev");
-    assert.equal(keepInScript('NODE_OPTIONS=--a x', `--require "/it's $&/x.js"`, 'sh'), `NODE_OPTIONS='--require "/it'\\''s $&/x.js" '--a x`);
+    const front = `--require "/it's $&/x.js" `;
+    assert.equal(keepInScript('NODE_OPTIONS=--a x', { name, front }, 'sh'), `NODE_OPTIONS='--require "/it'\\''s $&/x.js" '--a x`);
   });
 
   it('is found wherever a command starts', () => {
@@ -70,7 +73,38 @@ describe('NODE_OPTIONS in the script of a shell', () => {
     for (const script of scripts) assert.equal(inCmd(script), script);
     // With quotes around the value, cmd.exe would run what comes after the & here.
     const script = 'set "NODE_OPTIONS=--a" && next dev';
-    assert.equal(keepInScript(script, '--require "C:\\\\R&D\\\\preload.js"', 'cmd'), script);
+    assert.equal(keepInScript(script, { name, front: '--require "C:\\\\R&D\\\\preload.js" ' }, 'cmd'), script);
+  });
+});
+
+describe('PYTHONPATH in the script of a shell', () => {
+  const agent = '/it\'s/netbridge/dist/agents/python:';
+  const inSh = (script, front = agent) => keepInScript(script, { name: 'PYTHONPATH', front }, 'sh');
+  const inCmd = (script, front = 'C:\\a b\\dist\\agents\\python;') => keepInScript(script, { name: 'PYTHONPATH', front }, 'cmd');
+
+  it('gets our folder in front of its own', () => {
+    const ours = `'/it'\\''s/netbridge/dist/agents/python:'`;
+    assert.equal(inSh('PYTHONPATH=src python app.py'), `PYTHONPATH=${ours}src python app.py`);
+    assert.equal(inSh('cd api && A=1 PYTHONPATH="src:../a b" uvicorn app:app'), `cd api && A=1 PYTHONPATH=${ours}"src:../a b" uvicorn app:app`);
+    assert.equal(inSh('PYTHONPATH=$PWD/src python app.py'), `PYTHONPATH=${ours}$PWD/src python app.py`);
+    // A project may have a folder with such a name too.
+    assert.equal(inSh('PYTHONPATH=src python agents/python/app.py'), `PYTHONPATH=${ours}src python agents/python/app.py`);
+    assert.equal(inCmd('set PYTHONPATH=src&& python app.py'), 'set PYTHONPATH=C:\\a b\\dist\\agents\\python;src&& python app.py');
+  });
+
+  it('is left alone where it is emptied, read, for others or has a netbridge in it', () => {
+    const scripts = [
+      'PYTHONPATH= python app.py',
+      'PYTHONPATH=src:$PYTHONPATH python app.py',
+      `PYTHONPATH="\${PYTHONPATH}:src" python app.py`,
+      'docker run -e PYTHONPATH=/app image',
+      'MY_PYTHONPATH=src python app.py',
+      inSh('PYTHONPATH=src python app.py'),
+    ];
+    for (const script of scripts) assert.equal(inSh(script, '/other/dist/agents/python:'), script);
+    for (const script of ['set PYTHONPATH=src;%PYTHONPATH%&& python app.py', inCmd('set PYTHONPATH=src&& python app.py')]) {
+      assert.equal(inCmd(script, 'C:\\other\\dist\\agents\\python;'), script);
+    }
   });
 });
 
@@ -227,12 +261,12 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
     origin = await startOrigin();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-own-'));
     // Says whether its option is in force and how often it gets a module to load, and makes a call.
-    // Only two of its variables may have a folder of netbridge's in them.
+    // Only three of its variables may have a folder of netbridge's in them.
     fs.writeFileSync(
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

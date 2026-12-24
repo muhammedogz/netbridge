@@ -1,0 +1,8 @@
+# What the tests in python.test.mjs need, in the newest version there is for the Python in use.
+aiohttp
+anyio
+flask
+httpx
+requests
+starlette
+uvicorn

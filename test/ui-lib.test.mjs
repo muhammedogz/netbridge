@@ -278,9 +278,11 @@ describe('small print', () => {
     assert.deepEqual(parts('app/products/[id]/page.tsx'), ['[id]/page.tsx:12', 'app/products']);
     assert.deepEqual(parts('app/page.tsx'), ['app/page.tsx:12', '']);
     assert.deepEqual(parts('page.tsx'), ['page.tsx:12', '']);
+    assert.deepEqual(parts('shop/orders/views.py'), ['orders/views.py:12', 'shop']);
     // Of a package its name says more than the file.
     assert.deepEqual(parts('../node_modules/@scope/sdk/client.mjs'), ['@scope/sdk', 'client.mjs:12']);
     assert.deepEqual(parts('node_modules/.pnpm/sdk@1.0.0/node_modules/sdk/lib/http.js'), ['sdk', 'lib/http.js:12']);
+    assert.deepEqual(parts('.venv/lib/python3.13/site-packages/openai/_base_client.py'), ['openai', '_base_client.py:12']);
   });
 
   it('headers survive a trip through the editor', () => {

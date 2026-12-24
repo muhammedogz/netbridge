@@ -1,13 +1,14 @@
 /**
  * Keeps netbridge in what this process starts. Node loads it by an option in
- * NODE_OPTIONS, so a script that gives the variable a value of its own leaves
- * it out: `NODE_OPTIONS=--inspect next dev`. What runs such a script is mostly
- * on Node itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and adds
- * its option to the new value.
+ * NODE_OPTIONS, and Python by a folder in PYTHONPATH. So a script that gives
+ * the variable a value of its own leaves it out: `NODE_OPTIONS=--inspect next
+ * dev`. What runs such a script is mostly on Node itself (npm, pnpm, Yarn,
+ * cross-env). netbridge is in there, and adds what is missing to the new value.
  */
 import * as childProcess from 'child_process';
-import { win32 } from 'path';
+import { delimiter, dirname, win32 } from 'path';
 import { isPreload } from './handover';
+import { hasAgent, pythonAgent } from './python';
 import { quoteNodeOption, takeRequires } from './quote';
 
 /** What ChildProcess.spawn() gets: Node has worked out the shell and the variables by then. */
@@ -24,40 +25,51 @@ const WORD = /#[^\n]*|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()'"\\])+|[;&|()\n
 const ENDS_COMMAND = /^[;&|()\n]$/;
 /** What a command may have in front of it. */
 const BEFORE_COMMAND = /^(?:\w+=|(?:env|exec|export|command|time|if|elif|then|else|while|until|do|!|\{)$)/;
-/** NODE_OPTIONS with a value that isn't empty. */
-const OWN_VALUE = /^NODE_OPTIONS=(?!(?:'\s*'|"\s*")?$)/;
-/** The same for cmd.exe, which takes quotes around the name and the value too. */
-const CMD_OWN_VALUE = /(?<=(?:^|[&|("@])\s*)set\s+"?NODE_OPTIONS=(?=[^\s&|"])/gi;
-/**
- * What makes a script one to leave alone. If it reads the variable, it works
- * with what it finds in there. Behind `<<` is text, which can look like a
- * command. And a netbridge inside of this one has put in its own path already,
- * which has the settings in it, see handover.ts.
- */
-const HANDS_OFF = /[$%!{]NODE_OPTIONS\b|<<|[\\/]eyJ[\w-]+[\\/]+\.\.[\\/]+preload\.js/i;
+
+/** A variable that loads netbridge into the programs that get it. */
+interface Loader {
+  name: 'NODE_OPTIONS' | 'PYTHONPATH';
+  /** What does so at the front of any value. */
+  front: string;
+  /** A value with netbridge in it. It stays as it is if there is one already, of any version. */
+  add(value: string): string;
+}
+
+/** The paths of a netbridge in there. The preload's has the settings in it, see handover.ts. */
+const PATHS = {
+  NODE_OPTIONS: String.raw`[\\/]eyJ[\w-]+[\\/]+\.\.[\\/]+preload\.js`,
+  PYTHONPATH: String.raw`[\\/]dist[\\/]+agents[\\/]+python\b`,
+};
 
 /**
- * `script` with `option` in each value that it gives to NODE_OPTIONS. It goes
+ * `script` with netbridge in each value that it gives to the variable. It goes
  * to the front of the value: where that ends would be harder to say.
  */
-export function keepInScript(script: string, option: string, shell: 'sh' | 'cmd'): string {
-  if (HANDS_OFF.test(script)) return script;
+export function keepInScript(script: string, { name, front }: Pick<Loader, 'name' | 'front'>, shell: 'sh' | 'cmd'): string {
+  // If a script reads the variable, it works with what it finds in there.
+  // Behind `<<` is text, which can look like a command. And a netbridge inside
+  // of this one has put in its own path already.
+  if (new RegExp(String.raw`[$%!{]${name}\b|<<|${PATHS[name]}`, 'i').test(script)) return script;
   if (shell === 'cmd') {
-    // Quotes don't nest there: with some around the value, these signs in our path would be outside of any.
-    return /[&|<>^%]/.test(option) ? script : script.replace(CMD_OWN_VALUE, (set) => `${set}${option} `);
+    // It takes quotes around the name and the value too.
+    const ownValue = new RegExp(String.raw`(?<=(?:^|[&|("@])\s*)set\s+"?${name}=(?=[^\s&|"])`, 'gi');
+    // They don't nest: with some around the value, these signs in our path would be outside of any.
+    return /[&|<>^%]/.test(front) ? script : script.replace(ownValue, (set) => `${set}${front}`);
   }
-  const quoted = `'${option.replace(/'/g, `'\\''`)} '`;
+  // One that isn't empty.
+  const ownValue = new RegExp(String.raw`^${name}=(?!(?:'\s*'|"\s*")?$)`);
+  const quoted = `'${front.replace(/'/g, `'\\''`)}'`;
   let startsCommand = true;
   return script.replace(WORD, (word) => {
     // Not in an argument, which may be for another machine: `docker run -e NODE_OPTIONS=…`.
-    const isOwn = startsCommand && OWN_VALUE.test(word);
+    const isOwn = startsCommand && ownValue.test(word);
     startsCommand = ENDS_COMMAND.test(word) || (startsCommand && BEFORE_COMMAND.test(word));
     return isOwn ? word.replace('=', () => `=${quoted}`) : word;
   });
 }
 
-/** The arguments of a program. If it is a shell, with `option` in the script that is among them. */
-function keepInArgs({ file, args, windowsVerbatimArguments }: Start, option: string): string[] | undefined {
+/** The arguments of a program. If it is a shell, with netbridge in the script that is among them. */
+function keepInArgs({ file, args, windowsVerbatimArguments }: Start, loaders: Loader[]): string[] | undefined {
   const name = /^(cmd|(?:ba|z|da|a|k)?sh)(?:\.exe)?$/i.exec(win32.basename(file))?.[1].toLowerCase();
   const shell = name === 'cmd' ? 'cmd' : 'sh';
   // npm, pnpm and Node hand their scripts to cmd.exe as they are. Elsewhere
@@ -65,30 +77,42 @@ function keepInArgs({ file, args, windowsVerbatimArguments }: Start, option: str
   if (!name || (shell === 'cmd' && !windowsVerbatimArguments)) return args;
   // pnpm has all of `/d /s /c` in one.
   const at = args?.findIndex((arg) => (shell === 'cmd' ? /(?:^| )\/c$/i : /^-\w*c$/).test(arg)) ?? -1;
-  return args?.map((arg, i) => (at >= 0 && i === at + 1 ? keepInScript(arg, option, shell) : arg));
+  const keep = (script: string) => loaders.reduce((kept, loader) => keepInScript(kept, loader, shell), script);
+  return args?.map((arg, i) => (at >= 0 && i === at + 1 ? keep(arg) : arg));
 }
 
-/** The variables of a program, with `option` in a NODE_OPTIONS that came without. */
-function keepInEnv({ envPairs }: Start, option: string): string[] | undefined {
+/** The variables of a program, with netbridge in those that came without. */
+function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined {
   return envPairs?.map((pair) => {
-    // One that was emptied or taken out stays so: Electron apps can't have it.
-    const value = /^NODE_OPTIONS=(.*\S.*)$/is.exec(pair)?.[1];
-    return value === undefined || takeRequires(value, isPreload).modules.length ? pair : `${pair} ${option}`;
+    const [, name, value] = /^(\w+)=(.*\S.*)$/s.exec(pair) ?? [];
+    const loader = loaders.find((one) => one.name === name?.toUpperCase());
+    // One that was emptied or taken out stays so: Electron apps can't have NODE_OPTIONS.
+    return loader ? `${name}=${loader.add(value)}` : pair;
   });
 }
 
 /**
- * Have the children of this process load `preload`, those that are on Node.
+ * Have the children of this process load `preload`, or the agent for Python.
  * Not the ones of spawnSync() and the like, which go another way.
  */
 export function keepInChildren(preload: string): void {
   const option = `--require ${quoteNodeOption(preload)}`;
+  const folder = `${pythonAgent(dirname(preload))}${delimiter}`;
+  const loaders: Loader[] = [
+    {
+      name: 'NODE_OPTIONS',
+      front: `${option} `,
+      // Behind the others: Yarn's .pnp.cjs has to be the first.
+      add: (value) => (takeRequires(value, isPreload).modules.length ? value : `${value} ${option}`),
+    },
+    { name: 'PYTHONPATH', front: folder, add: (value) => (hasAgent(value) ? value : folder + value) },
+  ];
   const proto = childProcess.ChildProcess.prototype as unknown as { spawnargs: string[]; spawn(start: Start): unknown };
   const { spawn } = proto;
   proto.spawn = function (start) {
     let given = start;
     try {
-      const changed = { args: keepInArgs(start, option), envPairs: keepInEnv(start, option) };
+      const changed = { args: keepInArgs(start, loaders), envPairs: keepInEnv(start, loaders) };
       given = Object.assign(Object.create(null), start, changed);
     } catch {
       // Node says what is wrong with it.

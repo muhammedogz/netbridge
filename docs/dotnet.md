@@ -12,6 +12,21 @@ netbridge captures every call that goes through `HttpClient`. RestSharp, Refit, 
 
 It groups the calls of an ASP.NET Core server under the request they were made for, those of a gRPC service too. netbridge follows a request through `await` and `Task.Run`. If the command starts the app host of Aspire, you see the calls of all the projects it runs.
 
+## With your framework
+
+| Framework | Command |
+| --- | --- |
+| ASP.NET Core, minimal API or MVC | `netbridge -- dotnet watch` or `netbridge -- dotnet run` |
+| Blazor Server | `netbridge -- dotnet watch` |
+| Worker service | `netbridge -- dotnet run` |
+
+- `IHttpClientFactory` works with named and typed clients.
+- Worker service: it gets no requests, so each call stands on its own.
+- `dotnet watch --no-hot-reload` starts your app without netbridge, and the list stays empty. Use `dotnet watch` or `dotnet run`.
+- Blazor Server: calls that a page makes while it is rendered are grouped under the request for the page.
+
+## Limits
+
 A few things don't work, or work differently:
 
 - netbridge gets into .NET through `DOTNET_STARTUP_HOOKS`. When npm or `dotnet watch` sets that variable for your app, netbridge adds itself to the new value. In a Makefile or a shell file it can't, and the list stays empty. Write `DOTNET_STARTUP_HOOKS="hook.dll:$DOTNET_STARTUP_HOOKS"` there, or `$$DOTNET_STARTUP_HOOKS` in a Makefile.

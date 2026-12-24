@@ -11,6 +11,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { alone, caseOf, curl, differences, library, skip, told, under } from './curl-runs.mjs';
+import { startHttp2Origin } from './http2-origin.mjs';
 import { FIXTURES, ROOT, sleep, startOrigin, startSlowCollector } from './helpers.mjs';
 
 const { curlAgent } = createRequire(import.meta.url)('../dist/curl.js');
@@ -172,6 +173,20 @@ curl $WAY "$ORIGIN/answer" "$ORIGIN/echo" -d both; echo " $?"
     ]);
     assert.ok(calls[3].durationMs >= 1000 && calls[4].durationMs < 1000);
     assert.equal(calls[1].reqHeaders.host, 'nowhere.test');
+  });
+
+  it('has calls over HTTP/2', { skip: !/HTTP2/.test(features) && 'not in this curl' }, async () => {
+    const origin2 = await startHttp2Origin();
+    try {
+      const script = 'curl -s --http2-prior-knowledge $ORIGIN2/json; curl -s --http2-prior-knowledge -H "x-id: 7" -d ab $ORIGIN2/echo; curl -s --http2-prior-knowledge $ORIGIN2/trailers';
+      const { stdout, calls } = await under(['sh', '-c', script], { env: { ORIGIN2: origin2.url } });
+      assert.equal(stdout, '{"from":"origin"}["POST","7","ab"]with trailers');
+      assert.deepEqual(calls.map((call) => `${told(call)} ${call.http2}`), [
+        'GET /json > 200 {"from":"origin"} true', 'POST /echo ab > 201 ["POST","7","ab"] true', 'GET /trailers > 200 with trailers true',
+      ]);
+    } finally {
+      origin2.close();
+    }
   });
 
   it('leaves out calls to netbridge itself', async () => {

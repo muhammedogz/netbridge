@@ -11,6 +11,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { alone, caseOf, curl, differences, library, libcurlOf, skip, told, under } from './curl-runs.mjs';
+import { startHttp2Origin } from './http2-origin.mjs';
 import { FIXTURES, ROOT, sleep, startOrigin, startSlowCollector } from './helpers.mjs';
 
 const { curlAgent } = createRequire(import.meta.url)('../dist/curl.js');
@@ -23,6 +24,7 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
   let cases;
   let sanitized;
   let faults;
+  let checked;
   const compile = (name, options) => {
     const file = path.join(dir, name);
     const { status, stderr } = spawnSync('cc', ['-w', '-g', '-rdynamic', ...options, '-o', file, path.join(FIXTURES, 'c', 'cases.c'), libcurlOf(curl), '-lpthread', `-Wl,-rpath,${path.dirname(libcurlOf(curl))}`], { encoding: 'utf8' });
@@ -41,6 +43,7 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
     const made = spawnSync('cc', ['-w', '-std=gnu11', '-include', path.join(FIXTURES, 'c', 'faults.h'), '-c', '-o', object, agent], { encoding: 'utf8' });
     assert.equal(made.stderr, '');
     faults = compile('faults', [object, '-ldl']);
+    checked = compile('checked', ['-w', '-std=gnu11', '-fsanitize=address,undefined', agent, '-ldl']);
   });
   after(async () => {
     await origin?.close();
@@ -84,6 +87,84 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
 
     it('has the program that made each call', () => {
       for (const call of run.calls) assert.equal(call.stack[0].file, 'cases', call.url);
+    });
+  });
+
+  describe('with a rule for another URL', () => {
+    const rules = [
+      { id: 'elsewhere', url: '*/nowhere', delayMs: 10 },
+      { id: 'answer', url: '*/answer*', response: { status: 200, headers: {}, body: '{"route":"json","ok":true}' } },
+      { id: 'moved', url: '*/elsewhere*', response: { status: 302, headers: { location: '/next' }, body: '' } },
+    ];
+    const MOCKED = 'GET /answer > 200 {"route":"json","ok":true}';
+    let options;
+    let plugin;
+    let origin2;
+    before(async () => {
+      const mocks = path.join(dir, 'other-mocks.json');
+      fs.writeFileSync(mocks, JSON.stringify(rules));
+      options = ['--mocks', mocks];
+      plugin = path.join(dir, 'plugin.so');
+      const made = spawnSync('cc', ['-w', '-shared', '-fPIC', '-o', plugin, path.join(FIXTURES, 'c', 'plugin.c')], { encoding: 'utf8' });
+      assert.equal(made.stderr, '');
+      origin2 = await startHttp2Origin();
+    });
+    after(() => origin2?.close());
+
+    /** What has to be printed, if that isn't what the program prints on its own, and the calls in the list. */
+    const programs = {
+      unset_data: { calls: Array(5).fill(JSON_) },
+      left_in_multi: { calls: [MOCKED, /^GET \/moved > 302/, JSON_, /^GET \/moved > 302/, JSON_] },
+      not_asked: { calls: [JSON_, 'HEAD /json > 200'] },
+      reset_in_multi: {}, // what comes of it depends on the version
+      only_connected: { calls: [] },
+      asked_twice: { stdout: 'asked_twice 1 /next /elsewhere?case=asked_twice\n', calls: ['GET /elsewhere > 302'] },
+      from_a_jump: { calls: [JSON_, JSON_] },
+      follows_by_code: { calls: [/^PATCH \/answer x > 200 /, /^PATCH \/method\/moved x > 302/, /^(GET|PATCH) \/method (x )?> 200 (GET|PATCH)$/] },
+      port_apart: { calls: [/^GET \/private > 401/, 'GET /private > 200 {"route":"private"}'] },
+      forks_meanwhile: { stdout: 'forks_meanwhile 40\n' },
+      loads_a_library: { stdout: 'the other thread went on\nfast\n', calls: [JSON_] },
+    };
+    for (const [name, wanted] of Object.entries(programs)) {
+      it(`goes on as always: ${name}`, async () => {
+        const more = { ...env, PLUGIN: plugin, ASAN_OPTIONS: 'detect_leaks=0' };
+        const plain = await alone([cases, name], { env: more });
+        assert.equal(plain.ended, 'exit code 0');
+        const run = await under([cases, name], { env: more, options });
+        assert.deepEqual([run.stdout, run.stderr, run.ended], [wanted.stdout ?? plain.stdout, '', plain.ended]);
+        for (const call of run.calls) assert.equal(new URL(call.url).host, new URL(origin.url).host);
+        if (wanted.calls) assert.deepEqual(differences(run.calls, { [name]: wanted.calls }), { missing: [], others: [] });
+        // Forks of a program with threads get stuck in the sanitizer, also without an agent.
+        if (!checked || name === 'forks_meanwhile') return;
+        const again = await under(['sh', '-c', `exec ${checked} ${name}`], { env: more, options });
+        assert.deepEqual([again.stdout, again.stderr, again.ended], [run.stdout, '', run.ended], 'with the agent under a sanitizer');
+      });
+    }
+
+    it('takes what a server pushes', async () => {
+      for (const name of ['takes_a_push', 'refuses_a_push']) {
+        const more = { ...env, ORIGIN2: origin2.url, ASAN_OPTIONS: 'detect_leaks=0' };
+        const plain = await alone([cases, name], { env: more });
+        const run = await under([cases, name], { env: more, options });
+        assert.deepEqual([run.stdout, run.stderr, run.ended], [plain.stdout, plain.stderr, plain.ended]);
+        if (!checked) continue;
+        const again = await under(['sh', '-c', `exec ${checked} ${name}`], { env: more, options });
+        assert.deepEqual([again.stdout, again.stderr, again.ended], [plain.stdout, '', plain.ended]);
+      }
+    });
+
+    it('may have a library that uses libcurl before we start', async () => {
+      const source = path.join(FIXTURES, 'c', 'early.c');
+      const [early, program] = ['libearly.so', 'early'].map((name) => path.join(dir, name));
+      const lib = [libcurlOf(curl), `-Wl,-rpath,${path.dirname(libcurlOf(curl))}:${dir}`];
+      for (const args of [['-shared', '-fPIC', '-o', early, source, ...lib], ['-DPROGRAM', '-o', program, source, early, ...lib]]) {
+        assert.equal(spawnSync('cc', ['-w', ...args], { encoding: 'utf8' }).stderr, '');
+      }
+      const plain = await alone([program], { env });
+      assert.match(plain.stdout, /^\[.*ok.*\]\n0, heard 1\n/);
+      const run = await under([program], { env, options });
+      assert.deepEqual([run.stdout, run.stderr, run.ended], [plain.stdout, '', plain.ended]);
+      assert.deepEqual(run.calls.map(told), [JSON_, JSON_]);
     });
   });
 

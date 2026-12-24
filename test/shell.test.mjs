@@ -175,6 +175,48 @@ curl $WAY "$ORIGIN/answer" "$ORIGIN/echo" -d both; echo " $?"
     assert.equal(calls[1].reqHeaders.host, 'nowhere.test');
   });
 
+  it('says of a mocked call what it would of the backend', async () => {
+    const mocks = write('verbose.json', JSON.stringify([{ id: 'a', url: '*/answer*', response: { status: 200, headers: {}, body: 'mocked' } }, { id: 'b', url: '*/who', response: { status: 401, headers: { 'www-authenticate': 'Basic realm="a"' }, body: '' } }]));
+    const script = 'curl -sv http://api.test/answer?x=1; curl -sv --anyauth -u a:b http://api.test/who; curl -s --trace-ascii - http://api.test/answer; curl -s --trace - http://api.test/answer';
+    const { stdout, stderr } = await under(['sh', '-c', script], { env, options: ['--mocks', mocks] });
+    assert.match(stdout, /^mocked/);
+    assert.match(stderr, /^> GET \/answer\?x=1 HTTP\/1\.1\r?\n(> )?Host: api\.test\r?$/m);
+    assert.match(stderr, /^> GET \/who HTTP\/1\.1/m);
+    assert.match(stdout, /: GET \/answer HTTP\/1\.1\n.*: Host: api\.test\n/);
+    assert.doesNotMatch(stdout + stderr, /token|__mock/);
+  });
+
+  it('answers calls that may only use IPv6', { skip: !/IPv6/.test(features) && 'not in this curl' }, async () => {
+    const mocks = write('six.json', JSON.stringify([{ id: 'a', url: '*/answer', response: { status: 200, headers: {}, body: 'mocked' } }]));
+    const { stdout, stderr } = await under(['sh', '-c', 'curl -sS -6 http://api.test/answer; curl -sS -4 http://api.test/answer'], { env, options: ['--mocks', mocks] });
+    assert.deepEqual([stdout, stderr], ['mockedmocked', '']);
+  });
+
+  it('prints nothing of DNS over HTTPS', { skip: scheme === 'http' && 'no TLS in this curl' }, async () => {
+    // Nobody is there, which libcurl says if it is asked to say anything.
+    const command = ['sh', '-c', 'curl -s --doh-url https://127.0.0.1:9/dns http://api.test/json; echo $?'];
+    const plain = await alone(command, { env });
+    const { stdout, stderr } = await under(command, { env });
+    assert.deepEqual([stdout, stderr], [plain.stdout, plain.stderr]);
+    assert.equal(stderr, '');
+  });
+
+  it('does not search long for the line in a huge script', async () => {
+    const script = write('huge.sh', `curl -s "$ORIGIN/json"\nexit\n${'curl -s $O/x; '.repeat(40_000)}\n`);
+    const startedAt = Date.now();
+    const { stdout, calls } = await under(['sh', script], { env });
+    assert.equal(stdout, '{"route":"json","ok":true}');
+    assert.ok(Date.now() - startedAt < 8000, `${Date.now() - startedAt} ms`);
+    assert.equal(path.basename(calls[0].stack[0].file), 'huge.sh');
+  });
+
+  it('is not disturbed by the options of a script in bash', { skip: !hasBash && 'no bash' }, async () => {
+    // Where /bin/sh is bash, it takes them from this variable.
+    const command = ['bash', '--posix', path.join(FRONT, 'curl'), '-s', `${origin.url}/json`];
+    const { ms, ...run } = await alone(command, { env: { ...withCollector(9, { NETBRIDGE_PORT: undefined }), SHELLOPTS: 'nounset:xtrace' } });
+    assert.deepEqual(run, { stdout: '{"route":"json","ok":true}', stderr: '', ended: 'exit code 0' });
+  });
+
   it('has calls over HTTP/2', { skip: !/HTTP2/.test(features) && 'not in this curl' }, async () => {
     const origin2 = await startHttp2Origin();
     try {
@@ -281,5 +323,30 @@ describe('the agent for curl', { skip }, () => {
     fs.chmodSync(path.join(dir, 'cache', 'netbridge'), 0o700);
     const made = curlAgent(curl, { ...nowhere, PATH: process.env.PATH });
     assert.deepEqual(fs.readdirSync(path.dirname(made)), [path.basename(made)], 'nothing else stays');
+  });
+
+  it('does not keep a library that is broken', () => {
+    const cache = path.join(dir, 'broken');
+    const bin = path.join(dir, 'bad');
+    fs.mkdirSync(bin);
+    // It makes something, and says that all is well.
+    fs.writeFileSync(path.join(bin, 'cc'), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho not a library > "$2"\n', { mode: 0o755 });
+    const good = { ...process.env, XDG_CACHE_HOME: cache };
+    assert.equal(curlAgent(curl, { ...good, PATH: `${bin}:${process.env.PATH}` }), undefined);
+    assert.deepEqual(fs.readdirSync(path.join(cache, 'netbridge')), []);
+    const made = curlAgent(curl, good);
+    assert.ok(made);
+    fs.writeFileSync(made, 'broken since');
+    assert.equal(curlAgent(curl, good), made);
+    assert.ok(fs.statSync(made).size > 10_000);
+  });
+
+  it('does not wait long for a compiler that hangs', () => {
+    const bin = path.join(dir, 'hangs');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'cc'), `#!/bin/sh\ntrap '' TERM\nexec sleep 40\n`, { mode: 0o755 });
+    const startedAt = Date.now();
+    assert.equal(curlAgent(curl, { ...process.env, XDG_CACHE_HOME: path.join(dir, 'hanging'), PATH: `${bin}:${process.env.PATH}` }), undefined);
+    assert.ok(Date.now() - startedAt < 20_000);
   });
 });

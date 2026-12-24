@@ -13,6 +13,9 @@
  *   program waits for the collector twice at most, and no longer than PATIENCE:
  *   with the first call, as there may be a mock rule for it, and when it ends.
  *   If the first wait was in vain, there is no second one.
+ * - It only touches handles whose options it knows, from curl_easy_init() on.
+ *   Those that libcurl makes for itself, and those of which it has missed
+ *   something, are left alone.
  * - It needs no header of libcurl. The numbers in here are part of its ABI.
  */
 #define _GNU_SOURCE
@@ -44,16 +47,18 @@ _Static_assert(sizeof(long) == 8 && sizeof(void *) == 8, "64 bits only");
 
 enum {
   OPT_PORT = 3, OPT_TIMEOUT = 13, OPT_VERBOSE = 41, OPT_NOBODY = 44, OPT_UPLOAD = 46, OPT_POST = 47,
-  OPT_FOLLOWLOCATION = 52, OPT_PUT = 54, OPT_HTTPGET = 80, OPT_HTTP_VERSION = 84, OPT_LOCALPORT = 139,
-  OPT_TIMEOUT_MS = 155, OPT_PROTOCOLS = 181, OPT_HAPROXYPROTOCOL = 274,
+  OPT_FOLLOWLOCATION = 52, OPT_PUT = 54, OPT_HTTPGET = 80, OPT_HTTP_VERSION = 84, OPT_IPRESOLVE = 113, OPT_LOCALPORT = 139,
+  OPT_CONNECT_ONLY = 141, OPT_TIMEOUT_MS = 155, OPT_PROTOCOLS = 181, OPT_HAPROXYPROTOCOL = 274,
   OPT_URL = 10002, OPT_PROXY = 10004, OPT_ERRORBUFFER = 10010, OPT_POSTFIELDS = 10015, OPT_HTTPPOST = 10024,
-  OPT_CUSTOMREQUEST = 10036, OPT_STDERR = 10037, OPT_INTERFACE = 10062, OPT_DEBUGDATA = 10095,
+  OPT_CUSTOMREQUEST = 10036, OPT_STDERR = 10037, OPT_INTERFACE = 10062, OPT_DEBUGDATA = 10095, OPT_PRIVATE = 10103,
   OPT_COPYPOSTFIELDS = 10165, OPT_UNIX_SOCKET_PATH = 10231, OPT_DEFAULT_PROTOCOL = 10238, OPT_CONNECT_TO = 10243,
   OPT_PRE_PROXY = 10262, OPT_ABSTRACT_UNIX_SOCKET = 10264, OPT_REQUEST_TARGET = 10266, OPT_MIMEPOST = 10269,
+  OPT_DOH_URL = 10279,
   OPT_CURLU = 10282, OPT_AWS_SIGV4 = 10305, OPT_PROTOCOLS_STR = 10318, OPT_WRITEDATA = 10001, OPT_HEADERDATA = 10029,
   OPT_WRITEFUNCTION = 20011, OPT_HEADERFUNCTION = 20079, OPT_DEBUGFUNCTION = 20094,
 };
-enum { INFO_EFFECTIVE_URL = 0x100001, INFO_REDIRECT_URL = 0x10001f, INFO_RESPONSE_CODE = 0x200002 };
+enum { MULTI_PUSHDATA = 10015, MULTI_PUSHFUNCTION = 20014 };
+enum { INFO_EFFECTIVE_URL = 0x100001, INFO_REDIRECT_URL = 0x10001f, INFO_PRIVATE = 0x100015, INFO_RESPONSE_CODE = 0x200002 };
 enum { TEXT, HEADER_IN, HEADER_OUT, DATA_IN, DATA_OUT };
 enum { COULDNT_CONNECT = 7, WRITE_ERROR = 23, TIMED_OUT = 28, ABORTED = 42 };
 
@@ -69,6 +74,7 @@ struct message {
 
 typedef int (*debug_fn)(void *, int, char *, size_t, void *);
 typedef size_t (*write_fn)(char *, size_t, size_t, void *);
+typedef int (*push_fn)(void *, void *, size_t, void *, void *);
 
 /* Milliseconds that a program may wait for the collector. */
 #define PATIENCE 2000
@@ -213,6 +219,7 @@ static void *real(void **kept, const char *name) {
     return (result(*)(__VA_ARGS__))real(&kept, "curl_" #name); \
   }
 
+REAL(void *, easy_init, void)
 REAL(int, easy_setopt, void *, int, ...)
 REAL(int, easy_getinfo, void *, int, ...)
 REAL(int, easy_perform, void *)
@@ -223,33 +230,11 @@ REAL(const char *, easy_strerror, int)
 REAL(int, multi_add_handle, void *, void *)
 REAL(int, multi_remove_handle, void *, void *)
 REAL(struct message *, multi_info_read, void *, int *)
+REAL(int, multi_setopt, void *, int, ...)
+REAL(int, multi_cleanup, void *)
+REAL(const char *, version, void)
 REAL(int, url_get, void *, int, char **, unsigned)
 REAL(void, free, void *)
-
-/* Where libcurl is in memory. */
-static uintptr_t curl_from, curl_to;
-
-static int look_at(struct dl_phdr_info *info, size_t size, void *function) {
-  (void)size;
-  uintptr_t from = UINTPTR_MAX, to = 0;
-  for (int i = 0; i < info->dlpi_phnum; i++) {
-    if (info->dlpi_phdr[i].p_type != PT_LOAD) continue;
-    uintptr_t start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
-    if (start < from) from = start;
-    if (start + info->dlpi_phdr[i].p_memsz > to) to = start + info->dlpi_phdr[i].p_memsz;
-  }
-  uintptr_t place = (uintptr_t)function;
-  if (place < from || place >= to) return 0;
-  curl_from = from;
-  __atomic_store_n(&curl_to, to, __ATOMIC_RELEASE);
-  return 1;
-}
-
-/* Depending on how it was built, libcurl goes through us to call its own functions. Those are none of the app's. */
-static bool is_curl(void *caller) {
-  if (!__atomic_load_n(&curl_to, __ATOMIC_ACQUIRE)) dl_iterate_phdr(look_at, (void *)real_easy_perform());
-  return (uintptr_t)caller >= curl_from && (uintptr_t)caller < curl_to;
-}
 
 #define CALLER __builtin_return_address(0)
 
@@ -258,6 +243,7 @@ static bool is_curl(void *caller) {
 /* ------------------------------------------------------------------------- */
 
 static int port;
+static bool ready(void);
 static const char *token;
 static size_t body_limit = 256 * 1024;
 
@@ -266,11 +252,14 @@ static pid_t owner;
 /* A signal handler of the app may call libcurl while this thread is in here. */
 static __thread bool inside;
 
+/* In a forked process that may have got a part of our data only half written. */
+static bool broken_off;
+
 static void after_fork(void);
 
 /* Returns false if somebody holds it for too long. Then the message is lost, and not the time of the app. */
 static bool enter(int *cancel) {
-  if (inside) return false;
+  if (inside || __atomic_load_n(&broken_off, __ATOMIC_RELAXED)) return false;
   pid_t pid = getpid();
   if (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) != pid) {
     /* Forked. A thread that is only in the parent may have had the turn. */
@@ -297,6 +286,24 @@ static void leave(int cancel) {
   __atomic_store_n(&turn, 0, __ATOMIC_RELEASE);
   inside = false;
   pthread_setcancelstate(cancel, NULL);
+}
+
+/* A fork has to wait until nobody is in here, as the child gets our data the way it is. */
+static __thread bool fork_turn;
+static __thread int fork_cancel;
+
+static void before_fork(void) { fork_turn = enter(&fork_cancel); }
+
+static void parent_forked(void) {
+  if (fork_turn) leave(fork_cancel);
+}
+
+static void child_forked(void) {
+  if (fork_turn) {
+    after_fork();
+    __atomic_store_n(&owner, getpid(), __ATOMIC_RELEASE);
+    leave(fork_cancel);
+  } else if (!inside) __atomic_store_n(&broken_off, true, __ATOMIC_RELAXED);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -772,6 +779,18 @@ static const char *find_curl(const char *text) {
   return NULL;
 }
 
+/* Milliseconds of work that the line is worth. A script can have megabytes in one line. */
+#define SEARCH 20
+
+/* The time of this thread only: a busy machine is no reason to give up. */
+static double search_until;
+
+static bool is_too_long(void) {
+  static unsigned count;
+  if (search_until && ++count % 16 == 0 && clock_ms(CLOCK_THREAD_CPUTIME_ID) > search_until) search_until = 0;
+  return !search_until;
+}
+
 /*
  * How well a command, from the word `curl` on, goes with our arguments. Each
  * piece of it that is there as it is counts for it or against it. What comes
@@ -803,6 +822,7 @@ static long likeness(const char *at, const char *arguments, size_t size) {
     } else if (!quoted && strchr(";|&()<>", *at)) break;
     else if (strchr(" \t\n\\,[]", *at)) at++;
     else {
+      if (is_too_long()) break;
       size_t piece = strcspn(at, quoted == '\'' ? "'\" \t\n\\,[]" : quoted ? "'\" \t\n\\,[]$`" : "'\" \t\n\\,[]$`;|&()<>");
       if (piece > 1) all += memmem(arguments, size, at, piece) ? (long)piece : -(long)piece;
       at += piece ? piece : 1;
@@ -814,7 +834,7 @@ static long likeness(const char *at, const char *arguments, size_t size) {
 /*
  * The line of the `curl` in a script that has these arguments. A shell doesn't
  * tell which one it is at. So this is the one that goes best with them. 0: that
- * is so for two of them. -1: there is none.
+ * is so for two of them, or it takes too long to find out. -1: there is none.
  */
 static int find_line(char *script, const char *arguments, size_t size) {
   long best = 0;
@@ -825,10 +845,11 @@ static int find_line(char *script, const char *arguments, size_t size) {
     while (stop && stop > at && stop[-1] == '\\') stop = strchr(stop + 1, '\n');
     if (stop) *stop = 0;
     const char *curl = at[strspn(at, " \t")] == '#' ? NULL : find_curl(at);
-    for (; curl; curl = find_curl(curl + 4)) {
+    int line = number;
+    for (const char *seen = at; curl; curl = find_curl(curl + 4)) {
       long like = likeness(curl, arguments, size);
-      int line = number;
-      for (const char *c = at; c < curl; c++) line += *c == '\n';
+      if (is_too_long()) return 0;
+      for (; seen < curl; seen++) line += *seen == '\n';
       if (found < 0 || like > best) {
         best = like;
         found = line;
@@ -851,6 +872,7 @@ static void find_caller(void) {
   size_t own_size;
   char *own = arguments_of(getpid(), &own_size);
   if (!own) return;
+  search_until = clock_ms(CLOCK_THREAD_CPUTIME_ID) + SEARCH;
   pid_t pid = getppid();
   for (int i = 0; i < 6 && pid > 1 && !script_line; i++, pid = parent_of(pid)) {
     size_t size;
@@ -900,8 +922,11 @@ struct call {
   char id[40];
   char method[32];
   char *url;
-  int at;
-  bool started, request_out;
+  int at, status;
+  /* `moved`: to a full URL. */
+  bool started, request_out, moved;
+  /* Bytes of the response that have come, and how many there are. -1 if that isn't known. */
+  long long got, expected;
   double began, since_1970, told_at;
   /* For each side the bytes that may still be passed on, and those that are only counted but not told yet. */
   size_t room[2], counted[2];
@@ -916,24 +941,32 @@ enum { REQUEST, RESPONSE };
 /* What we know of a handle: the options that matter in here, as the app has set them. */
 struct handle {
   void *easy;
-  struct handle *next;
+  struct handle *next, *also;
   char *url, *custom, *proxy, *pre_proxy, *interface, *unix_path, *abstract, *target, *sigv4, *protocols_str, *scheme;
   void *curlu, *connect_to, *debug_data, *error_buffer, *write_data, *header_data;
   debug_fn debug;
   write_fn write, write_header;
   FILE *errors;
   const char *verb;
-  long port, http_version, local_port, protocols, haproxy, timeout;
-  bool verbose, follows, has_protocols;
+  long port, http_version, local_port, protocols, haproxy, timeout, follows, ip_version, connect_only;
+  bool verbose, has_protocols, doh;
+  /* There was no memory to note an option. */
+  bool unsure;
 
   /* The transfer under way. */
   bool active, tunnel, refused, answered_by_us, waited, late, guarded;
   double delay, deadline;
   char *fail, *origin;
+  /* The URL at the collector, with our token in it. */
+  char *sent;
+  void *multi;
   struct call call;
   /* What the call was for that a rule has sent elsewhere, until the next one. */
   char *shown, *redirect;
-  void *caller;
+  /* The one before. The app may still have it. */
+  char *stale;
+  /* Where the app has made the call, as it goes into a message. */
+  struct text place;
 };
 
 static void open_line(struct call *call, struct text *line, const char *phase, double at) {
@@ -947,7 +980,7 @@ static void close_line(struct text *line) {
 }
 
 static void begin_call(struct call *call, const char *method, char *url, double began) {
-  *call = (struct call){.url = url, .began = began, .room = {body_limit, body_limit}};
+  *call = (struct call){.url = url, .began = began, .room = {body_limit, body_limit}, .expected = -1};
   snprintf(call->method, sizeof call->method, "%s", method);
   call->since_1970 = clock_ms(CLOCK_REALTIME) - now();
   uint64_t random = 0;
@@ -998,25 +1031,71 @@ static void add_headers(struct handle *handle, struct text *line, const char *he
   say(line, "]");
 }
 
-/* Where the app has made the call: the function, if the program tells its name. */
-static void add_stack(struct handle *handle, struct text *line) {
-  say(line, ",\"stack\":[");
-  Dl_info info;
-  if (is_curl_program) {
-    find_caller();
-    if (script_line) say(line, script_line);
-  } else if (handle->caller && dladdr(handle->caller, &info) && info.dli_fname) {
-    char path[4096];
-    /* For the program itself that is the name it was started by. */
-    char *full = realpath(strchr(info.dli_fname, '/') ? info.dli_fname : "/proc/self/exe", path);
-    say(line, "{\"file\":");
-    quote_words(line, full ? full : info.dli_fname);
-    if (info.dli_sname) {
-      say(line, ",\"name\":");
-      quote_words(line, info.dli_sname);
-    }
-    say(line, "}");
+/* What is at an address: the file, and the function if the file tells its name. */
+struct place {
+  uintptr_t at;
+  bool found;
+  char file[4096], name[256];
+};
+
+static int look_at(struct dl_phdr_info *info, size_t size, void *of) {
+  (void)size;
+  struct place *place = of;
+  const ElfW(Dyn) *dynamic = NULL;
+  for (int i = 0; i < info->dlpi_phnum; i++) {
+    uintptr_t start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+    if (info->dlpi_phdr[i].p_type == PT_LOAD && place->at >= start && place->at < start + info->dlpi_phdr[i].p_memsz) place->found = true;
+    if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) dynamic = (const ElfW(Dyn) *)start;
   }
+  if (!place->found) return 0;
+  snprintf(place->file, sizeof place->file, "%s", info->dlpi_name);
+  const ElfW(Sym) *symbols = NULL;
+  const char *names = NULL;
+  const uint32_t *hash = NULL;
+  for (; dynamic && dynamic->d_tag != DT_NULL; dynamic++) {
+    uintptr_t to = dynamic->d_un.d_ptr;
+    if (to < info->dlpi_addr) to += info->dlpi_addr;
+    if (dynamic->d_tag == DT_SYMTAB) symbols = (const void *)to;
+    else if (dynamic->d_tag == DT_STRTAB) names = (const void *)to;
+    else if (dynamic->d_tag == DT_GNU_HASH) hash = (const void *)to;
+  }
+  if (!symbols || !names || !hash) return 1;
+  /* The table of names that the loader has: how many lists, the first symbol in them, and the size of a filter. */
+  const uint32_t *lists = hash + 4 + hash[2] * 2, *chain = lists + hash[0];
+  for (uint32_t i = 0; i < hash[0]; i++) {
+    for (uint32_t n = lists[i]; n; n = chain[n - hash[1]] & 1 ? 0 : n + 1) {
+      const ElfW(Sym) *symbol = &symbols[n];
+      uintptr_t from = info->dlpi_addr + symbol->st_value;
+      if (ELF64_ST_TYPE(symbol->st_info) != STT_FUNC || symbol->st_shndx == SHN_UNDEF || place->at < from || place->at >= from + symbol->st_size) continue;
+      snprintf(place->name, sizeof place->name, "%s", names + symbol->st_name);
+      return 1;
+    }
+  }
+  return 1;
+}
+
+/* Not by dladdr(): that waits as long as another thread loads a library, which may in turn wait for this one. */
+static void find_place(struct text *text, void *caller) {
+  struct place place = {.at = (uintptr_t)caller};
+  dl_iterate_phdr(look_at, &place);
+  if (!place.found) return;
+  char path[4096];
+  /* The program itself has no name there. */
+  char *full = realpath(strchr(place.file, '/') ? place.file : "/proc/self/exe", path);
+  say(text, "{\"file\":");
+  quote_words(text, full ? full : place.file);
+  if (*place.name) {
+    say(text, ",\"name\":");
+    quote_words(text, place.name);
+  }
+  say(text, "}");
+}
+
+static void add_stack(struct handle *handle, struct text *line) {
+  if (is_curl_program) find_caller();
+  const char *place = is_curl_program ? script_line : handle->place.broken ? NULL : handle->place.at;
+  say(line, ",\"stack\":[");
+  if (place) say(line, place);
   say(line, "]");
 }
 
@@ -1069,6 +1148,38 @@ static void piece(struct call *call, int side, const char *data, size_t size) {
   close_line(&line);
 }
 
+/* The value of a header in a block, or NULL. */
+static const char *header_of(const char *head, const char *end, const char *name, size_t *size) {
+  size_t length = strlen(name);
+  for (const char *at = head; (at = memchr(at, '\n', (size_t)(end - at))) && (size_t)(end - ++at) > length;) {
+    if (at[length] != ':' || strncasecmp(at, name, length)) continue;
+    at += length + 1;
+    const char *stop = memchr(at, '\n', (size_t)(end - at));
+    while (at < (stop ? stop : end) && *at == ' ') at++;
+    *size = (size_t)((stop ? stop : end) - at);
+    return at;
+  }
+  return NULL;
+}
+
+/* Whether a header block says that its body comes in chunks. */
+static bool is_chunked(const char *head, const char *end) {
+  size_t size;
+  const char *value = header_of(head, end, "transfer-encoding", &size);
+  for (; value && size >= 7; value++, size--) {
+    if (!strncasecmp(value, "chunked", 7)) return true;
+  }
+  return false;
+}
+
+/* How long the response will be. */
+static long long expected(const struct call *call, const char *head, const char *end) {
+  size_t size;
+  if (!strcmp(call->method, "HEAD") || call->status == 204 || call->status == 304) return 0;
+  const char *value = header_of(head, end, "content-length", &size);
+  return value && *value >= '0' && *value <= '9' ? strtoll(value, NULL, 10) : -1;
+}
+
 /* The status and the headers are in, or those that libcurl has looked at. */
 static void answered(struct handle *handle, const char *end) {
   struct call *call = &handle->call;
@@ -1086,6 +1197,11 @@ static void answered(struct handle *handle, const char *end) {
   if (starts(head, "HTTP/2") || starts(head, "HTTP/3")) say(&line, ",\"http2\":true");
   add_headers(handle, &line, head, end, false);
   close_line(&line);
+  size_t size;
+  const char *where = header_of(head, end, "location", &size);
+  call->moved = where && memmem(where, size, "://", 3);
+  call->status = status;
+  call->expected = expected(call, head, end);
   call->at = BODY;
 }
 
@@ -1112,21 +1228,6 @@ static void finish(struct handle *handle, const char *error, bool cancelled) {
   }
   close_line(&line);
   end_call(call);
-}
-
-/* Whether a header block says that its body comes in chunks. */
-static bool is_chunked(const char *head, const char *end) {
-  static const char name[] = "\ntransfer-encoding:";
-  size_t size = sizeof name - 1;
-  for (const char *at = head; at + size < end; at++) {
-    if (*at != '\n' || strncasecmp(at, name, size)) continue;
-    const char *stop = memchr(at + size, '\n', (size_t)(end - at) - size);
-    for (at += size; at + 7 <= (stop ? stop : end); at++) {
-      if (!strncasecmp(at, "chunked", 7)) return true;
-    }
-    return false;
-  }
-  return false;
 }
 
 static void body(struct call *call, int side, struct chunks *chunks, const char *data, size_t size) {
@@ -1245,18 +1346,6 @@ static struct handle *find(void *easy) {
   return handle;
 }
 
-static struct handle *find_or_make(void *easy) {
-  struct handle *handle = find(easy);
-  if (handle || !easy) return handle;
-  handle = calloc(1, sizeof *handle);
-  if (!handle) return NULL;
-  handle->easy = easy;
-  handle->verb = "GET";
-  handle->next = *slot_of(easy);
-  *slot_of(easy) = handle;
-  return handle;
-}
-
 #define WORDS(handle) {&(handle)->url, &(handle)->custom, &(handle)->proxy, &(handle)->pre_proxy, &(handle)->interface, &(handle)->unix_path, \
   &(handle)->abstract, &(handle)->target, &(handle)->sigv4, &(handle)->protocols_str, &(handle)->scheme}
 
@@ -1269,31 +1358,77 @@ static void forget(struct handle *handle) {
   }
   free(handle->shown);
   free(handle->redirect);
-  handle->shown = handle->redirect = NULL;
-  handle->curlu = handle->connect_to = handle->debug_data = handle->error_buffer = handle->write_data = handle->header_data = NULL;
+  free(handle->stale);
+  handle->shown = handle->redirect = handle->stale = NULL;
+  handle->curlu = handle->connect_to = handle->debug_data = handle->error_buffer = handle->header_data = NULL;
+  /* That is what libcurl has there, also for a function of the app. */
+  handle->write_data = stdout;
   handle->debug = NULL;
   handle->write = handle->write_header = NULL;
   handle->errors = NULL;
   handle->verb = "GET";
   handle->port = handle->http_version = handle->local_port = handle->protocols = handle->haproxy = handle->timeout = 0;
-  handle->verbose = handle->follows = handle->has_protocols = false;
+  handle->follows = handle->ip_version = handle->connect_only = 0;
+  handle->verbose = handle->has_protocols = handle->doh = handle->unsure = false;
 }
 
-static void forget_all(struct handle *handle) {
+static void take_from_list(struct handle *handle) {
   for (struct handle **at = slot_of(handle->easy); *at; at = &(*at)->next) {
     if (*at != handle) continue;
     *at = handle->next;
     break;
   }
+}
+
+static void free_handle(struct handle *handle) {
   forget(handle);
   end_call(&handle->call);
   free(handle->fail);
   free(handle->origin);
+  free(handle->sent);
+  drop(&handle->place);
   free(handle);
 }
 
-static void note_words(char **words, const void *value) {
+/* The app has a new handle, maybe where an old one was. */
+static struct handle *make(void *easy) {
+  struct handle *handle = find(easy);
+  if (handle) {
+    take_from_list(handle);
+    free_handle(handle);
+  }
+  if (!(handle = calloc(1, sizeof *handle))) return NULL;
+  handle->easy = easy;
+  forget(handle);
+  handle->next = *slot_of(easy);
+  *slot_of(easy) = handle;
+  return handle;
+}
+
+/*
+ * Handles that the app did something with while it wasn't our turn. We don't
+ * know their options, and must not put back the wrong ones. If there are more
+ * than we have room for, none is touched anymore.
+ */
+static void *missed[64];
+static unsigned misses;
+
+static bool is_missed(const void *easy) {
+  unsigned count = __atomic_load_n(&misses, __ATOMIC_ACQUIRE);
+  if (count > sizeof missed / sizeof *missed) return true;
+  for (unsigned i = 0; i < count; i++) if (__atomic_load_n(&missed[i], __ATOMIC_ACQUIRE) == easy) return true;
+  return false;
+}
+
+static void miss(void *easy) {
+  if (is_missed(easy)) return;
+  unsigned i = __atomic_fetch_add(&misses, 1, __ATOMIC_ACQ_REL);
+  if (i < sizeof missed / sizeof *missed) __atomic_store_n(&missed[i], easy, __ATOMIC_RELEASE);
+}
+
+static void note_words(struct handle *handle, char **words, const void *value) {
   char *copy = copy_of(value);
+  if (value && !copy) handle->unsure = true;
   free(*words);
   *words = copy;
 }
@@ -1301,7 +1436,7 @@ static void note_words(char **words, const void *value) {
 static bool is_noted(int option) {
   switch (option) {
     case OPT_PORT: case OPT_TIMEOUT: case OPT_VERBOSE: case OPT_NOBODY: case OPT_UPLOAD: case OPT_POST: case OPT_FOLLOWLOCATION:
-    case OPT_PUT: case OPT_HTTPGET: case OPT_HTTP_VERSION: case OPT_LOCALPORT: case OPT_TIMEOUT_MS: case OPT_PROTOCOLS:
+    case OPT_PUT: case OPT_HTTPGET: case OPT_HTTP_VERSION: case OPT_IPRESOLVE: case OPT_LOCALPORT: case OPT_CONNECT_ONLY: case OPT_DOH_URL: case OPT_TIMEOUT_MS: case OPT_PROTOCOLS:
     case OPT_HAPROXYPROTOCOL: case OPT_URL: case OPT_PROXY: case OPT_ERRORBUFFER: case OPT_POSTFIELDS: case OPT_HTTPPOST:
     case OPT_CUSTOMREQUEST: case OPT_STDERR: case OPT_INTERFACE: case OPT_DEBUGDATA: case OPT_COPYPOSTFIELDS:
     case OPT_UNIX_SOCKET_PATH: case OPT_DEFAULT_PROTOCOL: case OPT_CONNECT_TO: case OPT_PRE_PROXY: case OPT_ABSTRACT_UNIX_SOCKET:
@@ -1320,7 +1455,10 @@ static void note(struct handle *handle, int option, void *value) {
     case OPT_TIMEOUT: handle->timeout = number * 1000; break;
     case OPT_TIMEOUT_MS: handle->timeout = number; break;
     case OPT_VERBOSE: handle->verbose = number != 0; break;
-    case OPT_FOLLOWLOCATION: handle->follows = number != 0; break;
+    case OPT_FOLLOWLOCATION: handle->follows = number; break;
+    case OPT_IPRESOLVE: handle->ip_version = number; break;
+    case OPT_CONNECT_ONLY: handle->connect_only = number; break;
+    case OPT_DOH_URL: handle->doh = value != NULL; break;
     case OPT_HTTP_VERSION: handle->http_version = number; break;
     case OPT_LOCALPORT: handle->local_port = number; break;
     case OPT_PROTOCOLS: handle->protocols = number; handle->has_protocols = true; break;
@@ -1332,20 +1470,24 @@ static void note(struct handle *handle, int option, void *value) {
     case OPT_POST: handle->verb = number ? "POST" : "GET"; break;
     case OPT_POSTFIELDS: case OPT_COPYPOSTFIELDS: case OPT_HTTPPOST: case OPT_MIMEPOST: if (value) handle->verb = "POST"; break;
     case OPT_URL:
-      note_words(&handle->url, value);
-      if (!handle->active) note_words(&handle->shown, NULL);
+      note_words(handle, &handle->url, value);
+      if (!handle->active && handle->shown) {
+        free(handle->stale);
+        handle->stale = handle->shown;
+        handle->shown = NULL;
+      }
       break;
     case OPT_CURLU: handle->curlu = value; break;
-    case OPT_CUSTOMREQUEST: note_words(&handle->custom, value); break;
-    case OPT_PROXY: note_words(&handle->proxy, value); break;
-    case OPT_PRE_PROXY: note_words(&handle->pre_proxy, value); break;
-    case OPT_INTERFACE: note_words(&handle->interface, value); break;
-    case OPT_UNIX_SOCKET_PATH: note_words(&handle->unix_path, value); note_words(&handle->abstract, NULL); break;
-    case OPT_ABSTRACT_UNIX_SOCKET: note_words(&handle->abstract, value); note_words(&handle->unix_path, NULL); break;
-    case OPT_REQUEST_TARGET: note_words(&handle->target, value); break;
-    case OPT_AWS_SIGV4: note_words(&handle->sigv4, value); break;
-    case OPT_PROTOCOLS_STR: note_words(&handle->protocols_str, value); break;
-    case OPT_DEFAULT_PROTOCOL: note_words(&handle->scheme, value); break;
+    case OPT_CUSTOMREQUEST: note_words(handle, &handle->custom, value); break;
+    case OPT_PROXY: note_words(handle, &handle->proxy, value); break;
+    case OPT_PRE_PROXY: note_words(handle, &handle->pre_proxy, value); break;
+    case OPT_INTERFACE: note_words(handle, &handle->interface, value); break;
+    case OPT_UNIX_SOCKET_PATH: note_words(handle, &handle->unix_path, value); note_words(handle, &handle->abstract, NULL); break;
+    case OPT_ABSTRACT_UNIX_SOCKET: note_words(handle, &handle->abstract, value); note_words(handle, &handle->unix_path, NULL); break;
+    case OPT_REQUEST_TARGET: note_words(handle, &handle->target, value); break;
+    case OPT_AWS_SIGV4: note_words(handle, &handle->sigv4, value); break;
+    case OPT_PROTOCOLS_STR: note_words(handle, &handle->protocols_str, value); break;
+    case OPT_DEFAULT_PROTOCOL: note_words(handle, &handle->scheme, value); break;
     case OPT_CONNECT_TO: handle->connect_to = value; break;
     case OPT_ERRORBUFFER: handle->error_buffer = value; break;
     case OPT_STDERR: handle->errors = value; break;
@@ -1399,7 +1541,8 @@ static bool divert(struct handle *handle, const struct rule *rule) {
   /* It is stronger than a URL. */
   if (handle->curlu) SET(handle, OPT_CURLU, NULL);
   bool done = !url.broken && !SET(handle, OPT_URL, url.at);
-  drop(&url);
+  free(handle->sent);
+  handle->sent = url.at;
   if (!done) return false;
   /* An empty one is stronger than those in http_proxy. */
   SET(handle, OPT_PROXY, "");
@@ -1416,6 +1559,7 @@ static bool divert(struct handle *handle, const struct rule *rule) {
   if (handle->local_port) SET(handle, OPT_LOCALPORT, 0L);
   if (handle->haproxy) SET(handle, OPT_HAPROXYPROTOCOL, 0L);
   if (handle->http_version) SET(handle, OPT_HTTP_VERSION, 2L); /* 1.1 */
+  if (handle->ip_version) SET(handle, OPT_IPRESOLVE, 0L);
   if (handle->follows) SET(handle, OPT_FOLLOWLOCATION, 0L);
   return true;
 }
@@ -1438,7 +1582,8 @@ static void undo(struct handle *handle) {
   if (handle->local_port) SET(handle, OPT_LOCALPORT, handle->local_port);
   if (handle->haproxy) SET(handle, OPT_HAPROXYPROTOCOL, handle->haproxy);
   if (handle->http_version) SET(handle, OPT_HTTP_VERSION, handle->http_version);
-  if (handle->follows) SET(handle, OPT_FOLLOWLOCATION, 1L);
+  if (handle->ip_version) SET(handle, OPT_IPRESOLVE, handle->ip_version);
+  if (handle->follows) SET(handle, OPT_FOLLOWLOCATION, handle->follows);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1457,9 +1602,9 @@ static void go_on(struct handle *handle) {
   char *url = NULL, *where = NULL;
   if (handle->answered_by_us || handle->refused) url = copy_of(handle->call.url);
   else if (!real_easy_getinfo()(handle->easy, INFO_EFFECTIVE_URL, &where)) {
-    /* CURLOPT_PORT is for the first one only. */
+    /* CURLOPT_PORT is for the place that the app has named. */
     long given = handle->port;
-    handle->port = 0;
+    if (handle->call.moved) handle->port = 0;
     url = shown_url(handle, where);
     handle->port = given;
   }
@@ -1535,7 +1680,7 @@ static size_t guard_body(char *data, size_t size, size_t count, void *of) {
   struct handle *handle = of;
   if (handle->late) return 0;
   if (handle->write) return handle->write(data, size, count, handle->write_data);
-  return fwrite(data, size, count, handle->write_data ? handle->write_data : stdout);
+  return fwrite(data, size, count, handle->write_data);
 }
 
 static size_t guard_header(char *data, size_t size, size_t count, void *of) {
@@ -1551,6 +1696,37 @@ static bool may_be_late(const struct handle *handle) {
     if (rules[i].enabled && !rules[i].fail && !rules[i].answers && rules[i].delay > 0) return true;
   }
   return false;
+}
+
+/*
+ * What libcurl says about a call that the collector answers, as it would about
+ * the backend. The token in our URL must not get into a log.
+ */
+static void disguise(const struct handle *handle, const char *data, size_t size, struct text *out) {
+  add(out, "", 0);
+  if (!handle->sent || !handle->shown || !handle->origin) {
+    if (!memmem(data, size, token, strlen(token))) add(out, data, size);
+    return;
+  }
+  char host[48];
+  snprintf(host, sizeof host, "\nHost: 127.0.0.1:%d", port);
+  const char *shown = strstr(handle->shown, "://") + 3, *name = strstr(handle->origin, "://") + 3;
+  const char *const ours[] = {handle->sent, strstr(handle->sent, "/__mock/"), host};
+  const char *const real[] = {handle->shown, handle->target ? handle->target : shown + strcspn(shown, "/"), name};
+  size_t from = 0;
+  for (size_t at = 0; at < size;) {
+    int i = 0;
+    while (i < 3 && (size - at < strlen(ours[i]) || memcmp(data + at, ours[i], strlen(ours[i])))) i++;
+    if (i == 3) {
+      at++;
+      continue;
+    }
+    add(out, data + from, at - from);
+    if (i == 2) say(out, "\nHost: ");
+    say(out, real[i]);
+    from = at += strlen(ours[i]);
+  }
+  add(out, data + from, size - from);
 }
 
 static int listener(void *easy, int kind, char *data, size_t size, void *of) {
@@ -1570,30 +1746,70 @@ static int listener(void *easy, int kind, char *data, size_t size, void *of) {
     else if (kind == HEADER_IN) response_head(handle, data, size);
     else if (handle->tunnel || call->at == OVER) ;
     else if (kind == DATA_OUT) body(call, REQUEST, &call->request_chunks, data, size);
-    else if (kind == DATA_IN && call->at == BODY) body(call, RESPONSE, &call->response_chunks, data, size);
+    else if (kind == DATA_IN && call->at == BODY) call->got += (long long)size, body(call, RESPONSE, &call->response_chunks, data, size);
     leave(cancel);
   }
 forward:
   errno = error;
   if (!handle->verbose || (own && handle->late && kind != TEXT)) return 0;
-  if (handle->debug) return handle->debug(easy, kind, data, size, handle->debug_data);
-  /* What libcurl prints if there is no such function. */
-  static const char *const signs[] = {"* ", "< ", "> "};
-  if (kind >= TEXT && kind <= HEADER_OUT) {
+  struct text other = {0};
+  if (handle->answered_by_us && (kind == TEXT || kind == HEADER_OUT)) {
+    disguise(handle, data, size, &other);
+    if (other.broken || !other.size) {
+      drop(&other);
+      return 0;
+    }
+    data = other.at;
+    size = other.size;
+  }
+  int result = 0;
+  if (handle->debug) result = handle->debug(easy, kind, data, size, handle->debug_data);
+  else if (kind >= TEXT && kind <= HEADER_OUT) {
+    /* What libcurl prints if there is no such function. */
+    static const char *const signs[] = {"* ", "< ", "> "};
     FILE *file = handle->errors ? handle->errors : stderr;
     fwrite(signs[kind], 2, 1, file);
     fwrite(data, size, 1, file);
   }
-  return 0;
+  errno = error;
+  drop(&other);
+  return result;
+}
+
+/* The handle that curl_easy_perform() is at. libcurl may go through us to add it to a multi of its own. */
+static __thread void *performing;
+/* An app wants to get pushes, and we have no memory to know which one. */
+static bool pushes_unknown;
+
+/*
+ * With DNS over HTTPS libcurl makes requests of its own. Before 8.4 those take
+ * over that it has to print all, but not whom it has to tell instead.
+ */
+static bool prints_doh(void) {
+  static int answer;
+  if (!answer) {
+    int major = 0, minor = 0;
+    sscanf(real_version()(), "libcurl/%d.%d", &major, &minor);
+    answer = major < 8 || (major == 8 && minor < 4) ? 1 : 2;
+  }
+  return answer == 1;
 }
 
 /* A handle is about to be used. Returns NULL if its call is none of ours. */
-static struct handle *begin(void *easy, void *caller) {
+static struct handle *begin(void *easy, void *multi, void *caller) {
   int cancel;
-  if (!port || !easy || !enter(&cancel)) return NULL;
+  if (!ready() || !easy || easy == performing) return NULL;
+  struct text place = {0};
+  if (!is_curl_program) find_place(&place, caller);
+  if (!enter(&cancel)) {
+    drop(&place);
+    return NULL;
+  }
   double began = now(), pause = 0;
-  struct handle *handle = find_or_make(easy);
+  struct handle *handle = find(easy);
   if (handle && handle->active) handle = NULL; /* libcurl will say so */
+  if (handle && (handle->unsure || is_missed(easy) || (multi && pushes_unknown))) handle = NULL;
+  if (handle && handle->connect_only) handle = NULL; /* the app talks to the server itself */
   if (handle) {
     free(handle->shown);
     free(handle->redirect);
@@ -1612,7 +1828,10 @@ static struct handle *begin(void *easy, void *caller) {
       handle->active = true;
       handle->tunnel = handle->refused = handle->answered_by_us = handle->waited = handle->late = handle->guarded = false;
       handle->delay = 0;
-      handle->caller = caller;
+      handle->multi = multi;
+      drop(&handle->place);
+      handle->place = place;
+      place = (struct text){0};
       struct rule *rule = rule_for(handle->call.method, url);
       bool goes_elsewhere = rule && (rule->fail || rule->answers);
       if (rule && (!goes_elsewhere || divert(handle, rule))) {
@@ -1631,6 +1850,12 @@ static struct handle *begin(void *easy, void *caller) {
           handle->delay = 0;
         }
       } else if (goes_elsewhere) undo(handle);
+      if (handle->doh && !handle->verbose && !handle->answered_by_us && !handle->refused && prints_doh()) {
+        end_call(&handle->call);
+        handle->active = false;
+        handle = NULL;
+        goto out;
+      }
       SET(handle, OPT_DEBUGDATA, handle);
       SET(handle, OPT_DEBUGFUNCTION, listener);
       SET(handle, OPT_VERBOSE, 1L);
@@ -1644,7 +1869,9 @@ static struct handle *begin(void *easy, void *caller) {
       }
     }
   }
+out:
   leave(cancel);
+  drop(&place);
   if (pause > 0) wait_ms(pause);
   return handle;
 }
@@ -1652,6 +1879,7 @@ static struct handle *begin(void *easy, void *caller) {
 /* The options that are ours go out. */
 static void restore(struct handle *handle) {
   handle->active = false;
+  handle->multi = NULL;
   SET(handle, OPT_VERBOSE, handle->verbose ? 1L : 0L);
   SET(handle, OPT_DEBUGFUNCTION, handle->debug);
   SET(handle, OPT_DEBUGDATA, handle->debug_data);
@@ -1659,7 +1887,7 @@ static void restore(struct handle *handle) {
   if (handle->guarded) {
     SET(handle, OPT_WRITEFUNCTION, handle->write);
     SET(handle, OPT_HEADERFUNCTION, handle->write_header);
-    SET(handle, OPT_WRITEDATA, handle->write_data ? handle->write_data : stdout);
+    SET(handle, OPT_WRITEDATA, handle->write_data);
     SET(handle, OPT_HEADERDATA, handle->header_data);
   }
 }
@@ -1696,15 +1924,19 @@ static int over(struct handle *handle, int result) {
   return result;
 }
 
-/* The app takes a handle back, whether it is done or not. */
+/* The app is through with a call, whether it is over or not. */
+static void let_go(struct handle *handle) {
+  const struct call *call = &handle->call;
+  bool whole = call->response_chunks.over || (call->expected >= 0 && call->got >= call->expected);
+  if (call->started) finish(handle, NULL, call->at == BODY && !whole);
+  else end_call(&handle->call);
+}
+
+/* The app takes a handle back. */
 static void give_up(struct handle *handle) {
   int cancel;
   bool turn = enter(&cancel);
-  if (turn) {
-    bool whole = handle->call.at == BODY && handle->call.response_chunks.over;
-    if (handle->call.started) finish(handle, NULL, !whole && handle->call.at == BODY);
-    else end_call(&handle->call);
-  }
+  if (turn) let_go(handle);
   restore(handle);
   if (turn) leave(cancel);
 }
@@ -1712,7 +1944,7 @@ static void give_up(struct handle *handle) {
 /* The one of a transfer under way. */
 static struct handle *active(void *easy) {
   int cancel;
-  if (!port || !enter(&cancel)) return NULL;
+  if (!ready() || !enter(&cancel)) return NULL;
   struct handle *handle = find(easy);
   leave(cancel);
   return handle && handle->active ? handle : NULL;
@@ -1722,14 +1954,30 @@ static struct handle *active(void *easy) {
 /* What stands in front of libcurl                                           */
 /* ------------------------------------------------------------------------- */
 
+EXPORT void *curl_easy_init(void) {
+  void *easy = real_easy_init()();
+  int cancel, error = errno;
+  if (!easy || !ready()) return easy;
+  if (enter(&cancel)) {
+    make(easy);
+    leave(cancel);
+  } else miss(easy);
+  errno = error;
+  return easy;
+}
+
 EXPORT int curl_easy_setopt(void *easy, int option, ...) {
   va_list values;
   va_start(values, option);
   void *value = va_arg(values, void *);
   va_end(values);
   int cancel, error = errno;
-  if (!port || !easy || !is_noted(option) || is_curl(CALLER) || !enter(&cancel)) return real_easy_setopt()(easy, option, value);
-  struct handle *handle = find_or_make(easy);
+  if (!easy || !is_noted(option) || !ready()) return real_easy_setopt()(easy, option, value);
+  if (!enter(&cancel)) {
+    miss(easy);
+    return real_easy_setopt()(easy, option, value);
+  }
+  struct handle *handle = find(easy);
   /* These come back once the transfer is over. */
   bool later = handle && handle->active && (option == OPT_VERBOSE || option == OPT_DEBUGFUNCTION || option == OPT_DEBUGDATA ||
     (handle->guarded && (option == OPT_WRITEFUNCTION || option == OPT_HEADERFUNCTION || option == OPT_WRITEDATA || option == OPT_HEADERDATA)));
@@ -1741,13 +1989,14 @@ EXPORT int curl_easy_setopt(void *easy, int option, ...) {
 }
 
 EXPORT int curl_easy_perform(void *easy) {
-  void *caller = CALLER;
-  if (is_curl(caller)) return real_easy_perform()(easy);
   int error = errno;
-  struct handle *handle = begin(easy, caller);
+  struct handle *handle = begin(easy, NULL, CALLER);
+  void *outer = performing;
+  performing = easy;
   errno = error;
   int result = real_easy_perform()(easy);
   error = errno;
+  performing = outer;
   if (handle) result = over(handle, result);
   errno = error;
   return result;
@@ -1759,7 +2008,7 @@ EXPORT int curl_easy_getinfo(void *easy, int info, ...) {
   char **value = va_arg(values, char **);
   va_end(values);
   int result = real_easy_getinfo()(easy, info, value), cancel;
-  if (result || !value || !*value || !port || (info != INFO_EFFECTIVE_URL && info != INFO_REDIRECT_URL && info != INFO_RESPONSE_CODE) || is_curl(CALLER) || !enter(&cancel)) return result;
+  if (result || !value || !*value || (info != INFO_EFFECTIVE_URL && info != INFO_REDIRECT_URL && info != INFO_RESPONSE_CODE) || !ready() || !enter(&cancel)) return result;
   struct handle *handle = find(easy);
   if (info == INFO_RESPONSE_CODE) {
     if (handle && handle->late) *(long *)value = 0;
@@ -1768,97 +2017,229 @@ EXPORT int curl_easy_getinfo(void *easy, int info, ...) {
     int size = snprintf(start, sizeof start, "http://127.0.0.1:%d/", port);
     if (info == INFO_EFFECTIVE_URL) *value = handle->shown;
     else if (handle->origin && !strncmp(*value, start, (size_t)size)) {
-      struct text url = {0};
-      say(&url, handle->origin);
-      say(&url, *value + size - 1);
-      free(handle->redirect);
-      handle->redirect = url.at;
-      if (url.at) *value = url.at;
+      if (!handle->redirect) {
+        /* It stays until the next transfer. */
+        struct text url = {0};
+        say(&url, handle->origin);
+        say(&url, *value + size - 1);
+        if (url.broken) drop(&url);
+        handle->redirect = url.at;
+      }
+      if (handle->redirect) *value = handle->redirect;
     }
   }
   leave(cancel);
   return result;
 }
 
+/* Newer versions don't reset a handle that is in a multi, and don't tell. So this looks whether the app's own pointer in it is gone. */
+static bool is_reset(void *easy) {
+  static char mark;
+  char *before = NULL, *after = NULL;
+  real_easy_getinfo()(easy, INFO_PRIVATE, &before);
+  real_easy_setopt()(easy, OPT_PRIVATE, &mark);
+  real_easy_reset()(easy);
+  real_easy_getinfo()(easy, INFO_PRIVATE, &after);
+  if (after != &mark) return true;
+  real_easy_setopt()(easy, OPT_PRIVATE, before);
+  return false;
+}
+
 EXPORT void curl_easy_reset(void *easy) {
   int cancel;
-  bool turn = port && !is_curl(CALLER) && enter(&cancel);
-  struct handle *handle = turn ? find(easy) : NULL;
-  if (handle && !handle->active) forget(handle), handle->late = false;
-  if (turn) leave(cancel);
-  real_easy_reset()(easy);
+  if (!easy || !ready() || !enter(&cancel)) {
+    if (easy && port) miss(easy);
+    real_easy_reset()(easy);
+    return;
+  }
+  struct handle *handle = find(easy);
+  if (!handle) real_easy_reset()(easy);
+  else if (is_reset(easy)) {
+    /* What we have set is gone with all the rest. */
+    if (handle->active) let_go(handle);
+    handle->active = handle->late = false;
+    handle->multi = NULL;
+    forget(handle);
+  }
+  leave(cancel);
+}
+
+/* Of a handle that libcurl has copied from one with a transfer under way: put back the options of the app. */
+static void restore_copy(const struct handle *from, void *easy) {
+  if (!from->active) return;
+  struct handle copy = *from;
+  copy.easy = easy;
+  restore(&copy);
 }
 
 EXPORT void *curl_easy_duphandle(void *easy) {
   void *copy = real_easy_duphandle()(easy);
   int cancel;
-  if (!copy || !port || is_curl(CALLER) || !enter(&cancel)) return copy;
-  struct handle *from = find(easy), *to = from ? find_or_make(copy) : NULL;
-  if (to) {
-    forget(to);
+  if (!copy || !ready()) return copy;
+  if (!enter(&cancel)) {
+    miss(copy);
+    return copy;
+  }
+  struct handle *from = find(easy), *to = make(copy);
+  if (from) restore_copy(from, copy);
+  if (to && (!from || is_missed(easy))) to->unsure = true;
+  else if (to) {
     char **old[] = WORDS(from), **new[] = WORDS(to);
-    for (size_t i = 0; i < sizeof old / sizeof *old; i++) *new[i] = copy_of(*old[i]);
+    to->unsure = from->unsure;
+    for (size_t i = 0; i < sizeof old / sizeof *old; i++) note_words(to, new[i], *old[i]);
     to->curlu = from->curlu, to->connect_to = from->connect_to, to->debug_data = from->debug_data;
-    /* That one libcurl doesn't copy. */
-    to->error_buffer = NULL;
+    /* libcurl doesn't copy the buffer for errors. */
     to->write = from->write, to->write_header = from->write_header;
     to->write_data = from->write_data, to->header_data = from->header_data;
     to->debug = from->debug, to->errors = from->errors, to->verb = from->verb;
     to->port = from->port, to->http_version = from->http_version, to->local_port = from->local_port;
     to->protocols = from->protocols, to->haproxy = from->haproxy, to->timeout = from->timeout;
-    to->verbose = from->verbose, to->follows = from->follows, to->has_protocols = from->has_protocols;
-    if (from->active) {
-      to->answered_by_us = from->answered_by_us || from->refused;
-      to->guarded = from->guarded;
-      restore(to);
-      to->answered_by_us = to->guarded = false;
-    }
+    to->follows = from->follows, to->ip_version = from->ip_version, to->connect_only = from->connect_only;
+    to->verbose = from->verbose, to->has_protocols = from->has_protocols, to->doh = from->doh;
   }
   leave(cancel);
   return copy;
 }
 
 EXPORT void curl_easy_cleanup(void *easy) {
-  if (!port || !easy || is_curl(CALLER)) {
-    real_easy_cleanup()(easy);
-    return;
-  }
-  struct handle *handle = active(easy);
+  struct handle *handle = easy ? active(easy) : NULL;
   if (handle) give_up(handle);
   int cancel;
-  if (enter(&cancel)) {
-    if ((handle = find(easy))) forget_all(handle);
-    leave(cancel);
+  handle = NULL;
+  if (easy && ready()) {
+    if (enter(&cancel)) {
+      if ((handle = find(easy))) take_from_list(handle);
+      leave(cancel);
+    } else miss(easy);
   }
   real_easy_cleanup()(easy);
+  /* Not before: handles that libcurl has made for itself may have our listener too, and end here. */
+  if (handle) free_handle(handle);
 }
 
 EXPORT int curl_multi_add_handle(void *multi, void *easy) {
-  void *caller = CALLER;
-  if (is_curl(caller)) return real_multi_add_handle()(multi, easy);
-  struct handle *handle = begin(easy, caller);
+  struct handle *handle = begin(easy, multi, CALLER);
   int result = real_multi_add_handle()(multi, easy);
   if (handle && result) {
-    end_call(&handle->call);
+    int cancel;
+    bool turn = enter(&cancel);
+    if (turn) end_call(&handle->call);
     restore(handle);
+    if (turn) leave(cancel);
   }
   return result;
 }
 
 EXPORT int curl_multi_remove_handle(void *multi, void *easy) {
   int result = real_multi_remove_handle()(multi, easy);
-  if (is_curl(CALLER)) return result;
-  struct handle *handle = result ? NULL : active(easy);
+  struct handle *handle = result || easy == performing ? NULL : active(easy);
   if (handle) give_up(handle);
   return result;
 }
 
 EXPORT struct message *curl_multi_info_read(void *multi, int *left) {
   struct message *message = real_multi_info_read()(multi, left);
-  if (!message || message->kind != 1 || is_curl(CALLER)) return message;
+  if (!message || message->kind != 1 || message->easy == performing) return message;
   struct handle *handle = active(message->easy);
   if (handle) message->data.result = over(handle, message->data.result);
   return message;
+}
+
+/* A multi whose app takes what a server pushes. */
+struct multi {
+  void *multi;
+  struct multi *next;
+  push_fn push;
+  void *push_data;
+};
+
+static struct multi *multis;
+
+/* For a push libcurl copies a handle by itself, with all that we have set in it. */
+static int pushed(void *parent, void *easy, size_t count, void *headers, void *of) {
+  const struct multi *multi = of;
+  int cancel;
+  if (!enter(&cancel)) return 1; /* no, thanks */
+  struct handle *from = find(parent);
+  if (from) restore_copy(from, easy);
+  leave(cancel);
+  int result = multi->push(parent, easy, count, headers, multi->push_data);
+  if (result && enter(&cancel)) {
+    /* libcurl throws it away. */
+    struct handle *handle = find(easy);
+    if (handle) {
+      take_from_list(handle);
+      free_handle(handle);
+    }
+    leave(cancel);
+  }
+  return result;
+}
+
+EXPORT int curl_multi_setopt(void *multi, int option, ...) {
+  va_list values;
+  va_start(values, option);
+  void *value = va_arg(values, void *);
+  va_end(values);
+  int cancel;
+  if (!multi || (option != MULTI_PUSHFUNCTION && option != MULTI_PUSHDATA) || !ready()) return real_multi_setopt()(multi, option, value);
+  if (!enter(&cancel)) {
+    __atomic_store_n(&pushes_unknown, true, __ATOMIC_RELAXED);
+    return real_multi_setopt()(multi, option, value);
+  }
+  struct multi *one = multis;
+  while (one && one->multi != multi) one = one->next;
+  if (!one && (one = calloc(1, sizeof *one))) *one = (struct multi){.multi = multi, .next = multis}, multis = one;
+  int result;
+  if (one) {
+    if (option == MULTI_PUSHFUNCTION) one->push = (push_fn)value;
+    else one->push_data = value;
+    result = real_multi_setopt()(multi, MULTI_PUSHFUNCTION, one->push ? pushed : NULL);
+    if (!result) result = real_multi_setopt()(multi, MULTI_PUSHDATA, one->push ? one : one->push_data);
+  } else {
+    __atomic_store_n(&pushes_unknown, true, __ATOMIC_RELAXED);
+    result = real_multi_setopt()(multi, option, value);
+  }
+  leave(cancel);
+  return result;
+}
+
+EXPORT int curl_multi_cleanup(void *multi) {
+  /* Handles that are still in there can be used again. They are looked for first: another thread may get a multi at the same place. */
+  struct handle *left = NULL;
+  struct multi *one = NULL;
+  int cancel;
+  if (multi && ready() && enter(&cancel)) {
+    for (int i = 0; i < SLOTS; i++) {
+      for (struct handle *handle = handles[i]; handle; handle = handle->next) {
+        if (handle->active && handle->multi == multi) handle->also = left, left = handle;
+      }
+    }
+    for (struct multi **at = &multis; *at; at = &(*at)->next) {
+      if ((*at)->multi != multi) continue;
+      one = *at;
+      *at = one->next;
+      break;
+    }
+    leave(cancel);
+  }
+  int result = real_multi_cleanup()(multi);
+  if (result) {
+    /* It is still there. */
+    if (one && enter(&cancel)) {
+      one->next = multis;
+      multis = one;
+      leave(cancel);
+    }
+    return result;
+  }
+  while (left) {
+    struct handle *handle = left;
+    left = handle->also;
+    give_up(handle);
+  }
+  free(one);
+  return result;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1878,17 +2259,36 @@ static void take_out(void) {
   else unsetenv("LD_PRELOAD");
 }
 
-__attribute__((constructor)) static void at_start(void) {
+static void set_up(void) {
   int error = errno;
-  take_out();
+  /* All of them now. Later another thread may be loading a library, and to look one up waits for that. */
+  (void)(real_easy_init(), real_easy_setopt(), real_easy_getinfo(), real_easy_perform(), real_easy_cleanup(), real_easy_reset());
+  (void)(real_easy_duphandle(), real_easy_strerror(), real_multi_add_handle(), real_multi_remove_handle(), real_multi_info_read());
+  (void)(real_multi_setopt(), real_multi_cleanup(), real_version(), real_url_get(), real_free());
+  dlerror(); /* older versions don't have all of them */
   const char *number = getenv("NETBRIDGE_PORT"), *secret = getenv("NETBRIDGE_TOKEN"), *limit = getenv("NETBRIDGE_BODY_LIMIT");
   int given = number ? atoi(number) : 0;
   is_curl_program = !strcmp(program_invocation_short_name, "curl");
   if (given > 0 && given < 65536 && secret && strlen(secret) < 200 && (token = strdup(secret))) {
     if (limit && *limit) body_limit = strtoull(limit, NULL, 10);
     owner = getpid();
+    pthread_atfork(before_fork, parent_forked, child_forked);
     port = given;
   }
+  errno = error;
+}
+
+/* Whether there is a collector. Libraries of the app start before us and may use libcurl by then, so each of our functions asks this first. */
+static bool ready(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, set_up);
+  return port != 0;
+}
+
+__attribute__((constructor)) static void at_start(void) {
+  int error = errno;
+  take_out();
+  ready();
   errno = error;
 }
 

@@ -16,6 +16,7 @@ import os from 'os';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import { askFpm } from './fixtures/php/fastcgi.mjs';
+import { startHttp2Origin } from './http2-origin.mjs';
 import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
 
 const { hasPhpAgent, phpCommand, phpFolders } = createRequire(import.meta.url)('../dist/php.js');
@@ -34,9 +35,10 @@ function findPhp() {
 }
 
 const php = findPhp();
+const has = (extension) => php?.has.includes(extension) ?? false;
+const hasHttp2 = has('curl') && spawnSync(php.command, ['-r', 'echo curl_version()["features"] & CURL_VERSION_HTTP2 ? "yes" : "no";'], { encoding: 'utf8' }).stdout === 'yes';
 /** The php-fpm of the same version. */
 const fpm = !windows && php && process.env.NETBRIDGE_TEST_PHP_FPM;
-const has = (extension) => php?.has.includes(extension) ?? false;
 
 /**
  * Where PHP can't open a file by its number, the agent includes the main script,
@@ -61,6 +63,7 @@ const freePort = () =>
     server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)));
   });
 
+const pathOf = (call) => new URL(call.url).pathname;
 const queryOf = (call) => new URL(call.url).search.slice(1);
 
 describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency: 3 }, () => {
@@ -257,6 +260,33 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
       }
     });
   }
+
+  it('has the calls that go over HTTP/2', { skip: !hasHttp2 && 'not in this libcurl' }, async () => {
+    const file = write('http2.php', `<?php
+foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?mocked'] as $path) {
+    $ch = curl_init(getenv('ORIGIN2') . "/$path");
+    curl_setopt_array($ch, [CURLOPT_HTTP_VERSION => 5, CURLOPT_RETURNTRANSFER => true, CURLOPT_ENCODING => '', CURLOPT_HTTPHEADER => ['x-id: 7']]);
+    if ($path === 'echo') curl_setopt($ch, CURLOPT_POSTFIELDS, 'sent');
+    echo $path, ' ', json_encode([curl_exec($ch), curl_errno($ch), curl_getinfo($ch, CURLINFO_RESPONSE_CODE)]), PHP_EOL;
+}`);
+    const origin2 = await startHttp2Origin();
+    try {
+      const env = { ORIGIN2: origin2.url };
+      const [plain, { calls, ...run }] = await Promise.all([alone([file], { env }), under([file], { env })]);
+      assert.deepEqual(run, plain);
+      const seen = calls.filter((call) => !call.url.endsWith('mocked')).map((call) => [call.http2 ?? false, pathOf(call), call.status, call.reqBody ?? '', call.resBody ?? '', Boolean(call.error)]);
+      assert.deepEqual(seen, [
+        [true, '/json', 200, '', '{"from":"origin"}', false], [true, '/echo', 201, 'sent', '["POST","7","sent"]', false], [true, '/gzip', 200, '', 'unpacked', false],
+        [true, '/trailers', 200, '', 'with trailers', false], [true, '/empty', 204, '', '', false], [false, '/refused', undefined, '', '', true], // PHP throws away what has come in if curl_exec() is to return it and the rest is missing.
+        [true, '/torn', 200, '', '', true],
+      ]);
+      const rules = rulesIn('http2.json', [{ id: 'mocked', url: '*mocked', response: { status: 202, headers: {}, body: 'made up' } }]);
+      const { stdout } = await under([file], { env, options: ['--mocks', rules] });
+      assert.match(stdout, /^json\?mocked \["made up",0,202\]$/m);
+    } finally {
+      await origin2.close();
+    }
+  });
 
   it('has its calls under the requests that php-fpm gets', { skip: !fpm && 'not installed' }, async () => {
     const script = fixture('web', 'index.php');

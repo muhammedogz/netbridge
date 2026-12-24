@@ -132,7 +132,7 @@ A request that a gRPC server of the app got is one with `"source":"inbound"` and
 
 ## Mock rules
 
-The README describes [the fields of a rule](../README.md#mocking-backends). In the list each rule also has an `id`, `enabled`, and a `method` in upper case that is empty for any. The first enabled rule that matches applies. `mockMatches()` in [src/protocol.ts](../src/protocol.ts) says how to compare.
+[Mocking backends](mocks.md) describes the fields of a rule. In the list each rule also has an `id`, `enabled`, and a `method` in upper case that is empty for any. The first enabled rule that matches applies. `mockMatches()` in [src/protocol.ts](../src/protocol.ts) says how to compare.
 
 - `delayMs`: hold back the answer for this long. On its own it lets the call go out at once. A timeout that the app has set still applies.
 - `fail`: fail with the error of a refused connection, with this text in it.
@@ -142,7 +142,7 @@ What the app sees, such as the url of the response, is still that of the real ba
 
 ## Calls to netbridge itself
 
-An app can read the list of its calls or change the mock rules through [the HTTP API](../README.md#for-ai-agents). An agent neither tells of such calls nor applies a rule to them. They are the ones to `127.0.0.1` or `localhost` with the collector's port.
+An app can read the list of its calls or change the mock rules through [the HTTP API](ai-agents.md). An agent neither tells of such calls nor applies a rule to them. They are the ones to `127.0.0.1` or `localhost` with the collector's port.
 
 ## Tests
 

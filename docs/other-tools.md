@@ -1,10 +1,22 @@
-# What other tools show of a Node app
+# How it compares to other tools
 
-The README has [a line for each alternative](../README.md#why-not-). This page has the details for two of them: [node-network-devtools](https://github.com/GrinZero/node-network-devtools), and Node's own flag `--experimental-network-inspection`. Both show an app's calls in Chrome's Network panel.
+| Alternative | The catch |
+|---|---|
+| Browser DevTools | Shows what the browser sends. Server-side traffic never touches the browser. |
+| [Next.js Request Insights](https://nextjs.org/docs/app/guides/request-insights) | Next.js 16.5 and later, experimental. It lists the `fetch` calls of each request with url, cache status and duration. It has no headers or bodies, hides query strings, and leaves out axios and other `http` clients. |
+| Node `--experimental-network-inspection` | Shows the calls of one process in Chrome, through `chrome://inspect`. Node refuses the flag in `NODE_OPTIONS`, so you can't add it to `npm run dev` or `next dev`, only to a `node` command, which for Next.js is [a long one](#with-nextjs). For a child process or the workers of a cluster you add ports in Chrome by hand. There are no request bodies. Response bodies arrive still compressed, or empty for `fetch` on Node 22. The list doesn't say which request of your server led to a call. |
+| [node-network-devtools](https://github.com/GrinZero/node-network-devtools) | Shows the calls of a Node app in Chrome's Network panel, with HAR export and replay. `nnd dev` takes a file (`src/app.js`), not any command, and opens a tab for each process. It has no request bodies and misses the calls of worker threads and of `spawn('node')`. The other way is to call `register()` in the code of each process. With that, on Next.js 15 and 16, the `fetch` calls disappear from the panel once you save a file. The list is flat, without the page render or route behind each call. |
+| OpenTelemetry | Spans carry metadata, never bodies. You have to set up instrumentation and run a local trace backend. |
+| HTTP Toolkit / mitmproxy / Charles / Proxyman | You install an app and trust its CA certificate, or set `NODE_TLS_REJECT_UNAUTHORIZED=0`. Node ignores `HTTP_PROXY` unless you also set `NODE_USE_ENV_PROXY=1` (HTTP Toolkit sets Node up for you). A proxy can't tell which page render a call was made for. |
+| `console.log` | You always forget one, and it's gone on the next request. |
+
+## What other tools show of a Node app
+
+This part looks closer at two of them: [node-network-devtools](https://github.com/GrinZero/node-network-devtools), and Node's own flag `--experimental-network-inspection`. Both show an app's calls in Chrome's Network panel.
 
 Everything here was tried on 23 and 24 December 2026 with Chrome 159 on Linux (WSL2). The plain Node apps ran on Node 24.24.0, the Next.js app on 14.2.35, 15.5.31 and 16.5.3. This page is in netbridge's repo, so don't take its word for it: [the steps](#try-it-yourself) are short.
 
-## Which processes they see
+### Which processes they see
 
 `npm run dev` is rarely one process. A watcher restarts the server, a framework runs it in a child, and jobs run in worker threads or in scripts of their own.
 
@@ -28,7 +40,7 @@ Node's flag and node-network-devtools 2.0.0 show one process at a time, so you g
 
 The server made the two calls under `/orders/7`. The three below come from a child started with `fork()`, one started with `spawn('node')`, and a worker thread. They stand on their own, because netbridge can only say which request led to a call if the process that received the request also made the call.
 
-## What you can read about a call
+### What you can read about a call
 
 The backend compressed its responses with gzip, as most do.
 
@@ -45,7 +57,7 @@ A compressed body looks like this. It's a call through axios in node-network-dev
 
 ![The Response tab of page-axios-get shows one line of unreadable characters](other-tools/register-axios-response.png)
 
-## Next.js
+### Next.js
 
 The test app has a page that calls its backend three times, twice with `fetch` and once with axios, and an API route that calls it once with `fetch`. A tool that misses nothing shows 4 calls. The first number is right after `next dev` started. The second is the same visit after `app/page.js` was saved.
 
@@ -64,7 +76,7 @@ The line of code gets lost more often here, because Next.js compiles your files 
 | `fetch` | in your file on Next.js 14. Mostly files of Node and Next.js on 15, only those on 16 | only files of Next.js | in the compiled file on 14 and 15, none on 16 | in your file |
 | axios | in your file | in your file on 15, in the compiled file on 16 | in the compiled file | in your file |
 
-### Calls that disappear when you save a file
+#### Calls that disappear when you save a file
 
 If you tried `register()` with Next.js 15 or 16 and calls were missing, this is probably why. Right after the start, the list is complete:
 
@@ -99,7 +111,7 @@ That was tried with 2.0.0 on Next.js 15 and 16, and with 1.0.30 on 16. Keep the 
 
 netbridge doesn't have the problem because it also loads before Next.js. The `fetch` that Next.js puts back is netbridge's.
 
-## node-network-devtools 2.0.0
+### node-network-devtools 2.0.0
 
 `nnd dev` needs no change in your code. You give it a file, not a command:
 
@@ -131,7 +143,7 @@ Its README asks for Node 24.7 or later for all this. On Node 22.24.0, `nnd dev` 
 
 If Chrome answers a pasted `devtools://` address with `ERR_INVALID_URL`, open DevTools once with F12 and paste it again. Chrome 127, 132 and 159 all refuse such an address until DevTools has been used once since the browser started.
 
-## node-network-devtools 1.x
+### node-network-devtools 1.x
 
 Most downloads are still 1.x. In the week before this was written, npm counted 8,180 of 1.0.29 and 1.0.30, and 752 of 2.0.0. 1.x has only `register()`.
 
@@ -157,7 +169,7 @@ devtools://devtools/bundled/inspector.html?ws=127.0.0.1:5271
 
 Most of that window is an empty page preview, and the Network tab hides behind `»`. "Toggle screencast" at the top left closes the preview.
 
-## Node's `--experimental-network-inspection`
+### Node's `--experimental-network-inspection`
 
 This is Node's own way to fill the Network panel, with nothing to install:
 
@@ -180,7 +192,7 @@ What else you may need:
 
 On Node 24.24.0 and 26.15.1, take care with HTTP/2. If the app reads a response with `setEncoding()` while DevTools is connected, it stops answering, and ends with `Missing dataLength in event` once you close the window. 22.24.0 doesn't have this bug.
 
-### With Next.js
+#### With Next.js
 
 `next dev` can't take the flag, so you start Next.js through `node`. With Next.js 16.1 and later:
 
@@ -200,7 +212,7 @@ NODE_OPTIONS=--inspect node --experimental-network-inspection node_modules/next/
 
 Next.js runs its server in a second process, and that one gets port 9230. Chrome doesn't look there by default, so add `localhost:9230` under "Configure..." first. `node --inspect --experimental-network-inspection ...` doesn't work with these versions. Both processes want port 9229, and the server is the one that doesn't get it.
 
-## netbridge
+### netbridge
 
 You give it a command, whatever it starts:
 
@@ -212,9 +224,9 @@ This is the Next.js app from above after the same save, started with `npx netbri
 
 ![netbridge lists the page with its three calls and the API route with its one. The open call shows the lines lib/user.js:2 and app/page.js:5 and the JSON it got back](other-tools/netbridge.png)
 
-## Try it yourself
+### Try it yourself
 
-### Plain Node
+#### Plain Node
 
 Two files. The server makes one call itself and starts three jobs that make one each:
 
@@ -249,7 +261,7 @@ Start it one way after the other, and open `http://localhost:3000` each time:
 | `npx -p node-network-devtools@2 nnd dev --open app.mjs` | `server` in one tab, `fork` in another |
 | `npx netbridge -- node app.mjs` | `server`, `fork`, `spawn` and `worker` |
 
-### `register()` with Next.js
+#### `register()` with Next.js
 
 Add node-network-devtools to a Next.js 15 or 16 app that calls `fetch` on the server, and create this file next to `package.json`:
 
@@ -269,7 +281,7 @@ export async function register() {
 
 Next.js 14 reads `instrumentation.js` only with `experimental: { instrumentationHook: true }` in `next.config.js`.
 
-## Not tried
+### Not tried
 
 - Chrome on Windows and macOS.
 - Bun and Deno.

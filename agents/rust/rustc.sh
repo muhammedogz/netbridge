@@ -32,7 +32,7 @@ if [ $# = 2 ] && [ "$2" = -vV ]; then
 fi
 
 case $nb_name in
-  hyper | hyper_util | tokio | reqwest | tonic | ureq) ;;
+  actix_http | hyper | hyper_util | tokio | reqwest | tonic | ureq) ;;
   *) nb_exec "$@" ;;
 esac
 [ "$NETBRIDGE_NODE" ] || nb_exec "$@"

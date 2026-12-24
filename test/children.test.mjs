@@ -164,6 +164,21 @@ describe('JAVA_TOOL_OPTIONS in the script of a shell', () => {
   });
 });
 
+describe('RUSTC_WRAPPER in the script of a shell', () => {
+  const OURS = '/nb/dist/agents/rust/rustc-0a1b2c.sh';
+  const inSh = (script, front = OURS) => keepInScript(script, { name: 'RUSTC_WRAPPER', front, other: 'NETBRIDGE_RUSTC_WRAPPER' }, 'sh');
+
+  it('is ours, which calls the one that the script wants', () => {
+    assert.equal(inSh('RUSTC_WRAPPER=sccache cargo run'), `RUSTC_WRAPPER='${OURS}' NETBRIDGE_RUSTC_WRAPPER=sccache cargo run`);
+    assert.equal(inSh('cd api && RUSTC_WRAPPER="/my bin/sccache" cargo test'), `cd api && RUSTC_WRAPPER='${OURS}' NETBRIDGE_RUSTC_WRAPPER="/my bin/sccache" cargo test`);
+    assert.equal(inSh('RUSTC_WRAPPER=a cargo run', "/it's/x.sh"), `RUSTC_WRAPPER='/it'\\''s/x.sh' NETBRIDGE_RUSTC_WRAPPER=a cargo run`);
+  });
+
+  it('stays as it is without a value, or with one that has ours in it', () => {
+    for (const script of ['RUSTC_WRAPPER= cargo run', 'RUSTC_WRAPPER="$RUSTC_WRAPPER" cargo run', inSh('RUSTC_WRAPPER=sccache cargo run')]) assert.equal(inSh(script), script);
+  });
+});
+
 describe('the script in front of node and bun', { skip: windows && 'not there on Windows' }, () => {
   const real = path.dirname(process.execPath);
   let dir;
@@ -322,7 +337,7 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS|RUSTC_WRAPPER)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

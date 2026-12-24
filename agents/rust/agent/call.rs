@@ -21,8 +21,9 @@ const COUNT_EVERY: f64 = 100.0;
 
 fn new_id() -> Arc<str> {
     static COUNTER: AtomicU64 = AtomicU64::new(1);
-    // A forked process has the counter of its parent, but not its number.
-    format!("{}-{:x}-{}", std::process::id(), clock() as u64, COUNTER.fetch_add(1, Ordering::Relaxed)).into()
+    // A forked process has the counter of its parent, but not its number. And ureq has a counter of its own.
+    let which = &COUNTER as *const AtomicU64 as usize as u16;
+    format!("{}-{:x}-{:x}-{}", std::process::id(), clock() as u64, which, COUNTER.fetch_add(1, Ordering::Relaxed)).into()
 }
 
 /// Which sides of a gRPC call are a stream of messages.

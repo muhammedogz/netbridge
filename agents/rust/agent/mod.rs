@@ -1,5 +1,5 @@
 //! The part of netbridge that runs inside a Rust app. It becomes a module of
-//! tokio, as all that is patched but ureq depends on that one. A crate of its own
+//! tokio, as all that is patched but ureq depends on that one. ureq gets another. A crate of its own
 //! wouldn't do: cargo doesn't tell rustc and rustdoc where to look for it.
 //!
 //! - The app must not notice. So nothing in here may panic: with `panic = "abort"`

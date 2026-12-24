@@ -8,7 +8,7 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { moduleOf, patchCrate } from './rust-patches';
+import { addedTo, patchCrate } from './rust-patches';
 
 function debug(message: string): void {
   if (process.env.NETBRIDGE_DEBUG) console.error(`[netbridge] ${message}`);
@@ -38,8 +38,8 @@ function isInstall(): boolean {
  */
 const LONG_AGO = new Date('2001-01-01');
 
-/** A copy of the crate with the changes in it, and with a module of ours. What doesn't change is a link, except in `src`. */
-function copy(root: string, to: string, changed: Map<string, string>, module: ReturnType<typeof moduleOf>): void {
+/** A copy of the crate with the changes in it, and with modules of ours. What doesn't change is a link, except in `src`. */
+function copy(root: string, to: string, changed: Map<string, string>, added: Record<string, string[]>): void {
   fs.rmSync(to, { recursive: true, force: true });
   fs.mkdirSync(to, { recursive: true });
   for (const name of fs.readdirSync(root)) {
@@ -51,10 +51,11 @@ function copy(root: string, to: string, changed: Map<string, string>, module: Re
     fs.writeFileSync(path.join(to, file), text);
     fs.utimesSync(path.join(to, file), LONG_AGO, LONG_AGO);
   }
-  if (!module) return;
-  const added = path.join(to, 'src', module.name);
-  for (const from of module.from) fs.cpSync(path.join(__dirname, 'agents', 'rust', from), added, { recursive: true });
-  for (const name of fs.readdirSync(added)) fs.utimesSync(path.join(added, name), LONG_AGO, LONG_AGO);
+  for (const [name, sources] of Object.entries(added)) {
+    const module = path.join(to, 'src', name);
+    for (const from of sources) fs.cpSync(path.join(__dirname, 'agents', 'rust', from), module, { recursive: true });
+    for (const file of fs.readdirSync(module)) fs.utimesSync(path.join(module, file), LONG_AGO, LONG_AGO);
+  }
 }
 
 function prepare(args: string[]): string[] | undefined {
@@ -78,7 +79,7 @@ function prepare(args: string[]): string[] | undefined {
   // One for each way that cargo compiles it, as two of them may be under way.
   const extra = valuesOf(args, '-C').find((value) => value.startsWith('extra-filename='))?.slice('extra-filename='.length) ?? '';
   const folder = path.join(path.resolve(out), `netbridge-${name}-${version}${extra}`);
-  copy(root, folder, changed, moduleOf(name, version));
+  copy(root, folder, changed, addedTo(name, version));
   const lines = [source, path.join(folder, path.relative(root, path.resolve(source))), `--remap-path-prefix=${folder}=${root}`, path.join(folder, 'rustc.json')];
   return lines.some((line) => /[\r\n]/.test(line)) ? undefined : lines;
 }

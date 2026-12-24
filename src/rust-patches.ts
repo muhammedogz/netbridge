@@ -19,8 +19,8 @@ export interface Patch {
   /** What to change in each file. A file may be missing if `optional` names it. */
   files: Record<string, Edit[]>;
   optional?: string[];
-  /** What is added to the crate: a module, and the folders of agents/rust that it is made from. */
-  module: { name: string; from: string[] } | undefined;
+  /** What is added to the crate's `src`: folders, each with what is in some of agents/rust. */
+  added?: Record<string, string[]>;
 }
 
 const NB = 'crate::__netbridge';
@@ -104,7 +104,7 @@ const HYPER_H2_SERVER: Edit[] = [
 
 const HYPER_1: Patch = {
   versions: /^1\./,
-  module: { name: '__netbridge', from: ['patches/hyper', 'patches/hyper1'] },
+  added: { __netbridge: ['patches/hyper', 'patches/hyper1'] },
   files: {
     'src/lib.rs': [{ find: /^pub mod body;/m, to: '$& #[doc(hidden)] pub mod __netbridge;' }],
     // What an app reads of a response, or gets from a mock rule.
@@ -144,7 +144,7 @@ const HYPER_1: Patch = {
 
 const HYPER_0: Patch = {
   versions: /^0\.14\./,
-  module: { name: '__netbridge', from: ['patches/hyper', 'patches/hyper0'] },
+  added: { __netbridge: ['patches/hyper', 'patches/hyper0'] },
   files: {
     'src/lib.rs': [{ find: /^pub mod body;/m, to: '$& #[doc(hidden)] pub mod __netbridge;' }],
     'src/body/body.rs': [
@@ -201,7 +201,6 @@ const HYPER_0: Patch = {
 /** The client that reqwest and most others are built on. It knows the whole url, and why a connection failed. */
 const HYPER_UTIL: Patch = {
   versions: /^0\.1\./,
-  module: undefined,
   files: {
     'src/client/legacy/client.rs': [
       {
@@ -216,7 +215,7 @@ const HYPER_UTIL: Patch = {
 const TOKIO: Patch = {
   versions: /^1\./,
   // The agent itself is in here, as hyper has tokio at hand, and the others have hyper.
-  module: { name: '__netbridge_agent', from: ['agent'] },
+  added: { __netbridge_agent: ['agent'] },
   files: {
     'src/lib.rs': [{ find: /^mod loom;/m, to: '$& #[doc(hidden)] pub mod __netbridge_agent;' }],
     'src/task/spawn.rs': [{ find: /crate::util::trace::task\(future,/, to: 'crate::util::trace::task(crate::__netbridge_agent::carry(future),' }],
@@ -236,7 +235,6 @@ const TOKIO: Patch = {
 /** The blocking client has a thread that makes its calls. */
 const REQWEST: Patch = {
   versions: /^0\.1[1-9]\./,
-  module: undefined,
   files: {
     'src/blocking/client.rs': [
       { find: /<\(async_impl::Request, OneshotResponse\)>/g, to: '<(async_impl::Request, OneshotResponse, Option<hyper::__netbridge::netbridge_agent::Carried>)>', times: 2 },
@@ -261,7 +259,6 @@ const ADD_ORIGIN: Edit[] = [
 /** A gRPC call is sent by a task that looks after the connection. Here is where the app makes it. */
 const TONIC: Patch = {
   versions: /^0\.(?:9|1\d)\./,
-  module: undefined,
   files: {
     'src/client/grpc.rs': [
       {
@@ -283,13 +280,75 @@ const TONIC: Patch = {
   optional: ['src/transport/service/add_origin.rs', 'src/transport/channel/service/add_origin.rs'],
 };
 
+/** This one sends and reads all by itself, on the thread of the app. */
+const UREQ_3: Patch = {
+  versions: /^3\./,
+  added: { __netbridge: ['patches/ureq3'], '__netbridge/agent': ['agent'] },
+  files: {
+    // Only ours has any: it has to be told when the process ends.
+    'src/lib.rs': [
+      { find: /^#!\[forbid\(unsafe_code\)\]/m, to: '' },
+      { find: /^mod agent;/m, to: '$& mod __netbridge;' },
+    ],
+    'src/pool.rs': [
+      { find: /if let Some\(conn\) = pool\.get\(&key, max_idle_age, details\.now\) \{/, to: `if let (false, Some(conn)) = (${NB}::is_diverted(), pool.get(&key, max_idle_age, details.now)) {` },
+      { find: /-> Result<Box<dyn Transport>, Error> \{/, to: `$& if let Some(transport) = ${NB}::connect(&details.timeout) { return transport; }` },
+    ],
+    'src/run.rs': [
+      {
+        find: /match call_run\(([\s\S]*?)\n {8}\)\? \{/,
+        to: `match { let nb = ${NB}::start(call.method().as_str(), call.uri(), call.headers()); let result = call_run($1 &nb,\n        ); ${NB}::done(nb, result) }? {`,
+      },
+      { find: /timings: &mut CallTimings,(\s+)\) -> Result<CallResult, Error> \{/, to: `timings: &mut CallTimings, nb: &Option<${NB}::Sent>,$1) -> Result<CallResult, Error> {` },
+      { find: /let mut connection = connect\((.*?)\)\?;(\s+)let mut call = call\.proceed\(\);/, to: `let mut connection = { let _diverted = ${NB}::divert(nb); connect($1)? };$2let mut call = call.proceed(); ${NB}::headers(nb, || call.headers_map());` },
+      { find: /if (is_no_proxy \|\| |)!is_proxy \|\| is_proxy_local_resolve \{/, to: `if ${NB}::is_diverted() { agent.resolver.empty() } else $&` },
+      { find: /=> send_body\(call, body, &mut connection, timings\)\?/, to: '=> send_body(call, body, &mut connection, timings, nb)?', times: 2 },
+      { find: /timings: &mut CallTimings,(\s+)\) -> Result<Call<RecvResponse>, Error> \{/, to: `timings: &mut CallTimings, nb: &Option<${NB}::Sent>,$1) -> Result<Call<RecvResponse>, Error> {` },
+      { find: /let output_used = body\.read\(output\)\?;/, to: `$& ${NB}::body(nb, &output[..output_used]);` },
+      { find: /let n = body\.read\(tmp\)\?;/, to: `$& ${NB}::body(nb, &tmp[..n]);` },
+      { find: /let is_following_redirects = redirect_count < config\.max_redirects\(\);/, to: `$& ${NB}::hold(nb, || timings.next_timeout(Timeout::RecvResponse))?;` },
+      { find: /debug!\("\{:\?\}", DebugResponse\(&response\)\);/, to: `$& ${NB}::response(nb, &response);` },
+      { find: /connection: Some\(connection\),/, to: `$& nb: ${NB}::tee(nb),` },
+      { find: /pub\(crate\) struct BodyHandler \{/, to: `$& nb: Option<${NB}::Tee>,` },
+      {
+        find: /fn do_read\(&mut self, buf: &mut \[u8\]\) -> Result<usize, Error> \{/,
+        to:
+          `fn do_read(&mut self, buf: &mut [u8]) -> Result<usize, Error> { let result = self.nb_do_read(buf); if self.nb.is_some() { ` +
+          `let is_end = self.call.as_ref().map_or(true, |call| !matches!(call.body_mode(), BodyMode::CloseDelimited) && call.can_proceed()); ${NB}::read(&mut self.nb, &result, buf, is_end); } result } ` +
+          `fn nb_do_read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {`,
+      },
+    ],
+  },
+};
+
+/** The server of Actix Web. Its client, awc, is not covered. */
+const ACTIX: Patch = {
+  versions: /^3\./,
+  added: { __netbridge: ['patches/actix'] },
+  files: {
+    'src/lib.rs': [{ find: /^mod builder;/m, to: '$& mod __netbridge;' }],
+    'src/h1/dispatcher.rs': [
+      { find: /ServiceCall \{ #\[pin\] fut: S::Future \}/, to: `ServiceCall { #[pin] fut: ${NB}::Served<S::Future> }` },
+      { find: /let fut = this\.flow\.service\.call\(req\);/, to: `let fut = ${NB}::serve(req, |req| this.flow.service.call(req));`, times: 'some' },
+      { find: /StateProj::ServiceCall \{ fut \} => \{/, to: '$& let nb = fut.call();', times: 2 },
+      { find: /let \(res, body\) = res\.into\(\)\.replace_body\(\(\)\);/, to: `let (res, body) = ${NB}::replied(&nb, res.into()).replace_body(());`, times: 2 },
+    ],
+    'src/h2/dispatcher.rs': [
+      { find: /let fut = this\.flow\.service\.call\(req\);/, to: `let fut = ${NB}::serve(req, |req| this.flow.service.call(req)); let nb = fut.call();` },
+      { find: /Ok\(res\) => handle_response\(res\.into\(\),/, to: `Ok(res) => handle_response(${NB}::replied(&nb, res.into()),` },
+    ],
+  },
+};
+
 /** By the name of the package. */
 export const PATCHES: Record<string, Patch[]> = {
+  'actix-http': [ACTIX],
   hyper: [HYPER_1, HYPER_0],
   'hyper-util': [HYPER_UTIL],
   tokio: [TOKIO],
   reqwest: [REQWEST],
   tonic: [TONIC],
+  ureq: [UREQ_3],
 };
 
 /** The files that change, with their new text. None if the crate isn't as expected. */
@@ -316,4 +375,4 @@ export function patchCrate(name: string, version: string, read: (file: string) =
   return changed;
 }
 
-export const moduleOf = (name: string, version: string) => PATCHES[name]?.find(({ versions }) => versions.test(version))?.module;
+export const addedTo = (name: string, version: string) => PATCHES[name]?.find(({ versions }) => versions.test(version))?.added ?? {};

@@ -204,6 +204,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     const [plain, { calls, ...run }] = await Promise.all([alone(['Cases', ...names], { app }), under(['Cases', ...names], { app })]);
     // What they end with depends on where they were in that moment.
     for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
+    // Tomcat goes another way to its handler if the next request is there already.
+    for (const one of [plain, run]) one.stderr = one.stderr.replace(/^\tat org\.apache\.coyote\.AbstractProcessorLight\..*\n/gm, '');
     assert.deepEqual(run, plain);
     assert.equal(plain.ended, 'exit code 0');
     return { calls, seen: Object.fromEntries(plain.stdout.trim().split('\n').map((line) => [line.split(' ')[0], line.slice(line.indexOf(' ') + 1)])) };

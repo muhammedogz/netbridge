@@ -3,20 +3,20 @@
 Start your dev server with netbridge, and the HTTP calls that your app makes on the phone or in an emulator show up in the list.
 
 ```bash
-netbridge -- npx expo start
-netbridge -- npx react-native start
-netbridge -- npm start
+npx netbridge expo start
+npx netbridge react-native start
+npx netbridge
 ```
 
 This works from React Native 0.76 and Expo SDK 52 on. You don't add a package or change a file of your project. If the app is already open, reload it once. You see each call with its headers, bodies, timing and the line of your code it came from. [Mock rules](mocks.md) apply to the calls on the phone too, also when you change them while the app runs.
 
 | Your setup | Command |
 | --- | --- |
-| Expo, with or without Expo Router | `netbridge -- npx expo start` |
+| Expo, with or without Expo Router | `npx netbridge expo start` |
 | Expo Router with API routes | the same: the calls that a route makes are under the request from the phone |
-| Expo with a development build | `netbridge -- npx expo start --dev-client` |
-| React Native without Expo | `netbridge -- npx react-native start` |
-| A backend of your own | `netbridge -- <the command that starts it>` |
+| Expo with a development build | `npx netbridge expo start --dev-client` |
+| React Native without Expo | `npx netbridge react-native start` |
+| A backend of your own | `npx netbridge <the command that starts it>` |
 
 netbridge captures calls made with `fetch`, `XMLHttpRequest`, `expo/fetch` and axios. TanStack Query, Apollo Client and most other libraries use one of these, so you see their calls as well.
 
@@ -25,9 +25,9 @@ netbridge captures calls made with `fetch`, `XMLHttpRequest`, `expo/fetch` and a
 netbridge can also run the server that your app talks to:
 
 ```bash
-netbridge -- npm run dev
-netbridge -- bin/rails server -b 0.0.0.0
-netbridge -- python manage.py runserver 0.0.0.0:8000
+npx netbridge npm run dev
+npx netbridge bin/rails server -b 0.0.0.0
+npx netbridge python manage.py runserver 0.0.0.0:8000
 ```
 
 Each request from the phone is in the list, with the calls that the server made for it under it. This works for every language that netbridge supports, and for release builds of the app too.

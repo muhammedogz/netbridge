@@ -22,6 +22,10 @@ def new_id():
     return '%d-%s-%d' % (os.getpid(), _RANDOM, next(_counter))
 
 
+def base64(data):
+    return b2a_base64(data, newline=False).decode('ascii')
+
+
 def text(value):
     return value.decode('latin-1') if isinstance(value, (bytes, bytearray)) else str(value)
 
@@ -37,14 +41,15 @@ class Call(object):
     the first, which is when the object is made, may raise an error.
     """
 
-    def __init__(self, method, url, headers=(), rule=None, stack=None, source=None):
+    def __init__(self, method, url, headers=(), rule=None, stack=None, source=None, **more):
         self.id = new_id()
         self.clock = link.Clock()
         self.over = False
         #: What the app was already dealing with is not why this call fails.
         self.earlier = id(sys.exc_info()[1])
+        #: For each side, the bytes that may still be passed on, and those that are only counted but not told yet.
         self.room = {'request': LIMIT, 'body': LIMIT}
-        self.counted = 0
+        self.counted = {'request': 0, 'body': 0}
         self.told_at = 0.0
         message = {
             'pid': os.getpid(),
@@ -55,11 +60,12 @@ class Call(object):
         }
         if source:
             message['source'] = source
-        elif current():
+        if source != 'inbound' and current():
             message['parentId'] = current().id
         if rule:
             message['mocked'] = rule['id']
             message['mockAction'] = action_of(rule)
+        message.update(more)
         self.tell('start', message)
 
     def tell(self, phase, message):
@@ -85,29 +91,34 @@ class Call(object):
         self.piece('request', data)
 
     @quiet
-    def response(self, status, reason, headers, decoded=False):
+    def response(self, status, reason, headers, decoded=False, http2=False):
         """`decoded`: the body comes without its content-encoding."""
         message = {'status': status, 'statusText': text(reason or ''), 'headers': pairs(headers)}
         if decoded:
             message['decoded'] = True
+        if http2:
+            message['http2'] = True
         self.tell('response', message)
 
     @quiet
     def response_body(self, data):
         self.piece('body', data)
 
-    def piece(self, phase, data):
+    def piece(self, phase, data, **more):
+        """`more`: what else there is to say of it. Then it counts even if it is empty."""
         size = len(data)
-        if not size or self.over:
+        if self.over or not (size or more):
             return
         part = bytes(data[:self.room[phase]])
         self.room[phase] -= len(part)
-        size += self.counted
-        if not part and self.clock.now() - self.told_at < _COUNT_EVERY:
-            self.counted = size
+        size += self.counted[phase]
+        if size and not part and self.clock.now() - self.told_at < _COUNT_EVERY:
+            self.counted[phase] = size
             return
-        self.counted = 0
-        message = {'body': b2a_base64(part, newline=False).decode('ascii')}
+        self.counted[phase] = 0
+        message = more
+        if part or not size:
+            message['body'] = base64(part)
         if size > len(part):
             message['size'] = size
         self.tell(phase, message)
@@ -122,8 +133,10 @@ class Call(object):
         self.finish('error', {'error': error if isinstance(error, str) else describe(error, self.earlier)})
 
     def finish(self, phase, message):
-        if self.counted:
-            message['size'] = self.counted
+        if self.counted['request']:
+            self.tell('request', {'size': self.counted['request']})
+        if self.counted['body']:
+            message['size'] = self.counted['body']
         self.tell(phase, message)
         self.over = True
 
@@ -158,7 +171,7 @@ _SCRIPTS = tuple(os.path.join(prefix, folder) + os.sep for prefix in {sys.prefix
 #: Packages that send what others ask them to.
 _CLIENTS = frozenset((
     'requests', 'urllib3', 'httpx', 'httpx2', 'httpcore', 'httpcore2', 'aiohttp', 'botocore', 'boto3', 's3transfer',
-    'anyio', 'sniffio', 'trio', 'h11', 'h2', 'requests_toolbelt', 'tenacity', 'backoff', 'urllib3_future', 'niquests',
+    'grpc', 'anyio', 'sniffio', 'trio', 'h11', 'h2', 'requests_toolbelt', 'tenacity', 'backoff', 'urllib3_future', 'niquests',
 ))
 _IMPORT = '<frozen importlib'
 #: Coroutines are run by an event loop: what is below them on the stack didn't call them.

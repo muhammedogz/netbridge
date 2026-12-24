@@ -28,9 +28,9 @@ def is_handled():
     return request is not None and not request.over
 
 
-def begin(method, url, headers, port):
+def begin(method, url, headers, port, http2=False):
     _tell_port(port)
-    return Call(method, url, headers, stack=(), source='inbound')
+    return Call(method, url, headers, stack=(), source='inbound', http2=http2)
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ def _begin_wsgi(environ):
         path = '%s://%s%s' % (get('wsgi.url_scheme', 'http'), get('HTTP_HOST') or '%s:%s' % (get('SERVER_NAME'), port), path)
     headers = [(name[5:].replace('_', '-').lower(), value) for name, value in environ.items() if name.startswith('HTTP_')]
     headers += [(name.replace('_', '-').lower(), get(name)) for name in ('CONTENT_TYPE', 'CONTENT_LENGTH') if get(name)]
-    return begin(get('REQUEST_METHOD', 'GET'), path, headers, port)
+    return begin(get('REQUEST_METHOD', 'GET'), path, headers, port, get('SERVER_PROTOCOL', '').startswith('HTTP/2'))
 
 
 class _Body(object):
@@ -156,7 +156,7 @@ def _begin_asgi(scope):
     path = (scope.get('raw_path') or quote(scope['path'], "/:@!$&'()*+,;=~").encode('ascii')).decode('latin-1')
     query = scope.get('query_string', b'').decode('latin-1')
     url = '%s://%s%s%s' % (scope.get('scheme', 'http'), host, path, '?' + query if query else '')
-    return begin(scope.get('method', 'GET'), url, headers, port)
+    return begin(scope.get('method', 'GET'), url, headers, port, scope.get('http_version', '').startswith('2'))
 
 
 #: Messages that end a response, unless they say that there is more. The others are for servers that send files themselves.

@@ -311,6 +311,11 @@ export class MessageCollector {
     if (text.length > room) this.body.skip(Math.max(0, size - text.length));
   }
 
+  /** Count bytes that were there, but that nobody handed over. */
+  skip(bytes: number): void {
+    this.body.skip(bytes);
+  }
+
   read(): CapturedBody {
     const read = this.body.read();
     return this.isStream && read.body !== undefined && !read.truncated ? { ...read, body: `${read.body}]` } : read;

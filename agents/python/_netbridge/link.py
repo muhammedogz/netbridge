@@ -17,6 +17,7 @@ import os
 import sys
 import time
 from _thread import allocate_lock, start_new_thread
+from binascii import b2a_base64
 from collections import deque
 
 from . import quiet
@@ -90,18 +91,22 @@ class _Link(object):
         self.waiting = 0
         self.received = b''
         self.rules = []
+        #: The .proto files that the collector has got over this connection.
+        self.files = set()
         self.over = False
 
     def send(self, message):
+        """Returns False if that is one too many."""
         if self.waiting > _MAX_UNSENT:
             if self.waiting > 2 * _MAX_UNSENT:
-                return
+                return False
             message['size'] = max(message.get('size', 0), len(message.pop('body', '')) * 3 // 4)
         line = _encode(message).encode('ascii')
         frame = b'%x\r\n%b\n\r\n' % (len(line) + 1, line)
         self.waiting += len(frame)
         self.queue.append(frame)
         self.flush()
+        return True
 
     def flush(self):
         # Whoever has the lock also takes what others put into the queue. So no
@@ -179,6 +184,7 @@ class _Link(object):
                 link.setsockopt(_socket.SOL_SOCKET, _SO_NOSIGPIPE, 1)
             link.sendall(_HEAD)
             self.received = b''
+            self.files = set()
             while not self.read(link):
                 pass
             link.settimeout(0)
@@ -267,6 +273,21 @@ def _announce():
     if os.environ.get('NETBRIDGE_QUIET') != '1' and os.isatty(2):
         arrow = '->' if os.name == 'nt' else '\u2192'
         os.write(2, ('[netbridge] capturing HTTP in pid %d %s http://localhost:%d\n' % (os.getpid(), arrow, PORT)).encode('utf-8'))
+
+
+def send_files(file):
+    """Tell the collector what the types in a .proto file look like, and in those that it imports, unless it knows."""
+    if file.name in _link.files:
+        return
+    files = {}
+    todo = [file]
+    while todo:
+        file = todo.pop()
+        if file.name not in files and file.name not in _link.files:
+            files[file.name] = b2a_base64(file.serialized_pb, newline=False).decode('ascii')
+            todo.extend(file.dependencies)
+    if _link.send({'kind': 'types', 'files': list(files.values())}):
+        _link.files.update(files)
 
 
 #: Tell the collector something.

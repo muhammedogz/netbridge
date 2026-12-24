@@ -158,8 +158,11 @@ function eightBytes(view: DataView, at: number): Value {
 
 function fourBytes(view: DataView, at: number): Value {
   const fraction = view.getFloat32(at, true);
-  if (!isFraction(fraction)) return view.getInt32(at, true);
-  // The shortest text that is this very number: 0.1, and not 0.10000000149011612.
+  return isFraction(fraction) ? shortest(fraction) : view.getInt32(at, true);
+}
+
+/** A number of four bytes without the digits that its eight add: 0.1, and not 0.10000000149011612. */
+export function shortest(fraction: number): number {
   for (let digits = 6; ; digits++) {
     const short = Number(fraction.toPrecision(digits));
     if (digits >= 9 || Math.fround(short) === fraction) return short;
@@ -260,17 +263,42 @@ function parse(bytes: Uint8Array, cut: boolean, depth: number): { message: Messa
   return { message, nested };
 }
 
+/** The fields of a message, by their numbers. Undefined if that isn't one. */
+export function byNumber(bytes: Uint8Array, cut = false): Message | undefined {
+  return parse(bytes, cut, 0)?.message;
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A message as JSON text when nothing is known of its type. gRPC leaves it to
+ * the app how to write messages, so it may also be JSON already, or text.
+ */
+export function unknownAsJson(bytes: Uint8Array, cut = false): string {
+  const text = asText(bytes);
+  // Nothing in protobuf starts with either of these.
+  if (text && /^[[{]/.test(text) && isJson(text)) return text;
+  return JSON.stringify(byNumber(bytes, cut) ?? text ?? `base64:${toBase64(bytes)}`);
+}
+
 // ---------------------------------------------------------------------------
 // Bodies
 // ---------------------------------------------------------------------------
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let text = '';
   for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
   return btoa(text);
 }
 
-function fromBase64(text: string): Uint8Array {
+export function fromBase64(text: string): Uint8Array {
   const chars = atob(text);
   const bytes = new Uint8Array(chars.length);
   for (let i = 0; i < chars.length; i++) bytes[i] = chars.charCodeAt(i);

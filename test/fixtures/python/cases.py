@@ -4,19 +4,21 @@ what the app gets to see of it, so that this can be compared.
     python cases.py [name…]
 
 The cases of packages that aren't installed are left out. The url of a call
-has the name of its case in it.
+has the name of its case in it, and for gRPC the metadata has.
 """
 import asyncio
 import http.client
 import importlib
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
 import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -33,8 +35,8 @@ def package(name):
         return None
 
 
-requests, httpx, aiohttp, flask, starlette, uvicorn, anyio = map(
-    package, ('requests', 'httpx', 'aiohttp', 'flask', 'starlette.applications', 'uvicorn', 'anyio.to_thread')
+requests, httpx, aiohttp, flask, starlette, uvicorn, anyio, grpc_tools = map(
+    package, ('requests', 'httpx', 'aiohttp', 'flask', 'starlette.applications', 'uvicorn', 'anyio.to_thread', 'grpc_tools')
 )
 
 
@@ -333,6 +335,302 @@ async def aiohttp_web(url):
             return response.status, await response.text()
     finally:
         await runner.cleanup()
+
+
+# ---------------------------------------------------------------------------
+# gRPC, with a server in this process
+# ---------------------------------------------------------------------------
+
+if grpc_tools:
+    import grpc
+    import grpc.aio
+
+    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    shop_pb2, shop_pb2_grpc = grpc.protos_and_services('shop.proto')
+    Product, Price, Wanted = shop_pb2.Product, shop_pb2.Price, shop_pb2.ProductRequest
+    SHOE = Product(
+        id='7', name='Shoe \u00fc', price=Price(cents=9007199254740993, currency='EUR'), tags=['new', 'red'],
+        kind='SHOE', weight=0.5, image=b'\x00\xff', sizes={'m': 3},
+    )
+    # It prints the errors of the app, with the lines of code they came through.
+    logging.getLogger('grpc').addHandler(logging.NullHandler())
+    logging.getLogger('grpc').propagate = False
+
+
+def status_of(call):
+    try:
+        return call()
+    except grpc.RpcError as error:
+        return error.code().name, error.details()
+
+
+async def status_of_async(call):
+    try:
+        return await call
+    except grpc.RpcError as error:
+        return error.code().name, error.details()
+
+
+def until_gone(context):
+    """Wait for the client to go away."""
+    gone = threading.Event()
+    if context.add_callback(gone.set):
+        gone.wait(10)
+
+
+class Bug(object):
+    """A callback that fails. grpcio logs which one that was."""
+
+    def __repr__(self):
+        return 'Bug'
+
+    def __call__(self, *_):
+        raise ValueError('in the callback')
+
+
+@contextmanager
+def logged():
+    """What grpcio logs. Its old versions do that under no name."""
+    texts = []
+    handler = logging.Handler()
+    handler.emit = lambda record: texts.append(record.getMessage())
+    loggers = logging.getLogger(), logging.getLogger('grpc')
+    for logger in loggers:
+        logger.addHandler(handler)
+    try:
+        yield texts
+    finally:
+        for logger in loggers:
+            logger.removeHandler(handler)
+
+
+def start_shop(servicer, server):
+    shop_pb2_grpc.add_ShopServicer_to_server(servicer, server)
+    port = server.add_insecure_port('127.0.0.1:0')
+    return '127.0.0.1:%d' % port, server.start()
+
+
+@case(grpc_tools)
+def grpc_threads(url):
+    awaited, done = threading.Event(), threading.Event()
+
+    class Shop(shop_pb2_grpc.ShopServicer):
+        def GetProduct(self, request, context):
+            urllib.request.urlopen(url('/json')).read()
+            if request.id == '8':
+                awaited.wait(10)
+            if request.id == 'none':
+                context.set_trailing_metadata((('x-reason', 'unknown'),))
+                context.abort(grpc.StatusCode.NOT_FOUND, 'no such product: \u00fc')
+            if request.id == 'nothing':
+                return None
+            context.send_initial_metadata((('x-server', 'one'), ('x-bin', b'\x00\xff')))
+            context.set_trailing_metadata((('x-took', '3ms'),))
+            return SHOE
+
+        def ListProducts(self, request, context):
+            for i in ('1', '2'):
+                urllib.request.urlopen(url('/terse')).read()
+                yield Product(id=i)
+                if request.id == 'all':
+                    return until_gone(context)
+
+        def Chat(self, products, context):
+            yield from products
+
+    server = grpc.server(thread_pool=ThreadPoolExecutor(4))
+    address, _ = start_shop(Shop(), server)
+    mine = {'metadata': (('x-case', 'grpc_threads'), ('x-bin', b'\x00\xff'))}
+    try:
+        with grpc.insecure_channel(address) as channel:
+            shop = shop_pb2_grpc.ShopStub(channel)
+            product, call = shop.GetProduct.with_call(Wanted(id='7'), **mine)
+            seen = [str(product), sorted(call.initial_metadata()), sorted(call.trailing_metadata())]
+            seen += [status_of(lambda id=id: shop.GetProduct(Wanted(id=id), **mine)) for id in ('none', 'nothing')]
+            seen.append(status_of(lambda: shop.GetProduct('no message', **mine)))
+            seen.append([product.id for product in shop.ListProducts(Wanted(), **mine)])
+            stream = shop.ListProducts(Wanted(id='all'), **mine)
+            seen.append([next(stream).id, stream.cancel()])
+            seen.append([product.id for product in shop.Chat(iter([Product(id='1'), Product(id='2')]), **mine)])
+            with logged() as texts:
+                future = shop.GetProduct.future(Wanted(id='8'), **mine)
+                future.add_done_callback(Bug())
+                future.add_done_callback(lambda _: (urllib.request.urlopen(url('/gzip')).read(), done.set()))
+                awaited.set()
+                seen += [future.result().id, done.wait(10), texts]
+    finally:
+        server.stop(None).wait()
+    return seen
+
+
+@case(grpc_tools)
+def grpc_half_way(url):
+    """Calls that fail on their way to a server with two ports, and answers that the app can't read."""
+    class Shop(shop_pb2_grpc.ShopServicer):
+        def GetProduct(self, request, context):
+            urllib.request.urlopen(url('/json')).read()
+            if request.id == 'none':
+                context.abort(grpc.StatusCode.INTERNAL, '')
+            return Product(id=request.id)
+
+        def AddProducts(self, products, context):
+            return shop_pb2.Summary(count=sum(1 for _ in products))
+
+    def broken():
+        yield Product(id='1')
+        raise KeyError('a bug of the app')
+
+    def read(data):
+        raise ValueError('something else')
+
+    def shop_on(channel):
+        shop = shop_pb2_grpc.ShopStub(channel)
+        shop.unreadable = channel.unary_unary('/shop.v1.Shop/GetProduct', Wanted.SerializeToString, read)
+        return shop
+
+    server = grpc.server(ThreadPoolExecutor(2))
+    server.add_insecure_port('127.0.0.1:0')
+    address, _ = start_shop(Shop(), server)
+    mine = {'metadata': (('x-case', 'grpc_half_way'),)}
+
+    async def with_asyncio():
+        async with grpc.aio.insecure_channel(address) as channel:
+            shop = shop_on(channel)
+            return await shop.unreadable(Wanted(id='8'), **mine)
+    try:
+        with grpc.insecure_channel(address) as channel:
+            shop = shop_on(channel)
+            seen = [
+                status_of(lambda: shop.GetProduct(Wanted(id='none'), **mine)),
+                status_of(lambda: shop.AddProducts(broken(), **mine)),
+                status_of(lambda: shop.unreadable(Wanted(id='7'), **mine)),
+                asyncio.run(with_asyncio()),
+            ]
+        shop = shop_on(channel)
+        return seen + error_of(lambda: shop.GetProduct(Wanted(id='9'), **mine))
+    finally:
+        server.stop(None).wait()
+
+
+@case(grpc_tools)
+def grpc_bad_metadata(url):
+    """The names in there have to be in lower case."""
+    mine = {'metadata': (('x-case', 'grpc_bad_metadata'), ('X-Upper', 'no'))}
+
+    async def with_asyncio():
+        async with grpc.aio.insecure_channel(NOBODY[7:-1]) as channel:
+            shop = shop_pb2_grpc.ShopStub(channel)
+            try:
+                await shop.GetProduct(Wanted(id='8'), **mine)
+            except Exception as error:
+                return type(error).__name__
+    with grpc.insecure_channel(NOBODY[7:-1]) as channel:
+        shop = shop_pb2_grpc.ShopStub(channel)
+        first = error_of(lambda: shop.GetProduct(Wanted(id='7'), **mine))[0]
+    return first, asyncio.run(with_asyncio())
+
+
+@case(grpc_tools)
+@coroutine
+async def grpc_asyncio(url):
+    async def fetch(path):
+        await asyncio.get_running_loop().run_in_executor(None, urllib.request.urlopen, url(path))
+
+    class Shop(shop_pb2_grpc.ShopServicer):
+        async def GetProduct(self, request, context):
+            await fetch('/json')
+            if request.id == 'none':
+                context.set_trailing_metadata((('x-reason', 'unknown'),))
+                await context.abort(grpc.StatusCode.NOT_FOUND, 'no such product: \u00fc')
+            if request.id == 'oops':
+                raise ValueError('oops')
+            await context.send_initial_metadata((('x-server', 'one'), ('x-bin', b'\x00\xff')))
+            context.set_trailing_metadata((('x-took', '3ms'),))
+            return SHOE
+
+        async def ListProducts(self, request, context):
+            for i in ('1', '2'):
+                await fetch('/terse')
+                yield Product(id=i)
+                if request.id == 'all':
+                    await asyncio.sleep(10)
+
+        def AddProducts(self, products, context):  # runs in a thread
+            urllib.request.urlopen(url('/gzip')).read()
+            context.set_code(grpc.StatusCode.ALREADY_EXISTS)
+            context.set_details('%d products' % sum(1 for _ in products))
+
+        async def Chat(self, products, context):
+            async for product in products:
+                await context.write(product)
+
+    server = grpc.aio.server(migration_thread_pool=ThreadPoolExecutor(4))
+    address, started = start_shop(Shop(), server)
+    await started
+    mine = {'metadata': (('x-case', 'grpc_asyncio'), ('x-bin', b'\x00\xff'))}
+    try:
+        async with grpc.aio.insecure_channel(address) as channel:
+            shop = shop_pb2_grpc.ShopStub(channel)
+            call = shop.GetProduct(Wanted(id='7'), **mine)
+            seen = [str(await call), sorted(await call.initial_metadata()), sorted(await call.trailing_metadata())]
+            seen += [await status_of_async(shop.GetProduct(Wanted(id=id), **mine)) for id in ('none', 'oops')]
+            seen.append([product.id async for product in shop.ListProducts(Wanted(), **mine)])
+            stream = shop.ListProducts(Wanted(id='all'), **mine)
+            seen.append([(await stream.read()).id, stream.cancel()])
+            seen.append(await status_of_async(shop.AddProducts(iter([Product(id='1'), Product(id='2')]), **mine)))
+            seen.append([product.id async for product in shop.Chat(iter([Product(id='1'), Product(id='2')]), **mine)])
+            return seen
+    finally:
+        await server.stop(None)
+
+
+@case(grpc_tools)
+def grpc_too_late(url):
+    mine = {'metadata': (('x-case', 'grpc_too_late'),), 'timeout': 1}
+
+    class Shop(shop_pb2_grpc.ShopServicer):
+        def GetProduct(self, request, context):
+            urllib.request.urlopen(url('/json')).read()
+            until_gone(context)
+
+    class AsyncShop(shop_pb2_grpc.ShopServicer):
+        async def GetProduct(self, request, context):
+            urllib.request.urlopen(url('/json')).read()
+            await asyncio.sleep(10)
+
+    def with_threads():
+        server = grpc.server(ThreadPoolExecutor(1))
+        address, _ = start_shop(Shop(), server)
+        with grpc.insecure_channel(address) as channel:
+            shop = shop_pb2_grpc.ShopStub(channel)
+            seen = status_of(lambda: shop.GetProduct(Wanted(id='7'), **mine))
+        server.stop(10).wait()
+        return seen[0]
+
+    async def with_asyncio():
+        server = grpc.aio.server()
+        address, started = start_shop(AsyncShop(), server)
+        await started
+        async with grpc.aio.insecure_channel(address) as channel:
+            shop = shop_pb2_grpc.ShopStub(channel)
+            seen = await status_of_async(shop.GetProduct(Wanted(id='8'), **mine))
+        await server.stop(10)
+        return seen[0]
+    return with_threads(), asyncio.run(with_asyncio())
+
+
+@case(grpc_tools)
+def grpc_refused(url):
+    mine = {'metadata': (('x-case', 'grpc_refused'),)}
+
+    async def with_asyncio():
+        async with grpc.aio.insecure_channel(NOBODY[7:-1]) as channel:
+            shop = shop_pb2_grpc.ShopStub(channel)
+            return (await status_of_async(shop.GetProduct(Wanted(id='8'), **mine)))[0]
+    with grpc.insecure_channel(NOBODY[7:-1]) as channel:
+        shop = shop_pb2_grpc.ShopStub(channel)
+        first = status_of(lambda: shop.GetProduct(Wanted(id='7'), **mine))[0]
+    return first, asyncio.run(with_asyncio())
 
 
 def error_of(function):

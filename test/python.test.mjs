@@ -8,20 +8,22 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, waitFor } from './helpers.mjs';
 
+const { grpcCodeName } = createRequire(import.meta.url)('../dist/grpc.js');
 const windows = process.platform === 'win32';
-const PACKAGES = ['requests', 'httpx', 'aiohttp', 'flask', 'starlette', 'uvicorn', 'anyio'];
+const PACKAGES = ['requests', 'httpx', 'aiohttp', 'flask', 'starlette', 'uvicorn', 'anyio', 'grpc_tools'];
 const given = process.env.NETBRIDGE_TEST_PYTHON;
 
 function findPython() {
   const names = PACKAGES.map((name) => `'${name}'`).join();
-  const code = `import importlib.util as u, sys; print(sys.version_info[0] * 100 + sys.version_info[1], *[n for n in [${names}] if u.find_spec(n)])`;
+  const code = `import importlib.util as u, sys; print(sys.version_info[0] * 100 + sys.version_info[1], sys.implementation.name, *[n for n in [${names}] if u.find_spec(n)])`;
   for (const command of given ? [given] : ['python3', 'python']) {
-    const [version, ...packages] = (spawnSync(command, ['-c', code], { encoding: 'utf8' }).stdout ?? '').trim().split(' ');
-    if (Number(version) >= 308) return { command, version: Number(version), packages };
+    const [version, kind, ...packages] = (spawnSync(command, ['-c', code], { encoding: 'utf8' }).stdout ?? '').trim().split(' ');
+    if (Number(version) >= 308) return { command, version: Number(version), kind, packages };
   }
   return undefined;
 }
@@ -39,7 +41,9 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
   let dir;
   before(async () => {
     assert.ok(python, `${given} is no Python that netbridge works with`);
-    if (given) assert.deepEqual(PACKAGES.filter((name) => !python.packages.includes(name)), [], 'missing packages');
+    // There is no gRPC for PyPy.
+    const missing = PACKAGES.filter((name) => !python.packages.includes(name) && !(name === 'grpc_tools' && python.kind === 'pypy'));
+    if (given) assert.deepEqual(missing, [], 'missing packages');
     origin = await startOrigin();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-python-'));
   });
@@ -54,7 +58,8 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     fs.writeFileSync(file, text);
     return file;
   };
-  const envOf = (env) => ({ ORIGIN: origin.url, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', ...env });
+  // What gRPC logs is another matter each time.
+  const envOf = (env) => ({ ORIGIN: origin.url, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', GRPC_VERBOSITY: 'NONE', ...env });
 
   /** Run Python to its end, without netbridge. */
   async function alone(args, { env, cwd = dir } = {}) {
@@ -86,6 +91,9 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     const JSON_ = '{"route":"json","ok":true}';
     const GZIP = '{"route":"gzip","compressed":true}';
     const POSTED = 'POST /echo {"a": [1, "\\u00fc"]} > 200 OK {"echoed":"{\\"a\\": [1, \\"\\\\u00fc\\"]}"}';
+    const SHOP = 'POST /shop.v1.Shop';
+    const SHOE = '{"id":"7","name":"Shoe ü","price":{"cents":"9007199254740993","currency":"EUR"},"tags":["new","red"],"kind":"SHOE","weight":0.5,"image":"AP8=","sizes":{"m":3}}';
+    const TWO = '[{"id":"1"},{"id":"2"}]';
     // The calls of each case of cases.py: what was sent, and what came of it.
     const EXPECTED = {
       http_client: ['POST /echo one > 200 OK {"echoed":"one"}', 'POST /echo two > 200 OK {"echoed":"two"}'],
@@ -114,11 +122,42 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
       flask_app: [`GET /json > 200 OK ${JSON_}`],
       asgi: [`GET /json > 200 OK ${JSON_}`, 'GET /terse > 200 {"route":"terse"}'],
       aiohttp_web: [`GET /json > 200 OK ${JSON_}`],
+      grpc_threads: [
+        `${SHOP}/GetProduct {"id":"7"} > 200 OK ${SHOE}`,
+        `${SHOP}/GetProduct {"id":"none"} > 200 NOT_FOUND no such product: ü`,
+        `${SHOP}/GetProduct {"id":"nothing"} > 200 INTERNAL Failed to serialize response!`,
+        `${SHOP}/GetProduct > INTERNAL Exception serializing request!`,
+        `${SHOP}/ListProducts {} > 200 OK ${TWO}`,
+        `${SHOP}/ListProducts {"id":"all"} > 200 CANCELLED Locally cancelled by application! [{"id":"1"}] cancelled`,
+        `${SHOP}/Chat ${TWO} > 200 OK ${TWO}`,
+        `${SHOP}/GetProduct {"id":"8"} > 200 OK ${SHOE}`,
+      ],
+      grpc_asyncio: [
+        `${SHOP}/GetProduct {"id":"7"} > 200 OK ${SHOE}`,
+        `${SHOP}/GetProduct {"id":"none"} > 200 NOT_FOUND no such product: ü`,
+        `${SHOP}/GetProduct {"id":"oops"} > 200 UNKNOWN Unexpected <class 'ValueError'>: oops`,
+        `${SHOP}/ListProducts {} > 200 OK ${TWO}`,
+        `${SHOP}/ListProducts {"id":"all"} > 200 CANCELLED Locally cancelled by application! [{"id":"1"}] cancelled`,
+        `${SHOP}/AddProducts ${TWO} > 200 ALREADY_EXISTS 2 products`,
+        `${SHOP}/Chat ${TWO} > 200 OK ${TWO}`,
+      ],
+      grpc_half_way: [
+        `${SHOP}/GetProduct {"id":"none"} > 200 INTERNAL`,
+        `${SHOP}/AddProducts [{"id":"1"}] > UNKNOWN Exception iterating requests!`,
+        `${SHOP}/GetProduct {"id":"7"} > 200 INTERNAL Exception deserializing response! {"1":"7"}`,
+        `${SHOP}/GetProduct {"id":"8"} > 200 OK {"1":"8"}`,
+        `${SHOP}/GetProduct {"id":"9"} > closed`,
+      ],
+      grpc_bad_metadata: [/GetProduct {"id":"7"} > (INTERNAL Invalid metadata|\w+Error: .+)$/, /GetProduct {"id":"8"} > ExecuteBatchError: .+$/],
+      grpc_too_late: ['7', '8'].map((id) => `${SHOP}/GetProduct {"id":"${id}"} > DEADLINE_EXCEEDED Deadline Exceeded`),
+      grpc_refused: ['7', '8'].map((id) => `${SHOP}/GetProduct {"id":"${id}"} > UNAVAILABLE refused`),
     };
-    const caseOf = (call) => new URL(call.url).searchParams.get('case');
-    const told = ({ method, url, reqBody, status, statusText, resBody, cancelled, error }) => {
-      const how = /refused/i.test(error) ? 'refused' : /closed|reset|aborted/i.test(error) ? 'closed' : error;
-      return [method, new URL(url).pathname, reqBody, '>', status, statusText, resBody?.replace(/^x+$/, 'x'), cancelled && 'cancelled', how].filter(Boolean).join(' ');
+    const hasGrpc = python?.packages.includes('grpc_tools');
+    const caseOf = ({ source, url, reqHeaders }) => (source === 'inbound' ? null : source === 'grpc' ? reqHeaders['x-case'] : new URL(url).searchParams.get('case'));
+    const told = ({ method, url, reqBody, status, statusText, grpc, resBody, cancelled, error }) => {
+      const how = /refused|failed to connect/i.test(error) ? 'refused' : /closed|reset|aborted/i.test(error) ? 'closed' : error;
+      const answer = grpc ? [status, grpcCodeName(grpc.code), !error && grpc.message] : [status, statusText];
+      return [method, new URL(url).pathname, reqBody, '>', ...answer, resBody?.replace(/^x+$/, 'x'), cancelled && 'cancelled', how].filter(Boolean).join(' ');
     };
 
     before(async () => {
@@ -137,9 +176,10 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
       if (given) assert.deepEqual(names.filter((name) => !(name in EXPECTED)), []);
       assert.ok(names.length >= 10, seen.plain.stdout);
       for (const name of names) {
-        const found = calls.filter((call) => caseOf(call) === name).map(told).sort();
+        // What a gRPC server calls is looked at below.
+        const found = calls.filter((call) => caseOf(call) === name && (call.source === 'grpc') === name.startsWith('grpc')).map(told).sort();
         assert.equal(found.length, EXPECTED[name].length, `${name}: ${found.join('\n')}`);
-        for (const [i, wanted] of EXPECTED[name].entries()) {
+        for (const [i, wanted] of EXPECTED[name].sort().entries()) {
           if (wanted instanceof RegExp) assert.match(found[i], wanted);
           else assert.equal(found[i], wanted, name);
         }
@@ -154,7 +194,7 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
         const first = SOURCE.findIndex((text) => new RegExp(`^(async )?def ${caseOf(call)}\\(`).test(text));
         const end = SOURCE.findIndex((text, i) => i > first && /^(@case|# --|def seen_in)/.test(text));
         assert.ok(line - 1 > first && line - 1 < end, `${call.url} is from line ${line}`);
-        assert.match(SOURCE[line - 1], /url\(|urlopen\(|NOBODY/);
+        assert.match(SOURCE[line - 1], /url\(|urlopen\(|NOBODY|shop\./);
         lines.set(caseOf(call), name);
       }
       assert.equal(lines.get('urlopen'), 'urlopen');
@@ -180,6 +220,42 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
           assert.deepEqual(made.map((call) => new URL(call.url).pathname), paths, target);
           assert.ok(made.every((call) => caseOf(call) === name));
         }
+      }
+    });
+
+    it('has the calls of a gRPC server under the request they were made for', { skip: !hasGrpc && 'no gRPC' }, () => {
+      const requests = (name) => calls
+        .filter((call) => call.source === 'inbound' && call.reqHeaders['x-case'] === name)
+        .map(({ id, url, grpc, error }) => {
+          const made = calls.filter((call) => call.parentId === id).map((call) => new URL(call.url).pathname);
+          return [new URL(url).pathname.split('/').pop(), grpc ? grpcCodeName(grpc.code) : error, ...made].join(' ');
+        });
+      const gone = 'closed before the response was complete';
+      const first = ['GetProduct OK /json', 'GetProduct NOT_FOUND /json'];
+      const lists = ['ListProducts OK /terse /terse', `ListProducts ${gone} /terse`];
+      assert.deepEqual(requests('grpc_threads'), [...first, 'GetProduct INTERNAL /json', ...lists, 'GetProduct OK /json']);
+      assert.deepEqual(requests('grpc_asyncio'), [...first, 'GetProduct UNKNOWN /json', ...lists, 'AddProducts ALREADY_EXISTS /gzip']);
+      assert.deepEqual(requests('grpc_too_late'), Array(2).fill(`GetProduct ${gone} /json`));
+      assert.deepEqual(requests('grpc_half_way'), ['INTERNAL', 'OK', 'OK'].map((code) => `GetProduct ${code} /json`));
+      // Its server has two ports, and not every version of grpcio tells which one a request came in at.
+      const portsOf = (source) => calls.filter((call) => call.source === source && call.reqHeaders['x-case'] === 'grpc_half_way').map((call) => new URL(call.url).port);
+      const [port] = portsOf('grpc');
+      for (const seenAs of portsOf('inbound')) assert.ok(['', port].includes(seenAs), `${seenAs} and not ${port}`);
+      // No request led to the call that this one is in the callback of.
+      const [inCallback, ...others] = calls.filter((call) => caseOf(call) === 'grpc_threads' && call.url.includes('/gzip'));
+      assert.deepEqual([inCallback.parentId, others], [undefined, []]);
+    });
+
+    it('has the metadata of gRPC calls', { skip: !hasGrpc && 'no gRPC' }, () => {
+      const metadata = ({ reqHeaders, resHeaders, resTrailers }) => ({ 'x-bin': reqHeaders['x-bin'], resHeaders, resTrailers });
+      for (const name of ['grpc_threads', 'grpc_asyncio']) {
+        const of = calls.filter((call) => (call.source === 'grpc' || call.source === 'inbound') && call.reqHeaders['x-case'] === name);
+        const [[call, missing], [request]] = ['grpc', 'inbound'].map((source) => of.filter((one) => one.source === source));
+        const wanted = { 'x-bin': 'AP8=', resHeaders: { 'x-server': 'one', 'x-bin': 'AP8=' }, resTrailers: { 'x-took': '3ms' } };
+        assert.deepEqual(metadata(call), wanted, name);
+        assert.deepEqual(missing.resTrailers, { 'x-reason': 'unknown' }, name);
+        // The ones that an asyncio server sends are not to be seen from outside.
+        assert.deepEqual(metadata(request), name === 'grpc_threads' ? wanted : { ...wanted, resHeaders: undefined }, name);
       }
     });
   });
@@ -367,13 +443,31 @@ with ThreadPoolExecutor(16) as pool:
   });
 
   it('has only the beginning of a long body in the list', async () => {
-    const code = "import os, urllib.request; print(len(urllib.request.urlopen(os.environ['ORIGIN'] + '/echo', b'x' * 300000).read()))";
+    const code = "import os, urllib.request; print(len(urllib.request.urlopen(os.environ['ORIGIN'] + '/echo', iter([b'x' * 1000] * 300)).read()))";
     const { stdout, stderr, calls } = await under(['-c', code], { env: { NETBRIDGE_BODY_LIMIT: '2KB' } });
     const size = 300_000 + '{"echoed":""}'.length;
     assert.deepEqual([stdout, stderr], [`${size}\n`, '']);
     const [{ reqBody, reqBodyTruncated, reqBodySize, resBody, resBodyTruncated, resBodySize }] = calls;
     assert.deepEqual([reqBody.length, reqBodyTruncated, reqBodySize], [2048, true, 300_000]);
     assert.deepEqual([resBody.length, resBodyTruncated, resBodySize], [2048, true, size]);
+  });
+
+  it('has the names of fields even if there was too much to tell before', { skip: !python?.packages.includes('grpc_tools') && 'no gRPC' }, async () => {
+    const file = write('too_much.py', `
+import sys, grpc
+from _netbridge import link
+sys.path.append(sys.argv[1])
+shop_pb2, shop_pb2_grpc = grpc.protos_and_services('shop.proto')
+shop = shop_pb2_grpc.ShopStub(grpc.insecure_channel('127.0.0.1:9'))
+link.rules()  # which connects
+for waiting in (3 * link._MAX_UNSENT, 0):
+    link._link.waiting = waiting
+    try: shop.GetProduct(shop_pb2.ProductRequest(id='7'))
+    except grpc.RpcError as error: print(error.code().name)
+`);
+    const { stdout, stderr, calls } = await under([file, FIXTURES]);
+    assert.deepEqual([stdout, stderr], ['UNAVAILABLE\nUNAVAILABLE\n', '']);
+    assert.deepEqual(calls.map((call) => call.reqBody), ['{"id":"7"}'], 'of the first one nothing is told');
   });
 
   it('goes on without netbridge when that is gone, and without its mock rules', async () => {

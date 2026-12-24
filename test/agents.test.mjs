@@ -10,6 +10,7 @@ import net from 'net';
 import path from 'path';
 import zlib from 'zlib';
 import { ROOT, settled, waitFor } from './helpers.mjs';
+import { SHOP_FILE, bytes, eight, int } from './protobuf.mjs';
 
 const { startCollector } = createRequire(import.meta.url)(path.join(ROOT, 'dist', 'collector', 'index.js'));
 
@@ -165,6 +166,105 @@ describe('an agent', () => {
     assert.equal((await entry(call(20_001, busy))).parentId, undefined);
   });
 
+  describe('of a language with gRPC', () => {
+    const [REQUEST, PRODUCT] = ['shop.v1.ProductRequest', 'shop.v1.Product'];
+    const [seven, eightOf] = ['7', '8'].map((id) => base64(bytes(1, id)));
+    const rpc = (more) => start({ source: 'grpc', method: 'POST', url: 'http://shop.test:50051/shop.v1.Shop/GetProduct', headers: [['content-type', 'application/grpc']], ...more });
+    const withTypes = async () => {
+      const agent = await connect();
+      agent.req.write(`${JSON.stringify({ kind: 'types', files: [base64(SHOP_FILE)] })}\n`);
+      return agent;
+    };
+
+    it('sends the messages as they are on the wire, and the .proto files that have the names of their fields', async () => {
+      const agent = await withTypes();
+      const shoe = base64(Buffer.concat([bytes(1, '7'), bytes(3, int(1, 2n ** 53n + 1n)), int(5, 1), eight(6, 'writeDoubleLE', 0.5)]));
+      const id = agent.tell([
+        ['start', 0, rpc()],
+        ['request', 1, { body: seven, type: REQUEST }],
+        ['response', 5, { status: 200, headers: [['x-server', 'one']] }],
+        ['body', 6, { body: shoe, type: PRODUCT }],
+        ['end', 7, { grpc: { code: 0 }, trailers: [['x-took', '3ms'], ['x-api-key', 'secret-1234567890']] }],
+      ]);
+      const { seq, resTrailers, ...call } = await entry(id);
+      assert.deepEqual(call, {
+        id,
+        pid: 7,
+        source: 'grpc',
+        method: 'POST',
+        url: 'http://shop.test:50051/shop.v1.Shop/GetProduct',
+        state: 'done',
+        ts: T0 + 7,
+        durationMs: 7,
+        ttfbMs: 5,
+        status: 200,
+        grpc: { code: 0 },
+        stack: [],
+        reqHeaders: { 'content-type': 'application/grpc' },
+        reqBody: '{"id":"7"}',
+        reqBodyEncoding: 'utf8',
+        resHeaders: { 'x-server': 'one' },
+        resBody: '{"id":"7","price":{"cents":"9007199254740993"},"kind":"SHOE","weight":0.5}',
+        resBodyEncoding: 'utf8',
+      });
+      assert.equal(resTrailers['x-took'], '3ms');
+      assert.ok(!resTrailers['x-api-key'].includes('1234567890'));
+    });
+
+    it('has a list where there is a stream, and an empty message is one too', async () => {
+      const agent = await withTypes();
+      const wanted = [['request', 1, { body: seven, type: REQUEST }], ['request', 2, { body: '', type: REQUEST }], ['request', 3, { body: eightOf, type: REQUEST }]];
+      const answered = [['response', 4, { status: 200, headers: [] }], ['body', 5, { body: '', type: PRODUCT }]];
+      const bodies = async (more, messages) => (({ reqBody, resBody }) => [reqBody, resBody])(await entry(agent.tell([['start', 0, rpc(more)], ...messages, ['end', 9, { grpc: { code: 0 } }]])));
+      assert.deepEqual(await bodies({ requestStream: true, responseStream: false }, [...wanted, ...answered]), ['[{"id":"7"},{},{"id":"8"}]', '{}']);
+      assert.deepEqual(await bodies({ responseStream: true }, [wanted[1], ...answered]), ['{}', '[{}]']);
+      assert.deepEqual(await bodies({ requestStream: true, responseStream: true }, [answered[0]]), [undefined, undefined]);
+      // It can be seen while it goes on.
+      const open = agent.tell([['start', 0, rpc({ responseStream: true })], ...answered]);
+      assert.equal((await entry(open, (r) => r.resBody)).state, 'pending');
+    });
+
+    it('may not know a type, and may leave out the end of a message', async () => {
+      const agent = await withTypes();
+      const long = bytes(1, 'a long name');
+      const id = agent.tell([
+        ['start', 0, rpc()],
+        ['request', 1, { body: seven, type: 'shop.v2.Unheard' }],
+        ['response', 2, { status: 200, headers: [] }],
+        ['body', 3, { body: base64(long.subarray(0, 8)), size: long.length, type: PRODUCT }],
+        ['end', 4, { grpc: { code: 0 } }],
+      ]);
+      const call = await entry(id);
+      assert.deepEqual([call.reqBody, call.reqBodyTruncated], ['{"1":"7"}', undefined]);
+      assert.deepEqual([call.resBody, call.resBodyTruncated], ['{"id":"a long"}', true]);
+      // What goes over gRPC need not be protobuf.
+      const other = agent.tell([['start', 0, rpc({ requestStream: true })], ['request', 1, { body: base64('{"json":true}') }], ['request', 2, { body: base64('text') }], ['end', 3, { grpc: { code: 0 } }]]);
+      assert.equal((await entry(other)).reqBody, '[{"json":true},"text"]');
+      agent.req.write('{"kind":"types"}\n{"kind":"types","files":"none"}\n{"kind":"types","files":[5]}\n{"kind":"types","files":["%%%",""]}\n');
+      assert.equal((await entry(agent.tell([['start', 0, rpc()], ['request', 1, { body: seven, type: REQUEST }], ['end', 2, {}]]))).reqBody, '{"id":"7"}');
+    });
+
+    it('tells how a call ended, and whether there was an answer', async () => {
+      const agent = await connect();
+      const pick = async (end) => (({ state, status, grpc, error, cancelled }) => [state, status, grpc, error, cancelled])(await entry(agent.tell([['start', 0, rpc()], end])));
+      const missing = { code: 5, message: 'no such product: ü' };
+      assert.deepEqual(await pick(['end', 5, { grpc: missing }]), ['done', 200, missing, undefined, undefined]);
+      assert.deepEqual(await pick(['end', 5, { grpc: { code: 1 }, cancelled: true }]), ['done', 200, { code: 1 }, undefined, true]);
+      const gone = { code: 14, message: 'nobody is there' };
+      assert.deepEqual(await pick(['error', 5, { grpc: gone, error: gone.message }]), ['error', undefined, gone, gone.message, undefined]);
+    });
+  });
+
+  it('tells which calls and requests went over HTTP/2', async () => {
+    const agent = await connect();
+    const request = agent.tell([['start', 0, start({ source: 'inbound', url: 'https://localhost:8000/', http2: true })]]);
+    const calls = [true, false].map((http2) => agent.tell([['start', 1, start({ parentId: request })], ['response', 2, { status: 200, headers: [], http2 }], ['end', 3, {}]]));
+    agent.tell([['end', 4, { status: 200 }]], request);
+    const seen = [];
+    for (const id of [request, ...calls]) seen.push((await entry(id)).http2);
+    assert.deepEqual(seen, [true, true, undefined]);
+  });
+
   it('gets the mock rules, and gets them again when they change', async () => {
     const agent = await connect();
     await waitFor(() => agent.rules.length === 1, { label: 'the first list' });
@@ -192,13 +292,13 @@ describe('an agent', () => {
 
   it('may have a field of the wrong type, and only that message is lost', async () => {
     const agent = await connect();
-    const fields = { ts: 0, pid: 1, size: 1, status: 200, id: 'a', phase: 'start', method: 'GET', url: '/', body: '', source: 'http', parentId: 'a', mocked: 'a', mockAction: 'fail', statusText: 'OK', error: 'no', decoded: true, cancelled: true, headers: [], stack: [] };
-    const values = [5, 'text', true, {}, [], [null], [5], [[]], [['a']], [['a', 5]], [{}], [{ file: 5, line: 1 }], [{ file: 'a.py', line: 'x' }], [{ file: 'a.py', line: 1, name: 5 }]];
+    const fields = { ts: 0, pid: 1, size: 1, status: 200, id: 'a', phase: 'start', method: 'GET', url: '/', body: '', source: 'http', parentId: 'a', mocked: 'a', mockAction: 'fail', statusText: 'OK', error: 'no', decoded: true, cancelled: true, headers: [], stack: [], type: 'a.B', http2: true, requestStream: true, responseStream: true, grpc: { code: 0 }, trailers: [] };
+    const values = [5, 'text', true, {}, [], [null], [5], [[]], [['a']], [['a', 5]], [{}], [{ file: 5, line: 1 }], [{ file: 'a.py', line: 'x' }], [{ file: 'a.py', line: 1, name: 5 }], { code: 'x' }, { code: 1.5 }, { code: 1, message: 5 }];
     const lost = [];
     for (const [field, right] of Object.entries(fields)) {
       for (const value of values) {
         if (JSON.stringify(value) === '[]' && Array.isArray(right)) continue;
-        if (typeof value === typeof right && !Array.isArray(right)) continue;
+        if (typeof value === typeof right && typeof right !== 'object') continue;
         lost.push(agent.tell([['start', 0, start({ [field]: value })]]));
       }
     }

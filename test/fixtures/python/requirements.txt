@@ -2,7 +2,12 @@
 aiohttp
 anyio
 flask
+grpcio-tools; platform_python_implementation == "CPython" and python_version >= "3.9"
 httpx
 requests
 starlette
 uvicorn
+
+# An old one for the oldest Python: grpcio has changed a lot on the inside.
+grpcio==1.42.0; platform_python_implementation == "CPython" and python_version < "3.9"
+grpcio-tools==1.42.0; platform_python_implementation == "CPython" and python_version < "3.9"

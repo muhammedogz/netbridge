@@ -10,7 +10,10 @@ import types
 import _netbridge
 import cases
 
-MODULES = ('calls', 'context', 'exchange', 'link', 'mocks', 'wire', 'inbound', 'on_http_client', 'on_urllib3', 'on_httpcore', 'on_aiohttp', 'on_servers', 'on_tasks', 'on_processes')
+MODULES = (
+    'calls', 'context', 'exchange', 'link', 'mocks', 'wire', 'inbound', 'on_http_client', 'on_urllib3', 'on_httpcore',
+    'on_aiohttp', 'on_servers', 'on_tasks', 'on_processes', 'on_grpc', 'on_grpc_aio',
+)
 
 #: The app's own way leads through these. They pass on what they are given, and leave all else to others.
 IN_THE_WAY = {
@@ -21,6 +24,8 @@ IN_THE_WAY = {
     'on_httpcore': ('_Sent', '_Received', '_begin'),
     'on_aiohttp': ('_exchange_of',),
     'on_tasks': ('_carried',),
+    'on_grpc': ('Writer.', '_Reader.__call__', '_Callback.__call__', '_Callback.__getattr__', 'Responses.'),
+    'on_grpc_aio': ('_Reader.__call__',),
 }
 
 
@@ -68,8 +73,16 @@ def fail(*_, **__):
     raise Fault
 
 
-#: Windows tries a port that nobody listens on for two seconds, which is too long for a hundred times.
-CASES = [name for name in cases.CASES if sys.platform != 'win32' or not name.endswith('refused')]
+def concerned(module):
+    """The cases that a module can do harm to."""
+    if module.startswith('on_grpc'):
+        return [name for name in CASES if name.startswith('grpc')]
+    return [name for name in CASES if not module.startswith('on_') or not name.startswith('grpc')]
+
+
+#: Two of them take seconds, which is too long for a hundred times. The other is slow on Windows
+#: only, which tries a port that nobody listens on for that long.
+CASES = [name for name in cases.CASES if name != 'grpc_too_late' and (sys.platform != 'win32' or not name.endswith('refused'))]
 
 part, parts = (int(arg) for arg in sys.argv[1:3]) if len(sys.argv) > 2 else (0, 1)
 _netbridge.trouble = lambda: None
@@ -85,12 +98,12 @@ for module, name, function, owner in list(functions())[part::parts]:
     else:
         restore = lambda: replace(function, original, owner)
     try:
-        seen = {case: cases.seen_in(case) for case in expected}
+        seen = {case: cases.seen_in(case) for case in concerned(module)}
     finally:
         restore()
     tried += 1
     idle += not hits
-    for case in expected:
+    for case in seen:
         if seen[case] != expected[case]:
             print('%s.%s fails: %s is %s, not %s' % (module, name, case, seen[case][:200], expected[case][:200]))
 again = {name: cases.seen_in(name) for name in CASES}

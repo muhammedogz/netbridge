@@ -264,7 +264,9 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     const parts = 4;
     const runs = await Promise.all(Array.from({ length: parts }, (_, i) => under([fixture('faults.py'), String(i), String(parts)])));
     for (const { stdout, stderr, ended } of runs) {
-      assert.match(stdout, /^tried \d\d+ functions, \d+ of them are not called in the cases\n$/);
+      // A client that got no answer although there was one shows up at the server as a connection without use.
+      const right = /^tried \d\d+ functions, \d+ of them are not called in the cases\n$/;
+      assert.ok(right.test(stdout), `${stdout}\nconnections that the server closed: ${JSON.stringify(origin.idle)}`);
       assert.deepEqual([stderr, ended], ['', 'exit code 0']);
     }
   });

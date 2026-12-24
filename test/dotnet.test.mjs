@@ -275,8 +275,8 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
     const parts = 4; // most of the time they wait for something
     const runs = Array.from({ length: parts }, (_, i) => under(['faults', String(i), String(parts)], { options: ['--mocks', file], cli, timeoutMs: 150_000 }));
     for (const { stdout, ended } of await Promise.all(runs)) {
+      assert.equal(ended, 'exit code 0', stdout);
       assert.match(stdout, /^tried \d\d+ methods, \d+ of them are not called in the cases\n$/);
-      assert.equal(ended, 'exit code 0');
     }
     // These are only called when a process starts or ends.
     const once = methods.filter((name) => /^(End\.(Watch|get_IsLast)|Lines\.(Watch|Requests\.\.ctor|Requests\.OnEventSourceCreated)|Link\.(Connect|Meet|Read|Close|Disconnect|Announce)|Rule\.(Parse|\.ctor))$/.test(name));
@@ -465,10 +465,12 @@ app.Run();
           assert.equal(await (await fetch(`http://127.0.0.1:${port}/args`)).text(), `DOTNET_STARTUP_HOOKS=mine ${how === 'run with a hook' ? 'yes' : ''}`);
           if (how === 'run with a hook' && windows) {
             // As `dotnet watch` does it with an app that takes its time to end. Everything has to end along with it.
-            const list = spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout.split(/\r?\n/);
-            const run = list.map((line) => /^(\d+) (\d+) (.*)$/.exec(line)).filter((found) => found?.[3].includes(APP) && !/node|powershell/i.test(found[3]));
+            const list = spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout.split(/\r?\n/);
+            // By the port, which no other test has.
+            const run = list.map((line) => /^(\d+) (\d+) (?:dotnet|web)\.exe (.*)$/i.exec(line)).filter((found) => found?.[3].includes(`127.0.0.1:${port}`));
             const outer = run.find(([, , parent]) => !run.some(([, pid]) => pid === parent));
-            assert.ok(run.length >= 2 && outer, list.filter((line) => line.includes('dotnet')).join('\n'));
+            // `dotnet run`, the one that has our hook too, and the app.
+            assert.ok(run.length >= 3 && outer, run.map(([line]) => line).join('\n'));
             process.kill(Number(outer[1]), 'SIGKILL');
             await waitFor(() => fetch(`http://127.0.0.1:${port}/args`).then(() => false, () => true), { label: 'the end of the app' });
           }

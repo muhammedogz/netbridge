@@ -303,9 +303,9 @@ Future<void> main() async {
       request.headers.set('origin', 'http://shop.test');
       request.write('x');
       final response = await request.close();
-      print('\$path \${request.uri.path} \${response.statusCode} \${await utf8.decodeStream(response)} \${watch.elapsedMilliseconds >= 700}');
+      print('$path \${request.uri.path} \${response.statusCode} \${await utf8.decodeStream(response)} \${watch.elapsedMilliseconds >= 700}');
     } on SocketException catch (error) {
-      print('\$path \${error.message} \${error.osError?.message}');
+      print('$path \${error.message} \${error.osError?.message}');
     }
   }
   final response = await (await client.getUrl(Uri.parse('\${Platform.environment['ORIGIN']}/json'))).close();

@@ -11,6 +11,7 @@ const FILTER: [string, string][] = [
   ['timeout', 'words: every one has to match the url, method, status, error, headers or bodies'],
   ['-health', 'a leading minus hides what the word matches'],
   ['status:5xx', 'one attribute: url: host: path: method: status: source: from: op: kind:'],
+  ['status:not_found', 'how a gRPC call ended, by the name of its code; status:404 finds it too'],
   ['host:=localhost:80', 'with "=", the whole attribute and not a part of it'],
   ['from:lib/user.ts:12', 'made from this code: a file, a line of it, or a function'],
   ['op:GetUser', 'a GraphQL operation'],

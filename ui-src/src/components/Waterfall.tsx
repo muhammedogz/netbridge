@@ -1,6 +1,7 @@
-import { callSteps, startedAt, statusName, statusReason } from '../../../src/protocol';
+import type { CSSProperties } from 'react';
+import { callSteps, startedAt, statusName } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
-import { fmtWaited, pathOf, stackText, timingTitle } from '../lib';
+import { fmtWaited, fullStatus, pathOf, stackText, timingTitle } from '../lib';
 import { type Tree, placesOfAll } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
@@ -13,6 +14,13 @@ function waitShare(c: CapturedRequest, end: number): number | null {
   const total = end - startedAt(c);
   if (c.ttfbMs == null || total <= 0) return null;
   return Math.min(100, (c.ttfbMs / total) * 100);
+}
+
+/** What the status column says of a call. */
+function statusText(c: CapturedRequest): string {
+  const cls = statusClassOf(c);
+  if (c.grpc) return statusName(c);
+  return cls === 'error' ? 'err' : cls === 'pending' ? '…' : String(c.status);
 }
 
 /** Past this many calls a page's steps are only counted, not numbered call by call. */
@@ -79,6 +87,8 @@ export function Waterfall({
   const cached = calls.filter((c) => c.cache).length;
   const steps = callSteps(calls);
   const stepOf = steps > 1 ? stepNumbers(calls) : null;
+  // `NOT_FOUND` needs more room than `404`.
+  const longest = Math.max(...calls.map((c) => statusText(c).length));
 
   return (
     <div className="waterfall">
@@ -124,7 +134,7 @@ export function Waterfall({
           )}
         </ul>
       )}
-      <div className="wf-rows">
+      <div className="wf-rows" style={longest > 4 ? ({ '--wf-status': `${longest}ch` } as CSSProperties) : undefined}>
         {calls.map((c) => {
           const cls = statusClassOf(c);
           const repeats = tree.repeats.get(c.id)?.length;
@@ -147,8 +157,8 @@ export function Waterfall({
                 <CacheTag r={c} />
                 <span className={`method ${c.method}`}>{c.method}</span> <UrlCell url={c.url} gql={c.gql} />
               </span>
-              <span className={`wf-status ${cls === 'error' ? 'error' : cls ? `status-${cls[0]}` : ''}`} title={statusReason(c)}>
-                {c.grpc ? statusName(c) : cls === 'error' ? 'err' : cls === 'pending' ? '…' : c.status}
+              <span className={`wf-status ${cls === 'error' ? 'error' : cls ? `status-${cls[0]}` : ''}`} title={fullStatus(c)}>
+                {statusText(c)}
               </span>
               <span className="wf-track">
                 <span

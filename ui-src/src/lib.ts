@@ -278,14 +278,15 @@ function mdHeaders(title: string, headers?: Record<string, string>): string {
 }
 
 /** `404 Not Found`, or for gRPC `NOT_FOUND: no such product`. */
-function fullStatus(r: CapturedRequest): string {
+export function fullStatus(r: CapturedRequest): string {
   return [statusName(r), statusReason(r)].filter(Boolean).join(r.grpc ? ': ' : ' ');
 }
 
 /** How the call went, in a few words. */
 function mdStatus(r: CapturedRequest): string {
-  const status = r.status == null ? '' : `**${fullStatus(r)}**`;
-  if (r.state === 'error') return `${status && `${status}, then `}**ERROR** — ${r.error || 'request failed'}`;
+  const status = r.status == null && !r.grpc ? '' : `**${fullStatus(r)}**`;
+  // The code of a gRPC call has the error's message with it.
+  if (r.state === 'error' && !r.grpc) return `${status && `${status}, then `}**ERROR** — ${r.error || 'request failed'}`;
   if (r.state !== 'done') return status ? `${status} _(body still arriving)_` : '_(pending)_';
   return `${status || '**?**'}${r.cancelled ? ' _(the app stopped reading before the body ended)_' : ''}`;
 }

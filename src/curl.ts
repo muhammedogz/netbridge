@@ -18,6 +18,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { say } from './say';
 
 /** Programs that have an agent of their own. PHP can have libcurl built in. */
 const HAS_AGENT = /^(?:node|bun|deno|python|pypy|ruby|php|java|dotnet)[\d.]*$/;
@@ -103,15 +104,24 @@ export function curlAgent(program: string, given: NodeJS.ProcessEnv): string | u
   const env: NodeJS.ProcessEnv = { ...given, NODE_OPTIONS: undefined, LD_TRACE_LOADED_OBJECTS: undefined, LD_DEBUG: undefined, LC_ALL: 'C' };
   try {
     const loader = HAS_AGENT.test(path.basename(fs.realpathSync(program))) ? undefined : loaderOf(program);
-    if (!loader) return undefined;
-    const isFit = (libraries: string[] | undefined) => libraries?.filter((file) => /\/libcurl[^/]*\.so/.test(file)).length === 1 && !libraries.some((file) => SANITIZERS.test(file));
+    // Most of what netbridge starts has nothing to do with libcurl. Only a curl without the library is worth a word.
+    if (!loader) {
+      if (path.basename(program) === 'curl') throw new Error('it has all libraries built in, or is a script');
+      return undefined;
+    }
     const libraries = librariesOf(program, loader, env);
-    if (!isFit(libraries)) return undefined;
-    const library = libraryFor(libraries!, env);
-    const withOurs = librariesOf(program, loader, { ...env, LD_PRELOAD: preloading(library, env.LD_PRELOAD) });
-    return isFit(withOurs) && withOurs!.includes(library) ? library : undefined;
+    const count = libraries?.filter((file) => /\/libcurl[^/]*\.so/.test(file)).length;
+    if (!libraries || !count) {
+      if (path.basename(program) === 'curl') throw new Error('it has libcurl built in');
+      return undefined;
+    }
+    if (count > 1) throw new Error('it has more than one libcurl');
+    if (libraries.some((file) => SANITIZERS.test(file))) throw new Error('it was built with a sanitizer');
+    const library = libraryFor(libraries, env);
+    if (!librariesOf(program, loader, { ...env, LD_PRELOAD: preloading(library, env.LD_PRELOAD) })?.includes(library)) throw new Error("the loader doesn't take the library");
+    return library;
   } catch (err) {
-    if (given.NETBRIDGE_DEBUG) console.error(`[netbridge] no agent for ${program}: ${(err as Error).message}`);
+    if (given.NETBRIDGE_DEBUG) say(`[netbridge] calls of ${program} won't show up: ${(err as Error).message}`);
     return undefined;
   }
 }

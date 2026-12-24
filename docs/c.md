@@ -16,7 +16,7 @@ You see each request, with its headers, both bodies, the status, the time it too
 
 - Linux on x64 or arm64, with glibc.
 - A program that is linked to `libcurl.so`.
-- A C compiler that goes by the name `cc`, with the headers of glibc. The first time, netbridge compiles a small library and keeps it in `~/.cache/netbridge`. That takes about a second.
+- A C compiler that goes by the name `cc`, with the headers of glibc. The first time, netbridge compiles a small library and keeps it in `~/.cache/netbridge`. That takes a second or two.
 
 Where one of these is missing, the program runs as always and the list stays empty. With `NETBRIDGE_DEBUG=1` netbridge says why.
 

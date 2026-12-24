@@ -19,7 +19,7 @@ The line of the script is a guess. A shell doesn't tell which line it is at, so 
 ## What it needs
 
 - Linux on x64 or arm64, with glibc.
-- A C compiler that goes by the name `cc`, with the headers of glibc. The first time, netbridge compiles a small library and keeps it in `~/.cache/netbridge`. That takes about a second.
+- A C compiler that goes by the name `cc`, with the headers of glibc. The first time, netbridge compiles a small library and keeps it in `~/.cache/netbridge`. That takes a second or two.
 - A `curl` that uses the libcurl of the system, as in Debian, Ubuntu, Fedora and Arch.
 
 Where one of these is missing, the script runs as always and the list stays empty. With `NETBRIDGE_DEBUG=1` netbridge says why.

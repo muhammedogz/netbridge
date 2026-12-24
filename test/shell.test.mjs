@@ -200,10 +200,10 @@ exec 9>"$1/lock"
 curl -s -O --output-dir "$1" -D "$1/head" "$ORIGIN/big?kb=700" 9>&9
 ls "$1"; cat "$1/"big* | wc -c
 echo one | { curl -s -d @- "$ORIGIN/echo"; cat; }
-curl -s "$ORIGIN/slow?times=100" > /dev/null & pid=$!
-sleep 0.5; kill -TERM $pid; wait $pid 2>/dev/null; echo $?
-curl -s "$ORIGIN/slow?times=100" > /dev/null & pid=$!
-sleep 0.5; kill -KILL $pid; wait $pid 2>/dev/null; echo $?
+curl -sN "$ORIGIN/slow?times=1000" > "$1/TERM" & pid=$!
+while [ ! -s "$1/TERM" ]; do sleep 0.1; done; kill -TERM $pid; wait $pid 2>/dev/null; echo $?
+curl -sN "$ORIGIN/slow?times=1000" > "$1/KILL" & pid=$!
+while [ ! -s "$1/KILL" ]; do sleep 0.1; done; kill -KILL $pid; wait $pid 2>/dev/null; echo $?
 `);
     const runs = ['plain', 'nb'].map((name) => write(`${name}/.keep`, '')).map(path.dirname);
     const plain = await alone(['sh', script, runs[0]], { env });
@@ -251,22 +251,24 @@ sleep 0.5; kill -KILL $pid; wait $pid 2>/dev/null; echo $?
       never.close();
     }
   });
+});
+
+// On their own: these hold up the servers of the others.
+describe('the agent for curl', { skip }, () => {
+  let dir;
+  before(() => (dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-curl-'))));
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('downloads as fast as without', async () => {
+    const origin = await startOrigin();
     const command = ['curl', '-s', '-o', '/dev/null', `${origin.url}/big?kb=100000`];
     const plain = await alone(command);
     const { calls } = await under(command);
     assert.equal(calls[0].resBodySize, 102_400_000);
     // With curl's own trace it takes a hundred times as long.
     assert.ok(calls[0].durationMs < plain.ms * 5 + 5000, `${calls[0].durationMs} ms, and ${plain.ms} ms without`);
+    await origin.close();
   });
-});
-
-// On its own: it holds up the servers of the others while it compiles.
-describe('the agent for curl', { skip }, () => {
-  let dir;
-  before(() => (dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-curl-'))));
-  after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('is only loaded where it can be', () => {
     assert.equal(curlAgent('/bin/sh', process.env), undefined, 'without libcurl');

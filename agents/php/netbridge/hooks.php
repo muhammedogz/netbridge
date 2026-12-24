@@ -4,21 +4,46 @@ namespace _NetBridge;
 
 require __DIR__ . '/args.php';
 
-/** A call that is about to be made. */
+/**
+ * A call that is about to be made. Only the expression that Rewriter has put
+ * around it holds this object. So if it goes before the function has returned,
+ * that has thrown an exception.
+ */
 final class Pending
 {
     /** Gets what the function returned. Returns null to leave it, or a list with what the app gets instead. */
     public ?\Closure $after = null;
+    /** Is called instead if there was an exception. */
+    public ?\Closure $thrown = null;
+    private bool $isDone = false;
+    /** The one that this one is among the arguments of, or was made by. */
+    private ?\WeakReference $outer;
 
-    public function __construct(public int $at)
+    public function __construct()
     {
+        $this->outer = Hooks::$pending;
+        Hooks::$pending = \WeakReference::create($this);
+    }
+
+    public function done(): void
+    {
+        $this->isDone = true;
+        Hooks::$pending = $this->outer;
+    }
+
+    public function __destruct()
+    {
+        if (!$this->isDone) {
+            $this->done();
+            $this->thrown && Agent::quiet($this->thrown);
+        }
     }
 }
 
 final class Hooks
 {
-    /** @var Pending[] the innermost last. One whose function has thrown an exception stays until one below it is done. */
-    public static array $open = [];
+    /** The innermost. */
+    public static ?\WeakReference $pending = null;
     /** Open responses that the app reads from a stream, by the number of that. */
     public static array $streams = [];
 
@@ -36,7 +61,7 @@ final class Hooks
 
     public static function args(string $class, string $function, array $args): array
     {
-        $call = \end(self::$open);
+        $call = self::$pending?->get();
         $changed = $call ? Agent::quiet(static function () use ($class, $function, $args, $call) {
             Agent::load('Link', 'Mocks', 'Stack', 'Call', 'Curl', 'Streams');
             return (__NAMESPACE__ . "\\$class")::before($function, self::inOrder($function, $args), $call);
@@ -70,16 +95,12 @@ final class Hooks
 
 function mark(): Pending
 {
-    return Hooks::$open[] = new Pending(\count(Hooks::$open));
+    return new Pending();
 }
 
 function done(Pending $call, mixed $result, ?array $headers = null): mixed
 {
-    if (\count(Hooks::$open) === $call->at + 1) {
-        \array_pop(Hooks::$open);
-    } else {
-        \array_splice(Hooks::$open, $call->at);
-    }
+    $call->done();
     if (!$call->after) {
         return $result;
     }

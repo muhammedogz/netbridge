@@ -121,12 +121,18 @@ final class Script
             }
             $stream = \fopen("php://fd/$number", 'r');
             $is = $stream ? \fstat($stream) : false;
-            if ($is && $is['ino'] === $wanted['ino'] && $is['dev'] === $wanted['dev']) {
-                $found[] = $stream;
+            if ($is && $is['ino'] === $wanted['ino'] && $is['dev'] === $wanted['dev'] && \ftell($stream) === 0) {
+                $found[] = $number;
             }
+            // Or the next number in the list may turn out to be this one.
+            $stream && \fclose($stream);
         }
         // With more than one there is no telling which it is.
-        return \count($found) === 1 && \ftell($found[0]) === 0 && $wanted['size'] > 0 && \fseek($found[0], 0, \SEEK_END) === 0;
+        if (\count($found) !== 1 || $wanted['size'] === 0) {
+            return false;
+        }
+        $stream = \fopen("php://fd/$found[0]", 'r');
+        return \fseek($stream, 0, \SEEK_END) === 0 && \fclose($stream);
     }
 
     public static function isWaiting(): bool

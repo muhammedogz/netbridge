@@ -52,6 +52,18 @@ final class Streams
             self::after($function, $call, $result, $headers ?? self::lastHeaders(), (int) $flags, $rule, $options);
             return null;
         };
+        // Many an app has an error handler that makes an exception of a warning.
+        $pending->thrown = static function () use ($call, $rule): void {
+            $answer = \array_slice(self::answers(self::lastHeaders() ?? []), -1)[0] ?? null;
+            if ($rule && Mocks::action($rule) === 'fail') {
+                $call->fail(Mocks::refusal($rule));
+            } elseif ($answer && $answer[0] >= 400) {
+                $call->response(...$answer);
+                $call->end(true);
+            } else {
+                $call->fail('the error handler of the app has thrown an exception for it');
+            }
+        };
         if ($detour === null) {
             return null;
         }
@@ -119,12 +131,14 @@ final class Streams
             }
             $call = new Call($status === 307 || $status === 308 ? (string) ($options['method'] ?? 'GET') : 'GET', self::resolve($call->url, $location), []);
         }
+        // PHP takes a body out of its chunks, unless it is told not to.
+        $isChunked = ($options['auto_decode'] ?? true) === false && \preg_grep('/^transfer-encoding: *chunked/i', $lines ?? []);
         if (\is_resource($result)) {
-            Reads::begin($result, $call, $headers);
+            Reads::begin($result, $call, $headers, $isChunked ? new Chunks() : null);
             return;
         }
         if (\is_string($result)) {
-            $call->responseBody($result);
+            $call->responseBody($isChunked ? (new Chunks())->body($result) : $result);
         } elseif (\is_array($result) && $function === 'file') {
             $call->responseBody(\implode($flags & \FILE_IGNORE_NEW_LINES ? "\n" : '', $result));
         } elseif (\is_int($result)) {
@@ -166,13 +180,13 @@ final class Streams
 final class Reads
 {
     /** @param resource $stream */
-    public static function begin($stream, Call $call, array $headers): void
+    public static function begin($stream, Call $call, array $headers, ?Chunks $chunks): void
     {
         $size = null;
         foreach ($headers as [$name, $value]) {
             $size = \strcasecmp($name, 'content-length') === 0 ? (int) $value : $size;
         }
-        Hooks::$streams[\get_resource_id($stream)] = [$call, $size];
+        Hooks::$streams[\get_resource_id($stream)] = [$call, $size, $chunks];
     }
 
     public static function before(string $function, array $args, Pending $pending): ?array
@@ -190,13 +204,14 @@ final class Reads
             if (!isset(Hooks::$streams[$id])) {
                 return null;
             }
-            [$call, $left] = Hooks::$streams[$id];
+            [$call, $left, $chunks] = Hooks::$streams[$id];
+            $result = $chunks && \is_string($result) ? $chunks->body($result) : $result;
             $size = \is_string($result) ? \strlen($result) : (int) $result;
             $call->responseBody(\is_string($result) ? $result : '', $size);
             if ($left !== null) {
                 Hooks::$streams[$id][1] = $left -= $size;
             }
-            if ($left !== null ? $left <= 0 : (\is_resource($stream) && \stream_get_meta_data($stream)['eof'])) {
+            if ($left !== null ? $left <= 0 : ($chunks?->isDone || \is_resource($stream) && \stream_get_meta_data($stream)['eof'])) {
                 self::over($id, true);
             }
             return null;
@@ -208,7 +223,7 @@ final class Reads
     {
         [$call, $left] = Hooks::$streams[$id];
         unset(Hooks::$streams[$id]);
-        $call->end(!$isWhole && $left !== 0);
+        $call->end(!$isWhole && $left !== 0 && !$chunks?->isDone);
     }
 
     public static function end(): void
@@ -216,5 +231,41 @@ final class Reads
         foreach (\array_keys(Hooks::$streams) as $id) {
             self::over($id, false);
         }
+    }
+}
+
+/** Takes the sizes out of a body that comes in chunks. */
+final class Chunks
+{
+    public bool $isDone = false;
+    private string $rest = '';
+    /** Bytes left of this chunk, with the end of line behind it. */
+    private int $left = 0;
+
+    public function body(string $data): string
+    {
+        $data = $this->rest . $data;
+        $this->rest = '';
+        $body = '';
+        while ($data !== '' && !$this->isDone) {
+            if ($this->left > 0) {
+                $part = \substr($data, 0, $this->left);
+                $this->left -= \strlen($part);
+                $data = \substr($data, \strlen($part));
+                // The last two bytes are that end of line, or what there is of it.
+                $body .= \substr($part, 0, \max(0, \strlen($part) - \max(0, 2 - $this->left)));
+                continue;
+            }
+            $end = \strpos($data, "\n");
+            if ($end === false) {
+                $this->rest = $data;
+                break;
+            }
+            $size = (int) \hexdec(\trim(\explode(';', \substr($data, 0, $end))[0]));
+            $data = \substr($data, $end + 1);
+            $this->isDone = $size === 0;
+            $this->left = $size + 2;
+        }
+        return $body;
     }
 }

@@ -67,6 +67,15 @@ final class Call {
         tell("request", new Message().add("headers", headers.list));
     }
 
+    /** How many of this many bytes there is still room for. Only those need to be in the array for the next piece, whose count is that of all. */
+    synchronized int wantedOfRequest(long count) {
+        return (int) Math.min(sent.room, count);
+    }
+
+    synchronized int wantedOfResponse(long count) {
+        return (int) Math.min(received.room, count);
+    }
+
     void requestBody(byte[] data, int from, int count, String type) {
         piece("request", sent, data, from, count, type);
     }

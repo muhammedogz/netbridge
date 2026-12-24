@@ -16,9 +16,6 @@ public final class Agent {
         "com.oracle.svm.",
     };
 
-    /** Set while the agent itself uses what it has hooks in. */
-    private static final ThreadLocal<Boolean> BUSY = new ThreadLocal<Boolean>();
-
     private static Instrumentation instrumentation;
 
     private Agent() {
@@ -35,15 +32,6 @@ public final class Agent {
         } catch (ReflectiveOperationException error) {
             Quiet.trouble(error);
         }
-    }
-
-    static boolean isBusy() {
-        return BUSY.get() != null;
-    }
-
-    static void busy(boolean isSo) {
-        if (isSo) BUSY.set(true);
-        else BUSY.remove();
     }
 
     public static void start(Instrumentation instrumentation) throws Exception {

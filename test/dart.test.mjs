@@ -24,6 +24,8 @@ const windows = process.platform === 'win32';
 const given = process.env.NETBRIDGE_TEST_DART;
 const frog = process.env.NETBRIDGE_TEST_DART_FROG;
 const flutter = process.env.NETBRIDGE_TEST_FLUTTER;
+/** An emulator or a phone, by its id. Otherwise the app runs on this machine, in the one that `flutter test` uses. */
+const phone = process.env.NETBRIDGE_TEST_FLUTTER_DEVICE;
 
 function findDart() {
   // On Windows the one of Flutter is a .bat, which spawn() can't start.
@@ -490,9 +492,11 @@ Future<void> main() async {
   // On the device that Flutter has for tests, which needs no phone and no emulator.
   it('works with Flutter', { skip: !flutter && 'NETBRIDGE_TEST_FLUTTER is not set' }, async () => {
     const cwd = path.join(dir, 'flutter');
-    assert.equal(spawnSync(flutter, ['pub', 'get'], { cwd }).status, 0);
+    assert.equal(spawnSync(flutter, phone ? ['create', '--platforms=android,ios', '--project-name=phone', '.'] : ['pub', 'get'], { cwd }).status, 0);
+    // How an Android emulator gets to this machine. An iOS simulator is on it.
+    const from = phone?.startsWith('emulator-') ? origin.url.replace('127.0.0.1', '10.0.2.2') : origin.url;
     const tool = path.join(dir, 'flutter.pid');
-    const nb = await runCli({ command: [flutter, 'run', '-d', 'flutter-tester', '--pid-file', tool, `--dart-define=ORIGIN=${origin.url}`], cwd, env: envOf({ FLUTTER_SUPPRESS_ANALYTICS: 'true' }) });
+    const nb = await runCli({ command: [flutter, 'run', '-d', phone ?? 'flutter-tester', '--pid-file', tool, `--dart-define=ORIGIN=${from}`], cwd, env: envOf({ FLUTTER_SUPPRESS_ANALYTICS: 'true' }) });
     try {
       const main = path.join(cwd, 'lib', 'main.dart');
       const check = async (label) => {
@@ -503,7 +507,7 @@ Future<void> main() async {
           assert.deepEqual([calls[i].stack[0].file, calls[i].stack[0].line], ['lib/main.dart', lines.findIndex((line) => line.includes(text)) + 1]);
         }
       };
-      await waitFor(() => /SAW 200 .* ok/.test(nb.output), { timeoutMs: 90_000, label: 'the app' });
+      await waitFor(() => /SAW 200 .* ok/.test(nb.output), { timeoutMs: phone ? 900_000 : 90_000, label: 'the app' });
       await check('the first calls');
       const rule = { url: '/json', response: { status: 418, headers: { 'x-mock': 'yes' }, body: 'mocked' } };
       await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rule) });

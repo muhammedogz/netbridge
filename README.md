@@ -19,7 +19,7 @@ npx netbridge -- next dev
 
 Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
-netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Your app can run on Node, on [Bun or Deno](#bun-and-deno), or on [Python](#python), where it captures requests, httpx, aiohttp and urllib.
+netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node, on [Bun or Deno](#bun-and-deno), or on [Python](#python), where it captures requests, httpx, aiohttp and urllib.
 
 ## Quick start
 
@@ -73,7 +73,7 @@ Click a row to read headers and bodies. JSON is coloured and folds, and every bo
 
 **Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The chips below the box narrow the list by method, status and source, the `time` boxes by duration. [Filtering](#filtering) has the whole syntax.
 
-**Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
+**Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt, and a gRPC call as `grpcurl`. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
 
 **Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only the rows shown.
 
@@ -103,7 +103,7 @@ With Next.js the header row also says what the request was: `page` for a full pa
 
 The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's detail pane leads back to its request. If you'd rather have one row per call in the order they came, pick **flat list** in the settings menu. The flat list hides inbound requests unless the `inbound` chip is on.
 
-You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules (for `http2`, those with a `request` handler), and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
+You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
 Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
 
@@ -125,7 +125,7 @@ netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files
 
 Under `next start` a call has its line if the build made source maps for your server code. Next.js 16 makes them with Turbopack, its default bundler. For a webpack build, the default in older versions, set `experimental: { serverSourceMaps: true }` in `next.config.js`.
 
-Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. The Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent and got do that too, and their calls have no line. Neither has a request that an undici `Pool` held back until one of its connections was free.
+Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. The Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent, got and Connect's client for Node do that too, and their calls have no line. Neither has a request that an undici `Pool` held back until one of its connections was free.
 
 ## What the Next.js cache answered
 
@@ -207,6 +207,27 @@ Every GraphQL call goes to the same `/graphql` url, so the list shows the operat
 
 GraphQL servers answer 200 even when an operation fails, and put the failure in an `errors` array. netbridge marks such a call with a red **errors** tag. The Request tab shows the variables and the query of each operation apart from the JSON around them.
 
+## HTTP/2 and gRPC
+
+Calls through Node's `http2` module show up like all others. got and axios make them when you turn HTTP/2 on, and so do the clients for gRPC.
+
+gRPC answers with HTTP status 200 even when a call fails, so the list shows the code the call ended with, such as `OK`, `NOT_FOUND` or `UNAVAILABLE`. The detail pane has the server's error message, the metadata, the trailers and the messages as JSON. Where a method streams, you get a list of its messages. `status:not_found` in the filter box finds a code by its name. `status:4xx` finds it too, along with every other code that puts the blame on the request.
+
+On the wire the fields of a message have numbers. Their names are only in your `.proto` files. `@grpc/grpc-js` gives netbridge the message as your code had it, with names, and most of the others are built on that package. nice-grpc, NestJS and the Google Cloud clients are. The names are there too when Next.js or another bundler has put the package into its own files. For a client that isn't built on it, such as Connect with its binary format, you see the numbers:
+
+```json
+{ "1": "7", "2": "Running shoe", "3": { "1": 4999, "2": "EUR" } }
+```
+
+The same goes for protobuf that is sent over plain HTTP.
+
+What doesn't work yet:
+
+- [Mock rules](#mocking-backends) don't apply to calls through the `http2` module, gRPC included.
+- netbridge can't [send a gRPC call again](#replay). Copy it as `grpcurl` and run that.
+- On Python, gRPC calls don't show up.
+- On Bun 1.2.15 `@grpc/grpc-js` gets no answers, and on Deno 2.6.7 the `http2` module is incomplete. Both are like that without netbridge too. Bun 1.3.14 and Deno 2.7.14 are fine.
+
 ## Tokens
 
 A 401 usually comes down to the token. It has expired, was issued for another audience, or lacks a scope. netbridge decodes the JWTs in a request's headers and shows their claims on the Request tab: `iss`, `sub`, `aud`, `azp`, `scope`, and `exp` measured against the moment the call went out. A call made with an expired token gets a red **token expired** badge. The JWT can be in `Authorization: Bearer …` or `Authorization: DPoP …`, in a `DPoP` proof, or be the whole value of any other header.
@@ -243,7 +264,7 @@ The first enabled rule that matches wins. A rule looks at the method and the url
 
 Edit the file and the running app follows in about a second. netbridge tells you when a rule has a mistake in it, such as a `status` next to the `url` instead of inside `response`. At the start it stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only. **copy as a mocks file** in the rule list copies them in this format.
 
-Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every call that netbridge captures in Python. Calls through undici's own API are captured but not mocked. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
+Mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch, and for every call that netbridge captures in Python. On Node, Bun and Deno, calls through undici's own API or the `http2` module are captured but not mocked. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one. A rule made in the UI or over the API takes a few milliseconds to reach a process that has just started. `fetch` waits for it, the `http` module can't, so use `--mocks` for calls made right at startup.
 
 ## The bubble (`--overlay`)
 
@@ -271,8 +292,8 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 | `host:=localhost:80` | go to exactly that host, so not to `localhost:8080`. A `=` after `host:`, `url:`, `path:`, `from:` or `op:` compares the whole value |
 | `path:/v1/` | contain it in the path or query string |
 | `method:post` | use that method |
-| `status:404` `status:4xx` | got that status (`x` is any digit). `status:error` and `status:pending` match failed and in-flight requests |
-| `source:http` | came from that source: `fetch`, `http`, `undici`, `cache` (answered by Next.js), `inbound` (requests your server received) or `replay` |
+| `status:404` `status:4xx` | got that status (`x` is any digit). `status:error` and `status:pending` match failed and in-flight requests, `status:not_found` a gRPC call that ended with this code |
+| `source:http` | came from that source: `fetch`, `http`, `http2`, `grpc`, `undici`, `cache` (answered by Next.js), `inbound` (requests your server received) or `replay` |
 | `from:lib/user.ts` `from:page.tsx:12` `from:getUser` | were made from that file, line or function. Every line in the detail pane counts, not only the one in the list |
 | `op:GetUser` `op:mutation` | sent a GraphQL operation with that name or type. `operation:` works too |
 | `kind:action` | inbound requests of that kind: `page`, `navigation`, `prefetch`, `action` or `api` |
@@ -329,6 +350,7 @@ netbridge -- next dev
            (Next.js workers included; env vars propagate where CLI flags can't)
              ├─ wraps globalThis.fetch       → fetch, ky, …
              ├─ wraps http/https.request     → axios, got, …
+             ├─ wraps http2 and grpc-js      → gRPC, axios over HTTP/2, …
              ├─ listens on undici's channels → undici.request, Pool, …
              ├─ tracks the app's own server  → which request made each call
              ├─ reads the call stack         → which line of your code did
@@ -432,6 +454,7 @@ A replay can differ from the original:
 - It leaves out header values that were redacted (`«redacted»`). Paste the real ones in the editor to send them.
 - netbridge works out computed headers such as `host` and `content-length` again.
 - It doesn't follow redirects, so a 302 shows as a 302.
+- gRPC calls can't be sent again. Their copy menu has `grpcurl` instead.
 - Of a body over the capture limit it sends only the part that was kept. Raise `NETBRIDGE_BODY_LIMIT` to replay large uploads.
 - A `POST` turned into a `GET` leaves its body behind, unless you give it one.
 - netbridge doesn't capture the body of an inbound request. To replay a `POST` your server received, use the API and pass its `body`.
@@ -444,7 +467,7 @@ A replay can differ from the original:
 - Next.js runs Edge middleware and Edge functions in a sandbox. netbridge lists the calls they send, but not the lines they came from, nor the calls that the cache answered. Mock rules don't apply to them, and up to Next.js 14 their bodies are missing.
 - A `fetch` that MSW or nock answers inside your app never gets to netbridge.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
-- Calls over Node's `http2` module, which gRPC clients use, don't show up. Of a WebSocket you see the handshake at most, not the messages.
+- [HTTP/2 and gRPC](#http2-and-grpc) calls can't be mocked, and gRPC calls can't be sent again. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
 - netbridge can't see processes that run on something other than Node, Bun, Deno or Python, such as curl or a Go server. [Bun and Deno](#bun-and-deno) and [Python](#python) have a few limits of their own.
 
@@ -457,7 +480,7 @@ pnpm test       # node:test suites against the built CLI (no network needed)
 pnpm lint       # Biome
 ```
 
-`node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
+`node test/run.mjs <name>` runs only the matching suites (`node test/run.mjs clients`). The suites drive the real CLI against a local origin. They cover capture through fetch, http, http2, gRPC, undici and real clients (axios, got, ky, node-fetch), what an app sees with and without netbridge, request correlation, mock rules, the overlay, the MCP server, replay, the collector's guards, buffer limits and the CLI itself. `NETBRIDGE_HEAVY_TESTS=1` adds a slow case that pushes the collector past V8's maximum string length.
 
 `node test/run.mjs runtimes` tests apps on Bun and Deno, and skips the one that isn't installed. `NETBRIDGE_TEST_RUNTIME=bun node test/run.mjs capture` runs the apps of another suite on Bun. For Deno, use `NETBRIDGE_TEST_RUNTIME="deno run -A"`.
 

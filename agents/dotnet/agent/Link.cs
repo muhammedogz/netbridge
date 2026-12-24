@@ -120,7 +120,7 @@ internal static class Link
     /// <summary>Write what the system takes. False if a thread has the rest, and the lock with it.</summary>
     private static bool Write()
     {
-        if (socket == null && !Connect())
+        if (!Connect())
         {
             Discard();
             return true;
@@ -221,8 +221,10 @@ internal static class Link
         }
     }
 
+    /// <summary>Have a connection, if there is a collector. The messages of a process belong into one.</summary>
     private static bool Connect()
     {
+        if (socket != null) return true;
         if (isOver || Now < retryAt) return false;
         try
         {
@@ -318,10 +320,7 @@ internal static class Link
         if (!Lock.Wait(isKnown ? 0 : socket == null ? LongPatience : TimeLeft)) return rules;
         try
         {
-            if (socket != null || Connect())
-            {
-                if (Meet(TimeLeft)) Read();
-            }
+            if (Connect() && Meet(TimeLeft)) Read();
         }
         catch (SocketException)
         {

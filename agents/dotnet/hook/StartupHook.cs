@@ -16,15 +16,26 @@ internal static class StartupHook
     {
         try
         {
-            if (Environment.Version.Major < OldestVersion || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NETBRIDGE_PORT")) || IsOfSdk(AppContext.BaseDirectory)) return;
-            var folder = Path.GetDirectoryName(typeof(StartupHook).Assembly.Location);
-            Assembly.LoadFrom(Path.Combine(folder!, "netbridge-agent.dll")).GetType("Netbridge.Agent")!.GetMethod("Start")!.Invoke(null, null);
+            if (Environment.Version.Major < OldestVersion || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NETBRIDGE_PORT"))) return;
+            if (!IsOfSdk(AppContext.BaseDirectory))
+            {
+                InAgent("Agent", "Start");
+                return;
+            }
+            // Someone has this start an app with other hooks.
+            var hooks = Array.Find(Environment.GetCommandLineArgs(), arg => arg.StartsWith("DOTNET_STARTUP_HOOKS="));
+            if (hooks != null && !hooks.Contains(Self)) InAgent("Restart", "With", hooks, hooks + Path.PathSeparator + Self);
         }
         catch (Exception error)
         {
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NETBRIDGE_DEBUG"))) Console.Error.WriteLine("[netbridge] the .NET agent did not start: " + error);
         }
     }
+
+    private static string Self => typeof(StartupHook).Assembly.Location;
+
+    private static void InAgent(string type, string method, params object[] args) =>
+        Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Self)!, "netbridge-agent.dll")).GetType("Netbridge." + type)!.GetMethod(method)!.Invoke(null, args);
 
     /// <summary>
     /// `dotnet run` and `dotnet watch` are programs on .NET too, and so are the compiler and NuGet, which they start.

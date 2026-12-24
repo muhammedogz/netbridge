@@ -21,6 +21,9 @@ public static class Faults
     /// <summary>They take seconds, or tell of little that the others don't.</summary>
     private static readonly string[] TooSlow = { "GrpcTooLate", "Cancelled", "TooSlow", "Big", "Server" };
 
+    /// <summary>Windows tries a port that nobody listens on for two seconds.</summary>
+    private static readonly string[] TooSlowOnWindows = { "Refused", "GrpcRefused" };
+
     public static async Task<int> Run(string[] args)
     {
         var (part, parts) = args.Length > 1 ? (int.Parse(args[0]), int.Parse(args[1])) : (0, 1);
@@ -29,7 +32,7 @@ public static class Faults
         var fault = agent.GetType("Netbridge.Fault") ?? throw new InvalidOperationException("this agent can't fail");
         var methods = (string[])fault.GetField("Methods")!.GetValue(null)!;
         FieldInfo current = fault.GetField("Current")!, hits = fault.GetField("Hits")!;
-        var names = Cases.All.Keys.Except(TooSlow).ToArray();
+        var names = Cases.All.Keys.Except(TooSlow).Except(OperatingSystem.IsWindows() ? TooSlowOnWindows : Array.Empty<string>()).ToArray();
 
         async Task<Dictionary<string, string>> See()
         {

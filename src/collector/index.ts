@@ -290,7 +290,10 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         server.removeListener('listening', onListening);
         // Stop before 65536: server.listen() throws a synchronous RangeError on
         // an out-of-range port, which would escape this handler uncaught.
-        if (err.code === 'EADDRINUSE' && attempts < PORT_RANGE && port < 65535) {
+        // Windows keeps ranges of ports for itself, and has EACCES for those. For
+        // the ports below 1024 that means what it says.
+        const isTaken = err.code === 'EADDRINUSE' || (err.code === 'EACCES' && port >= 1024);
+        if (isTaken && attempts < PORT_RANGE && port < 65535) {
           tryListen(port + 1);
         } else {
           reject(err);

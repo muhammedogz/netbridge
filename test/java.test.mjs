@@ -4,7 +4,8 @@
  * built here, with the JDK in JAVA_HOME or on the PATH, which has to be one for
  * Java 17 or later. Without one, or without the libraries from Maven Central,
  * the tests are left out, unless NETBRIDGE_TEST_JAVA names the `java` that the
- * app has to run on, see ci.yml.
+ * app has to run on, see ci.yml. In CI they have jobs of their own, and are left
+ * out in all others.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +28,7 @@ const java = given ?? (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 
 const AGENT = javaAgent(path.join(ROOT, 'dist'));
 
 /** Why there are no tests, if there are none. */
-let missing = !AGENT && 'netbridge was built without the agent';
+let missing = AGENT ? !given && process.env.CI && 'another job in CI does this' : 'netbridge was built without the agent';
 /** What `java` needs for each of the apps, see the build script. */
 let apps;
 if (!missing) {
@@ -224,6 +225,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   function assertParents(calls) {
     const made = calls.filter((call) => caseOf(call).startsWith('in-'));
     for (const call of made) {
+      if (caseOf(call).endsWith('Worker') && !call.parentId) continue;
       const parent = calls.find(({ id }) => id === call.parentId);
       assert.deepEqual([parent && caseOf(parent), parent?.source], [caseOf(call).slice(3), 'inbound'], call.url);
     }
@@ -306,6 +308,12 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
           assert.deepEqual([requests, own], [[], []], name);
           continue;
         }
+        if (name.endsWith('Worker')) {
+          // A thread that a library has made during the first of them is there for the others too. Nobody knows for which.
+          const isFirst = name === names.find((other) => other.endsWith('Worker'));
+          assert.deepEqual([requests.length, own.map((call) => !!call.parentId)], [isFirst ? 1 : 0, [isFirst]], name);
+          continue;
+        }
         assert.ok(requests.length && own.length, name);
         const [asked] = calls.filter((call) => call.source !== 'inbound' && caseOf(call) === name);
         for (const request of requests) {
@@ -342,6 +350,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const wanted = {
         grpcAsync: [UNARY[0]],
         grpcCancelled: [`${SHOP}/GetProduct > CANCELLED the app canceled the call`],
+        grpcFoundSoon: [UNARY[0]],
         grpcInProcess: UNARY,
         grpcOkHttp: UNARY,
         grpcRefused: [`${SHOP}/GetProduct {"id":"7"} > UNAVAILABLE refused`],

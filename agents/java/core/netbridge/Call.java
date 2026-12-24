@@ -37,7 +37,9 @@ final class Call {
     private final double epoch = System.currentTimeMillis() - ticks();
     private final Side sent = new Side(), received = new Side();
     private double toldAt;
-    private boolean isAnswered, isOver;
+    private boolean isAnswered;
+    /** Others ask for it without waiting. */
+    private volatile boolean isOver;
     /** The bytes that the response has, if it says so. */
     private long expected = -1;
 

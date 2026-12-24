@@ -7,25 +7,62 @@ import java.lang.reflect.Field;
  * pool has it attached, and stays the object that it is: the app may compare it, or look for it in the queue.
  */
 final class Context {
-    private static final InheritableThreadLocal<Call> INBOUND = new InheritableThreadLocal<Call>();
+    /**
+     * A thread that a library has made while the app was handling a request may be there for that request, or for all
+     * that follow. So it has the request for only as long as that isn't over.
+     */
+    private static final class Lent {
+        final Call inbound;
+
+        Lent(Call inbound) {
+            this.inbound = inbound;
+        }
+    }
+
+    /** A Call, or one that is lent. */
+    private static final class Inherited extends InheritableThreadLocal<Object> {
+        /** Within `new Thread()` of the app, where an error in here would be one for the app. */
+        @Override
+        protected Object childValue(Object parent) {
+            try {
+                return passedOn(parent);
+            } catch (Throwable error) {
+                Quiet.trouble(error);
+                return null;
+            }
+        }
+    }
+
+    private static final Inherited INBOUND = new Inherited();
     private static final Attached<Call> JOBS = new Attached<Call>();
 
     private Context() {
     }
 
+    private static Object passedOn(Object value) {
+        Call inbound = in(value);
+        return inbound == null || Lines.isFromApp() ? inbound : new Lent(inbound);
+    }
+
+    private static Call in(Object value) {
+        if (!(value instanceof Lent)) return (Call) value;
+        Call inbound = ((Lent) value).inbound;
+        return inbound.isOver() ? null : inbound;
+    }
+
     static Call inbound() {
-        return INBOUND.get();
+        return in(INBOUND.get());
     }
 
     /** Returns the one that was there before. */
     static Call enter(Call inbound) {
-        Call before = INBOUND.get();
+        Object before = INBOUND.get();
         if (before != inbound) INBOUND.set(inbound);
-        return before;
+        return in(before);
     }
 
     static void carry(Object job) {
-        Call inbound = INBOUND.get();
+        Call inbound = inbound();
         // A virtual thread that goes on is a job too, and has the request already.
         if (inbound != null && !job.getClass().getName().startsWith("java.lang.VirtualThread")) JOBS.put(job, inbound);
     }
@@ -50,23 +87,69 @@ final class Context {
             Call inbound = JOBS.get(self);
             // What a pool makes of a plain Runnable or Callable.
             if (inbound == null && self.getClass().getName().startsWith("java.util.concurrent.ForkJoinTask$")) inbound = JOBS.get(jobIn(self));
-            if (inbound == null) return null;
-            Call before = enter(inbound);
-            return before == null ? NOBODY : before;
+            return inbound == null ? null : during(inbound);
         }
 
         @Override
         Object after(Object state, Object self, Object[] args, Object result) {
-            if (state != null) enter(state == NOBODY ? null : (Call) state);
+            goBack(state);
             return result;
         }
 
         @Override
         void failed(Object state, Object self, Object[] args, Throwable error) {
-            after(state, self, args, null);
+            goBack(state);
         }
     };
     private static final Object NOBODY = new Object();
+
+    /** Returns what goBack() needs to have the one from before again. */
+    private static Object during(Call inbound) {
+        Call before = enter(inbound);
+        return before == null ? NOBODY : before;
+    }
+
+    private static void goBack(Object state) {
+        if (state != null) enter(state == NOBODY ? null : (Call) state);
+    }
+
+    /** The run() of a thread that is there for all requests that follow, and not only for the one that it was made for. */
+    private static final Hook FOR_ALL = new Hook() {
+        @Override
+        Object before(Object self, Object[] args) {
+            enter(null);
+            return null;
+        }
+    };
+
+    /** `interceptContinuation(continuation)` has the rest of a coroutine for its dispatcher, whatever that goes on after. */
+    private static final Hook SUSPENDED = new Hook() {
+        @Override
+        Object after(Object state, Object self, Object[] args, Object result) {
+            carry(result);
+            return result;
+        }
+    };
+
+    /** The next part of a coroutine. One that doesn't belong to a request runs in between those that do. */
+    private static final Hook RESUMED = new Hook() {
+        @Override
+        Object before(Object self, Object[] args) throws Exception {
+            return during(JOBS.get(Its.call(self, Its.has(self, DELEGATE, 0) ? DELEGATE : "getDelegate")));
+        }
+
+        @Override
+        Object after(Object state, Object self, Object[] args, Object result) {
+            goBack(state);
+            return result;
+        }
+
+        @Override
+        void failed(Object state, Object self, Object[] args, Throwable error) {
+            goBack(state);
+        }
+    };
+    private static final String DELEGATE = "getDelegate$kotlinx_coroutines_core";
 
     private static Object jobIn(Object task) throws IllegalAccessException {
         for (String name : new String[] {"runnable", "callable"}) {
@@ -87,14 +170,10 @@ final class Context {
             .add(concurrent + "ScheduledThreadPoolExecutor", "delayedExecute", "", PASSED_ON)
             .add("java/util/Timer", "sched", "", PASSED_ON)
             .addRunner("java/util/TimerThread", "mainLoop")
-            // It is there for all that follow, and not only for the request that it was made for.
-            .add(concurrent + "ForkJoinWorkerThread", "run", "()", new Hook() {
-                @Override
-                Object before(Object self, Object[] args) {
-                    enter(null);
-                    return null;
-                }
-            })
+            .add(concurrent + "ForkJoinWorkerThread", "run", "()", FOR_ALL)
+            .add("kotlinx/coroutines/scheduling/CoroutineScheduler$Worker", "run", "()", FOR_ALL)
+            .add("kotlinx/coroutines/CoroutineDispatcher", "interceptContinuation", "", SUSPENDED)
+            .add("kotlinx/coroutines/DispatchedTask", "run", "()", RESUMED)
             .add(concurrent + "ForkJoinTask", "doExec", "()", RUN)
             .add(concurrent + "ForkJoinTask", "fork", "()", new Hook() {
                 @Override

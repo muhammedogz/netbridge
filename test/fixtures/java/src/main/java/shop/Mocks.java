@@ -39,6 +39,8 @@ public final class Mocks {
             for (String name : new String[] {"jdk", "jdk-async"}) clients.put(name, (Client) Class.forName("shop.JdkMocks").getMethod(name.replace("-a", "A")).invoke(null));
         }
         for (String name : names.length > 0 ? names : clients.keySet().toArray(new String[0])) {
+            // The first call takes longer than the others.
+            clients.get(name).send(Cases.ORIGIN + "/echo", 30000);
             for (String[] one : new String[][] {
                 {"answer", Cases.ORIGIN + "/answer", "5000"},
                 {"nowhere", "https://nowhere.test/items", "5000"},

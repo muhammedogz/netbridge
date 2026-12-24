@@ -5,27 +5,32 @@ import java.net.URL;
 import java.util.Arrays;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+
+import org.apache.hc.core5.concurrent.DefaultThreadFactory;
 
 /**
  * What a server does for a request, in each way that an app has to hand it on to another thread. All pools are there
  * for all requests, and their threads were made by some other one.
  */
 final class Work {
-    static final String[] ALL = {"Here", "Thread", "Pool", "Scheduled", "Timer", "ForkJoin", "Fork", "Common", "Chain", "Both", "Streams", "Virtual", "None"};
+    static final String[] ALL = {"Here", "Thread", "Pool", "Scheduled", "Timer", "ForkJoin", "Fork", "Common", "Chain", "Both", "Streams", "Virtual", "Coroutine", "Library", "Worker", "None"};
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2);
     private static final ScheduledExecutorService SCHEDULED = Executors.newScheduledThreadPool(1);
     private static final ForkJoinPool FORK_JOIN = new ForkJoinPool(2);
     private static final Timer TIMER = new Timer(true);
     private static ExecutorService virtual;
+    private static BlockingQueue<Runnable> worker;
 
     private Work() {
     }
@@ -81,6 +86,16 @@ final class Work {
                 return Arrays.asList(1, 2, 3, 4).parallelStream().map((i) -> quietly(call)).reduce("", String::concat);
             case "Virtual":
                 return virtual().submit(call).get();
+            case "Coroutine":
+                return Coroutine.of(() -> quietly(call));
+            case "Library":
+                CompletableFuture<String> soon = new CompletableFuture<>();
+                new DefaultThreadFactory("library", true).newThread(() -> soon.complete(quietly(call))).start();
+                return soon.get();
+            case "Worker":
+                CompletableFuture<String> done = new CompletableFuture<>();
+                worker().add(() -> done.complete(quietly(call)));
+                return done.get();
             default:
                 return "nothing";
         }
@@ -94,6 +109,20 @@ final class Work {
         } catch (NoSuchMethodException error) {
             return POOL;
         }
+    }
+
+    /** What the one thread does that a library has made for all, within the first of the requests. */
+    private static synchronized BlockingQueue<Runnable> worker() {
+        if (worker != null) return worker;
+        BlockingQueue<Runnable> jobs = worker = new LinkedBlockingQueue<>();
+        new DefaultThreadFactory("worker", true).newThread(() -> {
+            try {
+                while (true) jobs.take().run();
+            } catch (InterruptedException error) {
+                throw new IllegalStateException(error);
+            }
+        }).start();
+        return jobs;
     }
 
     private static String pause(String text) {

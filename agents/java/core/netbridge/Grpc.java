@@ -21,6 +21,7 @@ final class Grpc {
         Call call;
         /** What the app's server was handling as it made the call. What comes back is for that. */
         Call inbound;
+        /** Null if it didn't come from newCall(). */
         Object channel, method, options;
         /** The library knows where the server is, and will tell how it ended. */
         boolean isReal;
@@ -133,14 +134,20 @@ final class Grpc {
 
     // The app's calls
 
+    /** A channel can find its server before newCall() has returned. Then the real one is there first. */
+    private static synchronized Rpc at(Object clientCall) {
+        Rpc rpc = RPCS.get(clientCall);
+        if (rpc == null) RPCS.put(clientCall, rpc = new Rpc());
+        return rpc;
+    }
+
     private static final Hook NEW_CALL = new Hook() {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) {
-            Rpc rpc = new Rpc();
+            Rpc rpc = at(result);
             rpc.channel = self;
             rpc.method = args[0];
             rpc.options = args[1];
-            RPCS.put(result, rpc);
             return result;
         }
     };
@@ -149,8 +156,7 @@ final class Grpc {
     private static final Hook FOUND = new Hook() {
         @Override
         Object before(Object self, Object[] args) {
-            Rpc rpc = RPCS.get(self);
-            if (rpc == null) return null;
+            Rpc rpc = at(self);
             rpc.isReal = true;
             RPCS.put(args[0], rpc);
             return null;
@@ -161,7 +167,7 @@ final class Grpc {
         @Override
         Object before(Object self, Object[] args) throws Exception {
             Rpc rpc = RPCS.get(self);
-            if (rpc == null || rpc.call != null) return null;
+            if (rpc == null || rpc.method == null || rpc.call != null) return null;
             rpc.inbound = Context.inbound();
             Object authority = Its.call(rpc.options, "getAuthority");
             if (authority == null) authority = Its.call(rpc.channel, "authority");

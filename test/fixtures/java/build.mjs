@@ -23,6 +23,8 @@ const OKHTTP_4 = ['com.squareup.okhttp3:okhttp:4.12.1', 'com.squareup.okio:okio-
 const OKHTTP_5 = ['com.squareup.okhttp3:okhttp-jvm:5.5.1', 'com.squareup.okio:okio-jvm:3.18.1', 'org.jetbrains.kotlin:kotlin-stdlib:2.1.21'];
 const APACHE_4 = ['org.apache.httpcomponents:httpclient:4.5.14', 'org.apache.httpcomponents:httpcore:4.4.16', 'commons-logging:commons-logging:1.2', 'commons-codec:commons-codec:1.11'];
 const APACHE_5 = ['org.apache.httpcomponents.client5:httpclient5:5.7', ...jars('org.apache.httpcomponents.core5', '5.5.1', 'httpcore5', 'httpcore5-h2'), 'org.slf4j:slf4j-api:2.0.20'];
+const COROUTINES_7 = ['org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.7.3'];
+const COROUTINES_10 = ['org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2'];
 const TOMCAT_9 = ['org.apache.tomcat.embed:tomcat-embed-core:9.0.125', 'org.apache.tomcat:tomcat-annotations-api:9.0.125'];
 const TOMCAT_11 = ['org.apache.tomcat.embed:tomcat-embed-core:11.0.30', 'org.apache.tomcat:tomcat-annotations-api:11.0.30'];
 const JETTY_9 = jars('org.eclipse.jetty', '9.4.58.v20250814', 'jetty-servlet', 'jetty-security', 'jetty-server', 'jetty-http', 'jetty-io', 'jetty-util');
@@ -52,9 +54,9 @@ const GRPC = [
 
 /** Several apps, since only one version of a library can be in each: what they have, and which of the classes. */
 const APPS = {
-  javax: { jars: [...OKHTTP_4, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9], classes: ['main', 'java11', 'javax'] },
+  javax: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9], classes: ['main', 'java11', 'javax'] },
   // From Java 17 on.
-  jakarta: { jars: [...OKHTTP_5, ...APACHE_5, ...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], classes: ['main', 'java11', 'jakarta'] },
+  jakarta: { jars: [...OKHTTP_5, ...COROUTINES_10, ...APACHE_5, ...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], classes: ['main', 'java11', 'jakarta'] },
   okhttp3: { jars: OKHTTP_3, classes: ['main'] },
   grpc: { jars: [...OKHTTP_4, ...GRPC], classes: ['main', 'grpc'] },
 };
@@ -127,7 +129,7 @@ export async function build() {
   // For a server with TLS.
   const keys = path.join(bin, 'keys.p12');
   const certificate = run(jdk('keytool'), ['-genkeypair', '-alias', 'app', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=localhost', '-ext', 'san=dns:localhost', '-storetype', 'PKCS12', '-keystore', keys, '-storepass', 'netbridge']);
-  await Promise.all([protoc(generated), certificate, compile('main', 8, [source('main')], [...OKHTTP_4, ...APACHE_4, ...APACHE_5])]);
+  await Promise.all([protoc(generated), certificate, compile('main', 8, [source('main')], [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5])]);
   await Promise.all([
     compile('faults', 8, [source('faults')], [], CORE),
     compile('java11', 11, [source('java11')], [], 'main'),

@@ -5,6 +5,8 @@ import com.google.protobuf.util.JsonFormat;
 import io.grpc.CallOptions;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
+import io.grpc.Deadline;
+import io.grpc.EquivalentAddressGroup;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Metadata;
@@ -18,11 +20,13 @@ import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.grpc.ServerInterceptors;
 import io.grpc.Status;
+import io.grpc.StatusOr;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.okhttp.OkHttpChannelBuilder;
 import io.grpc.stub.MetadataUtils;
 import io.grpc.stub.StreamObserver;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -323,8 +327,23 @@ final class Shops {
         return with(ManagedChannelBuilder.forTarget("127.0.0.1:9"), (channel) -> errorOf(() -> stub(channel, "grpcRefused").getProduct(ProductRequest.newBuilder().setId("7").build())));
     }
 
-    /** Never knows where a server is. */
-    private static final class Never extends NameResolverProvider {
+    /** Knows where a server is when it is told, or never. */
+    private static final class Told extends NameResolverProvider {
+        private final String scheme;
+        private NameResolver.Listener2 channel;
+
+        Told(String scheme) {
+            this.scheme = scheme;
+            NameResolverRegistry.getDefaultRegistry().register(this);
+        }
+
+        void tell(int port) {
+            NameResolver.Listener2 one = channel;
+            channel = null;
+            EquivalentAddressGroup server = new EquivalentAddressGroup(new InetSocketAddress("127.0.0.1", port));
+            if (one != null) one.onResult(NameResolver.ResolutionResult.newBuilder().setAddressesOrError(StatusOr.fromValue(Arrays.asList(server))).build());
+        }
+
         @Override
         public NameResolver newNameResolver(URI target, NameResolver.Args args) {
             return new NameResolver() {
@@ -335,6 +354,7 @@ final class Shops {
 
                 @Override
                 public void start(Listener2 listener) {
+                    channel = listener;
                 }
 
                 @Override
@@ -355,13 +375,28 @@ final class Shops {
 
         @Override
         public String getDefaultScheme() {
-            return "never";
+            return scheme;
         }
+    }
+
+    /** The channel finds the server while it still makes the call. */
+    static Object grpcFoundSoon() throws Exception {
+        Told told = new Told("soon");
+        int port = Integer.parseInt(target().substring(target().lastIndexOf(':') + 1));
+        // The one place where something of the app runs in there.
+        Deadline deadline = Deadline.after(10, TimeUnit.SECONDS, new Deadline.Ticker() {
+            @Override
+            public long nanoTime() {
+                told.tell(port);
+                return System.nanoTime();
+            }
+        });
+        return with(ManagedChannelBuilder.forTarget("soon:///shop"), (channel) -> stub(channel, "grpcFoundSoon").withDeadline(deadline).getProduct(ProductRequest.newBuilder().setId("7").build()).getName());
     }
 
     /** Given up before the channel has found the server. */
     static Object grpcCancelled() throws Exception {
-        NameResolverRegistry.getDefaultRegistry().register(new Never());
+        new Told("never");
         return with(ManagedChannelBuilder.forTarget("never:///shop"), (channel) -> {
             ClientCall<ProductRequest, Product> call = channel.newCall(ShopGrpc.getGetProductMethod(), CallOptions.DEFAULT);
             CountDownLatch done = new CountDownLatch(1);

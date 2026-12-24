@@ -1,7 +1,7 @@
 import { ArrowLeft, Download, FlaskConical, Pencil, RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prettyJson } from '../../../src/json';
-import { cacheText, hasRedacted, noBody, startedAt } from '../../../src/protocol';
+import { cacheText, hasRedacted, noBody, readableBody, startedAt, statusReason } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 import {
   type Message,
@@ -15,6 +15,7 @@ import {
   headersText,
   messageOf,
   mockText,
+  numbersNote,
   pathOf,
   resendRequest,
   timingTitle,
@@ -97,6 +98,28 @@ function HeadersGrid({ headers }: { headers?: Record<string, string> }) {
   );
 }
 
+function HeadersSection({ title, headers }: { title: string; headers?: Record<string, string> }) {
+  return (
+    <div className="section">
+      <div className="sec-head">
+        <h3>{title}</h3>
+        <CopyButton text={() => headersText(headers)} />
+      </div>
+      <HeadersGrid headers={headers} />
+    </div>
+  );
+}
+
+/** The headers of a response, and those that came after its body, if any. */
+function ResponseHeaders({ r }: { r: CapturedRequest }) {
+  return (
+    <>
+      <HeadersSection title="response headers" headers={r.resHeaders} />
+      {r.resTrailers && <HeadersSection title="response trailers" headers={r.resTrailers} />}
+    </>
+  );
+}
+
 /** Characters of a body to draw: longer text freezes the page, and nobody reads base64. */
 const DRAWN = { utf8: 1_000_000, base64: 4096 };
 
@@ -113,13 +136,15 @@ const TREE_CHARS = 8_000_000;
 
 function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
   const m = messageOf(r, kind);
-  const { headers, body, encoding, truncated } = m;
-  // displayBody(), with whether it came out as JSON.
-  const pretty = useMemo(
-    () => (body == null || encoding === 'base64' ? null : prettyJson(body, truncated)),
-    [body, encoding, truncated]
-  );
-  const text = pretty ?? body ?? '';
+  const { headers, body, truncated } = m;
+  const type = headers?.['content-type'];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `m` is made anew each time; these are what is read of it
+  const [readable, pretty, numbers] = useMemo(() => {
+    const plain = readableBody(m);
+    return [plain, plain === undefined ? null : prettyJson(plain, truncated), numbersNote(m)];
+  }, [body, m.encoding, truncated, type]);
+  const encoding = readable === undefined ? m.encoding : 'utf8';
+  const text = pretty ?? readable ?? body ?? '';
   const drawn = text.slice(0, DRAWN[encoding ?? 'utf8']);
   const [asText, setAsText] = useState(false);
   const tree = pretty != null && pretty.length <= TREE_CHARS && !asText;
@@ -152,11 +177,20 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
           <pre>{noBody(r, kind)}</pre>
         ) : (
           <>
-            {encoding === 'base64' && <span className="badge">binary · base64</span>}
-            {truncated && (
-              <span className="badge" title="NETBRIDGE_BODY_LIMIT sets how much of a body is kept">
-                truncated · {cutNote(m)}
-              </span>
+            {(encoding === 'base64' || numbers || truncated) && (
+              <div className="flags on-body">
+                {encoding === 'base64' && <span className="badge">binary · base64</span>}
+                {numbers && (
+                  <span className="badge" title={numbers}>
+                    protobuf · fields by number
+                  </span>
+                )}
+                {truncated && (
+                  <span className="badge" title="NETBRIDGE_BODY_LIMIT sets how much of a body is kept">
+                    truncated · {cutNote(m)}
+                  </span>
+                )}
+              </div>
             )}
             <BodyImage m={m} />
             {kind === 'response' && encoding !== 'base64' && contentType(headers) === 'text/event-stream' ? (
@@ -175,13 +209,7 @@ function BodySection({ r, kind }: { r: CapturedRequest; kind: Kind }) {
           </>
         )}
       </div>
-      <div className="section">
-        <div className="sec-head">
-          <h3>{kind} headers</h3>
-          <CopyButton text={() => headersText(headers)} />
-        </div>
-        <HeadersGrid headers={headers} />
-      </div>
+      {kind === 'response' ? <ResponseHeaders r={r} /> : <HeadersSection title="request headers" headers={headers} />}
     </>
   );
 }
@@ -303,7 +331,7 @@ export function DetailPane({
           <div className="facts-wrap">
           <div className="facts">
             <span className="fact status">
-              <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && r.statusText}
+              <StatusBadge r={r} /> {r.state === 'done' && !r.cancelled && statusReason(r)}
             </span>
             <span className="fact" title={timingTitle(r)}>
               {r.durationMs != null ? fmtMs(r.durationMs) : `waiting for ${fmtWaited(now - startedAt(r))}`}
@@ -318,6 +346,7 @@ export function DetailPane({
             )}
             <span className="fact" title="what made the call, and the process it ran in">
               {r.source || ''}
+              {r.http2 && ' over HTTP/2'}
               {r.pid != null && ` · pid ${r.pid}`}
             </span>
             {r.parentId && (
@@ -383,9 +412,9 @@ export function DetailPane({
           )}
           {r.error && <div className="error call-error">{r.error}</div>}
           <div className="toolbar" role="toolbar" aria-label="actions on this request">
-            {!inbound && (
+            {!inbound && <CopyMenu r={r} />}
+            {!inbound && r.source !== 'grpc' && (
               <>
-                <CopyMenu r={r} />
                 <button
                   type="button"
                   className="iconbtn"
@@ -409,7 +438,7 @@ export function DetailPane({
                 </button>
               </>
             )}
-            {!inbound && r.source !== 'replay' && (
+            {!['inbound', 'replay', 'http2', 'grpc'].includes(r.source) && (
               <button
                 type="button"
                 className="iconbtn"
@@ -448,23 +477,12 @@ export function DetailPane({
           {shownTab === 'calls' ? (
             <div className="section">
               <Waterfall parent={r} tree={tree} onSelect={onSelectEntry} />
-              <div className="section">
-                <div className="sec-head">
-                  <h3>response headers</h3>
-                </div>
-                <HeadersGrid headers={r.resHeaders} />
-              </div>
+              <ResponseHeaders r={r} />
             </div>
           ) : inbound ? (
             <>
               <TokensSection tokens={fromHeaders(r.reqTokens)} at={startedAt(r)} title="tokens" />
-            <div className="section">
-              <div className="sec-head">
-                <h3>request headers</h3>
-                <CopyButton text={() => headersText(r.reqHeaders)} />
-              </div>
-              <HeadersGrid headers={r.reqHeaders} />
-            </div>
+              <HeadersSection title="request headers" headers={r.reqHeaders} />
             </>
           ) : (
             <>

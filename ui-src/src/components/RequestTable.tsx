@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { CodeLine, InboundKind } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
-import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
+import { cutNote, fmtBytes, fmtMs, fmtWaited, isGrpcCall, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
 import { type Row, type Tree, madeAt } from '../tree';
 import type { Connection } from '../useRequests';
 import type { CapturedRequest } from '../types';
@@ -257,6 +257,7 @@ const RequestRow = memo(function RequestRow({
         )}
         <MockTag r={r} />
         <CacheTag r={r} />
+        {isGrpcCall(r) && <span className="tag gql">gRPC</span>}
         {r.gqlErrors && (
           <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
             {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}

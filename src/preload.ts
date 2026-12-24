@@ -2,7 +2,7 @@
  * netbridge preload — injected via NODE_OPTIONS="--require .../preload.js",
  * which Deno reads too, and via BUN_INSPECT_PRELOAD for Bun.
  *
- * Runs before the host app (and before frameworks patch fetch), wraps both of
+ * Runs before the host app (and before frameworks patch fetch), wraps all of
  * Node's HTTP stacks, and streams captured events to the netbridge collector.
  *
  * The build puts it into one file with all that it loads: without --allow-read
@@ -128,6 +128,10 @@ try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchHttp } = require('./capture/http');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { patchHttp2 } = require('./capture/http2');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { patchGrpc } = require('./capture/grpc');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchUndici } = require('./capture/undici');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchInbound } = require('./capture/inbound');
@@ -138,6 +142,8 @@ try {
     atStart(connect);
     startMockSync();
     patchHttp();
+    patchHttp2();
+    patchGrpc();
     patchFetch();
     // Tools such as ts-node load the app's server into their own process.
     // eslint-disable-next-line @typescript-eslint/no-var-requires

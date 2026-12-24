@@ -5,10 +5,12 @@ import {
   copyText,
   formatRequestCurl,
   formatRequestFetch,
+  formatRequestGrpcurl,
   formatRequestJSON,
   formatRequestMarkdown,
   formatRequestPrompt,
   formatRequestPython,
+  isGrpcCall,
 } from '../lib';
 import { formatMswHandler, formatNock } from '../testcode';
 
@@ -23,12 +25,17 @@ const ITEMS: MenuItem[] = [
   { label: 'Markdown — everything', build: (r) => formatRequestMarkdown(r, true) },
   { label: 'JSON — essentials', build: (r) => formatRequestJSON(r, false) },
   { label: 'JSON — everything', build: (r) => formatRequestJSON(r, true) },
+];
+
+const HTTP_ITEMS: MenuItem[] = [
   { label: 'cURL', build: (r) => formatRequestCurl(r) },
   { label: 'fetch (JS)', build: (r) => formatRequestFetch(r) },
   { label: 'Python — requests', build: (r) => formatRequestPython(r) },
   { label: 'MSW handler (test mock)', build: (r) => formatMswHandler(r) },
   { label: 'nock (test mock)', build: (r) => formatNock(r) },
 ];
+
+const GRPC_ITEMS: MenuItem[] = [{ label: 'grpcurl', build: (r) => formatRequestGrpcurl(r) }];
 
 // Separated in the menu: not a data format but a ready-to-paste agent briefing.
 const AI_ITEM: MenuItem = { label: 'AI prompt — debug / explain', build: (r) => formatRequestPrompt(r) };
@@ -71,7 +78,7 @@ export function CopyMenu({ r }: { r: CapturedRequest }) {
       <button
         type="button"
         className={`iconbtn copymenu-main ${flash ? 'flash' : ''}`}
-        title="copy this request as Markdown; the arrow has cURL, fetch, MSW and more"
+        title={`copy this request as Markdown; the arrow has ${isGrpcCall(r) ? 'grpcurl' : 'cURL, fetch, MSW'} and more`}
         onClick={() => doCopy(ITEMS[0])}
       >
         <Copy aria-hidden />
@@ -80,7 +87,7 @@ export function CopyMenu({ r }: { r: CapturedRequest }) {
       <button
         type="button"
         className="iconbtn copymenu-caret"
-        title="copy as cURL, fetch, MSW, …"
+        title={isGrpcCall(r) ? 'copy as grpcurl, JSON, …' : 'copy as cURL, fetch, MSW, …'}
         aria-label="more ways to copy"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -90,7 +97,7 @@ export function CopyMenu({ r }: { r: CapturedRequest }) {
       </button>
       {open && (
         <div className="copymenu-pop" role="menu">
-          {ITEMS.map((item) => (
+          {[...ITEMS, ...(isGrpcCall(r) ? GRPC_ITEMS : HTTP_ITEMS)].map((item) => (
             <button type="button" key={item.label} role="menuitem" onClick={() => doCopy(item)}>
               {item.label}
             </button>

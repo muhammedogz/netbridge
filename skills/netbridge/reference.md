@@ -36,7 +36,7 @@ curl -s -X DELETE $B/api/mocks/m1          # remove one
 - A rule sees the method and the url, not the body: every GraphQL operation sent to one url gets the same answer.
 - A call that Next.js answers from its cache (`source: "cache"`) never gets to the rules. Request the page with `cache-control: no-cache` to have it go out.
 - Calls a rule touched stay in the capture with `mocked: "<rule id>"` and `mockAction`, so you see what the app actually received.
-- Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …), and every captured call of a Python app. Calls through undici's own API (`undici.request`, `Client`, `Pool`) and those of Next.js Edge code are captured but not mocked.
+- Rules cover `fetch` and the `http`/`https` modules (axios, got, ky, node-fetch, …), and every captured call of a Python app. On Node, Bun and Deno, calls through undici's own API (`undici.request`, `Client`, `Pool`) or the `http2` module (gRPC too) and those of Next.js Edge code are captured but not mocked.
 - `PUT /api/mocks` with a JSON array replaces the whole list. `npx netbridge --mocks mocks.json -- …` loads rules from a file and saves every change back to it, so a mock set can live in the repo. Edits to the file go live in about a second.
 - A malformed rule is refused with the reason (400 from the API; in the file, netbridge doesn't start, or keeps the rules from before the edit).
 - A process that has just started may make its first `http` calls before a rule added over the API reaches it. For calls at startup, use `--mocks`.
@@ -57,6 +57,8 @@ The collector sends it and returns the settled entry (`source: "replay"`, `repla
 - Header values redacted at capture are dropped from the replay. Pass real values in `headers`, or start the app with `NETBRIDGE_REDACT=0` so the capture keeps them.
 - `host`, `content-length` and similar headers are recomputed.
 - Redirects are not followed.
+- What went over HTTP/2 goes over HTTP/2 again.
+- A gRPC call can't be sent again (400). Use `grpcurl`; the copy menu in the UI writes the command.
 - Of a body cut at capture (`reqBodyTruncated`), only the kept part is sent. Pass the whole `body`, or raise `NETBRIDGE_BODY_LIMIT` and capture again.
 - The body of an `inbound` request isn't captured: to replay a `POST` the server received, pass its `body`.
 - Signed single-use proofs (DPoP, nonces) can't be regenerated, so servers usually reject a replay that carries one.
@@ -94,7 +96,7 @@ Other clients take the usual config block:
 | Tool | Does |
 |---|---|
 | `list_hosts` | calls, failures, p50/p95/max duration and bytes per backend host: which service is slow or failing |
-| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, or several: `4xx,5xx,error`), `source`, `from` (the code that made the call: a file path or part of one, a line such as `app/page.tsx:12`, or a function name), `parent`, `sinceSeconds`; newest `limit` (default 50) |
+| `list_requests` | summaries, filtered by `url` (substring), `search` (text in the url, headers, bodies or error), `method`, `status` (`404`, `4xx`, `error`, `pending`, the code of a gRPC call such as `not_found`, or several: `4xx,5xx,error`), `source`, `from` (the code that made the call: a file path or part of one, a line such as `app/page.tsx:12`, or a function name), `parent`, `sinceSeconds`; newest `limit` (default 50) |
 | `get_request` | one entry with its source lines, headers and decoded bodies (`maxBodyChars` per body) |
 | `get_call_tree` | one inbound request's calls as a timeline with repeats and sequential steps; the latest one without `id` |
 | `resend_request` | as `POST /api/resend` |

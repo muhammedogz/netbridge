@@ -10,6 +10,7 @@
  */
 import type { EventEmitter } from 'events';
 import type * as httpType from 'http';
+import type * as http2Type from 'http2';
 import type * as netType from 'net';
 import { tokensInHeaders } from '../protocol';
 import type { NetbridgeEvent } from '../protocol';
@@ -17,8 +18,9 @@ import { setting } from '../settings';
 import { lookAtFetch } from './cached';
 import { now } from './clock';
 import { type InboundContext, runInbound } from './context';
+import { urlOfStream, withoutPseudo } from './http2';
 import { serverAction } from './next';
-import { config, emit, headerBlock, nextId, sanitizeHeaders, withoutCredentials } from './shared';
+import { asTrailers, config, emit, headerBlock, nextId, sanitizeHeaders, withoutCredentials } from './shared';
 import { send } from './transport';
 
 const overlay = setting('NETBRIDGE_OVERLAY') === '1';
@@ -37,10 +39,15 @@ export interface Arrival {
   method: string;
   url: string;
   headers: Record<string, unknown>;
+  http2?: boolean;
 }
 
 /** How it went. */
-export type Ending = Pick<NetbridgeEvent, 'status' | 'statusText' | 'resHeaders' | 'error'> & { phase: 'end' | 'error' };
+export type Ending = Pick<NetbridgeEvent, 'status' | 'statusText' | 'resHeaders' | 'resTrailers' | 'error'> & {
+  phase: 'end' | 'error';
+};
+
+const UNFINISHED: Ending = { phase: 'error', error: 'connection closed before the response finished' };
 
 /**
  * The context for the handler of a request. Most requests make no call: only
@@ -49,15 +56,15 @@ export type Ending = Pick<NetbridgeEvent, 'status' | 'statusText' | 'resHeaders'
 export function newInbound(arrival: () => Arrival, ending: () => Ending): InboundContext & { close(): void } {
   const id = nextId();
   const ts = now();
-  let base: Pick<NetbridgeEvent, 'id' | 'pid' | 'source' | 'method' | 'url'> | undefined;
+  let base: Pick<NetbridgeEvent, 'id' | 'pid' | 'source' | 'method' | 'url' | 'http2'> | undefined;
   let closedAt: number | undefined;
   const finish = (at: number) => base && emit({ ...base, ts: at, durationMs: at - ts, ...ending() });
   const ctx: InboundContext & { close(): void } = {
     id,
     open() {
       if (base) return;
-      const { method, url, headers } = arrival();
-      base = { id, pid: process.pid, source: 'inbound', method, url };
+      const { method, url, headers, http2 } = arrival();
+      base = { id, pid: process.pid, source: 'inbound', method, url, http2 };
       const action = headers['next-action'];
       emit({
         ...base,
@@ -79,32 +86,88 @@ export function newInbound(arrival: () => Arrival, ending: () => Ending): Inboun
   return ctx;
 }
 
+/**
+ * How the response on an HTTP/2 stream ends. When the client goes away Node
+ * ends it too, after it has said `aborted`. Bun says that of complete ones as
+ * well, but not before the app has begun to end them.
+ */
+function endingOf(stream: http2Type.ServerHttp2Stream): { isLast(event: string | symbol): boolean; ending(): Ending } {
+  const respond = stream.respond as (...args: any[]) => void;
+  const end = stream.end as (...args: any[]) => typeof stream;
+  let responding = false;
+  let endedBy: 'app' | 'client' | undefined;
+  /** There was nothing after them that could have been cut off. */
+  let onlyHeaders = false;
+  stream.respond = function (this: typeof stream, ...args: any[]) {
+    responding = true;
+    try {
+      return respond.apply(this, args);
+    } finally {
+      responding = false;
+    }
+  };
+  stream.end = function (this: typeof stream, ...args: any[]) {
+    endedBy ??= 'app';
+    onlyHeaders ||= responding;
+    return end.apply(this, args);
+  } as typeof stream.end;
+  return {
+    isLast(event) {
+      if (event === 'aborted' && !responding) endedBy ??= 'client';
+      // Bun 1.3 says no `close` of a response without a body.
+      return event === 'close' || (event === 'finish' && onlyHeaders);
+    },
+    ending() {
+      const { sentHeaders, sentTrailers, rstCode } = stream;
+      if (!sentHeaders || !(onlyHeaders || (endedBy === 'app' && rstCode === 0))) return UNFINISHED;
+      return {
+        phase: 'end',
+        status: Number(sentHeaders[':status']),
+        resHeaders: sanitizeHeaders(withoutPseudo(sentHeaders)),
+        resTrailers: asTrailers(sentTrailers && withoutPseudo(sentTrailers)),
+      };
+    },
+  };
+}
+
 function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): InboundContext {
   // Now, as a router may cut off a part of the url for the handler.
   const method = (req.method || 'GET').toUpperCase();
   const url = urlOf(req);
+  const stream = req.httpVersionMajor > 1 ? (req as unknown as http2Type.Http2ServerRequest).stream : undefined;
+  const onStream = stream && endingOf(stream);
   const ctx = newInbound(
-    () => ({ method, url, headers: req.headers }),
-    () => {
-      // An HTTP/2 stream the client cancelled counts as finished, though the app never ended it.
-      if (!res.writableEnded || !res.writableFinished) {
-        return { phase: 'error', error: 'connection closed before the response finished' };
-      }
-      return {
-        phase: 'end',
-        status: res.statusCode,
-        statusText: res.statusMessage,
-        resHeaders: sanitizeHeaders(typeof res.getHeaders === 'function' ? { ...res.getHeaders(), ...headerBlock(res) } : {}),
-      };
-    }
+    () => ({ method, url, ...(stream ? { headers: withoutPseudo(req.headers), http2: true } : { headers: req.headers }) }),
+    onStream
+      ? onStream.ending
+      : () => {
+          if (!res.writableEnded || !res.writableFinished) return UNFINISHED;
+          return {
+            phase: 'end',
+            status: res.statusCode,
+            statusText: res.statusMessage,
+            resHeaders: sanitizeHeaders(typeof res.getHeaders === 'function' ? { ...res.getHeaders(), ...headerBlock(res) } : {}),
+          };
+        }
   );
   // A response still waiting for its turn on a connection that went away
   // doesn't hear of that.
   keepContext(req, ctx, (event) => event === 'aborted' && !res.socket && ctx.close());
   keepContext(res, ctx, (event) => event === 'close' && ctx.close());
+  if (onStream) keepContext(stream, ctx, (event) => onStream.isLast(event) && ctx.close());
 
   if (overlay) injectOverlay(req, res, ctx.id);
 
+  return ctx;
+}
+
+/** The same for an app that takes the streams of HTTP/2 themselves, as a gRPC server does. */
+function trackStream(stream: http2Type.ServerHttp2Stream, headers: http2Type.IncomingHttpHeaders): InboundContext {
+  const method = String(headers[':method']);
+  const url = urlOfStream(headers);
+  const { isLast, ending } = endingOf(stream);
+  const ctx = newInbound(() => ({ method, url, headers: withoutPseudo(headers), http2: true }), ending);
+  keepContext(stream, ctx, (event) => isLast(event) && ctx.close());
   return ctx;
 }
 
@@ -216,37 +279,46 @@ const REQUEST_EVENTS = new Set<string | symbol>(['request', 'checkContinue', 'ch
 /** The context of each request, which one server may pass on to another. */
 const contexts = new WeakMap<object, InboundContext>();
 
-function contextOf(req: httpType.IncomingMessage, res: httpType.ServerResponse): InboundContext | undefined {
-  if (!req?.headers || typeof res?.writeHead !== 'function') return undefined;
-  let ctx = contexts.get(req);
+function contextOf(request: object, track: () => InboundContext): InboundContext {
+  let ctx = contexts.get(request);
   if (!ctx) {
-    ctx = track(req, res);
-    contexts.set(req, ctx);
+    ctx = track();
+    contexts.set(request, ctx);
   }
   return ctx;
+}
+
+/** The context for what `server` is about to tell the app of, if that is a request. */
+function contextFor(server: netType.Server, event: string | symbol, args: any[]): InboundContext | undefined {
+  if (REQUEST_EVENTS.has(event)) {
+    lookAtFetch();
+    const [req, res] = args;
+    return req?.headers && typeof res?.writeHead === 'function' ? contextOf(req, () => track(req, res)) : undefined;
+  }
+  if (event !== 'stream') return undefined;
+  // Node itself listens for them to make the requests that the app listens for.
+  const ofNode = server.listenerCount('request') > 0 ? 1 : 0;
+  const [stream, headers] = args;
+  if (server.listenerCount('stream') <= ofNode || !headers?.[':method']) return undefined;
+  return contextOf(stream, () => trackStream(stream, headers));
 }
 
 function patchEmit(proto: netType.Server): void {
   const original = proto.emit as (this: netType.Server, event: string | symbol, ...args: any[]) => boolean;
   proto.emit = function (this: netType.Server, event: string | symbol, ...args: any[]) {
-    if (REQUEST_EVENTS.has(event)) {
-      let ctx: InboundContext | undefined;
-      try {
-        lookAtFetch();
-        ctx = contextOf(args[0], args[1]);
-      } catch {
-        /* never break the host app */
-      }
-      if (ctx) return runInbound(ctx, () => original.call(this, event, ...args));
-    } else if (event === 'listening') {
-      try {
+    let ctx: InboundContext | undefined;
+    try {
+      if (event === 'listening') {
         const address = this.address();
         if (address && typeof address === 'object') reportPort(address.port);
-      } catch {
-        /* never break the host app */
+      } else {
+        ctx = contextFor(this, event, args);
       }
+    } catch {
+      /* never break the host app */
     }
-    return original.call(this, event, ...args);
+    const emitted = () => original.call(this, event, ...args);
+    return ctx ? runInbound(ctx, emitted) : emitted();
   } as typeof proto.emit;
 }
 

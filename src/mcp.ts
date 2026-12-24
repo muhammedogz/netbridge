@@ -7,6 +7,7 @@
  *   claude mcp add netbridge -- npx -y netbridge mcp
  */
 import * as path from 'path';
+import { hasOnlyNumbers, isGrpcCode } from './grpc';
 import { prettyJson } from './json';
 import {
   DEFAULT_PORT,
@@ -18,10 +19,15 @@ import {
   duplicateCounts,
   hostStats,
   madeFrom,
-  seenFrom,
   noBody,
+  readableBody,
   responseSize,
+  seenFrom,
+  sideOf,
   startedAt,
+  statusName,
+  statusOf,
+  statusReason,
   storedBytes,
   tokenTiming,
 } from './protocol';
@@ -154,10 +160,11 @@ const json = (body: unknown): RequestInit => ({
 // Formatting: compact text reads better for an agent than raw JSON.
 // ---------------------------------------------------------------------------
 
-/** How a call went. `reason` is the status text, for the detailed view. */
-function outcome(e: Pick<Entry, 'state' | 'status' | 'error' | 'cancelled'>, reason?: string): string {
-  const status = e.status == null ? '' : `${e.status}${reason ? ` ${reason}` : ''}`;
+/** How a call went. `reason` is what the server had to say about it, for the detailed view. */
+function outcome(e: Pick<Entry, 'state' | 'status' | 'grpc' | 'error' | 'cancelled'>, reason?: string): string {
+  const status = `${statusName(e)}${reason ? ` ${reason}` : ''}`;
   if (e.state === 'pending') return status ? `${status} (body still arriving)` : 'pending';
+  if (e.grpc && e.state === 'error') return `${statusName(e)} (${e.error})`;
   if (e.state === 'error') return `${status && `${status}, then `}error (${e.error ?? 'failed'})`;
   return e.cancelled ? `${status} (not read to the end)` : status;
 }
@@ -209,18 +216,18 @@ type Side = 'request' | 'response';
 
 /** Why there is no body to show. */
 function bodyText(e: Entry, side: Side, max?: number): string {
-  const [body, encoding, truncated] =
-    side === 'request'
-      ? [e.reqBody, e.reqBodyEncoding, e.reqBodyTruncated]
-      : [e.resBody, e.resBodyEncoding, e.resBodyTruncated];
+  const captured = sideOf(e, side);
+  const { body, encoding, truncated } = captured;
   if (!body) return noBody(e, side);
   const kept = storedBytes(body, encoding);
   const whole = side === 'request' ? (e.reqBodySize ?? 0) : responseSize(e);
   const cut = truncated
     ? `\n(truncated at capture: the first ${kept} bytes${whole > kept ? ` of ${whole}` : ''}; NETBRIDGE_BODY_LIMIT sets how many are kept)`
     : '';
-  if (encoding === 'base64') return `(binary, ${kept} bytes, in base64)\n${clip(body, max ?? DEFAULT_BINARY_CHARS)}${cut}`;
-  return clip(prettyJson(body, truncated) ?? body, max ?? DEFAULT_BODY_CHARS) + cut;
+  const text = readableBody(captured);
+  if (text === undefined) return `(binary, ${kept} bytes, in base64)\n${clip(body, max ?? DEFAULT_BINARY_CHARS)}${cut}`;
+  const numbers = hasOnlyNumbers(captured) ? '(protobuf, with the numbers of the fields: their names are in the .proto file)\n' : '';
+  return numbers + clip(prettyJson(text, truncated) ?? text, max ?? DEFAULT_BODY_CHARS) + cut;
 }
 
 function headerLines(h?: Record<string, string>): string {
@@ -270,9 +277,9 @@ function describe(e: Entry, max?: number): string {
   const date = `${started.getFullYear()}-${two(started.getMonth() + 1)}-${two(started.getDate())}`;
   const head = [
     `${e.method} ${e.url}`,
-    `status: ${outcome(e, e.statusText)}${e.durationMs != null ? `, ${e.durationMs} ms` : ''}`,
+    `status: ${outcome(e, statusReason(e))}${e.durationMs != null ? `, ${e.durationMs} ms` : ''}`,
     `started: ${date} ${clock(started.getTime())} (${Math.round((Date.now() - started.getTime()) / 1000)} s ago)`,
-    `source: ${e.source}, pid ${e.pid}, id ${e.id}`,
+    `source: ${e.source}${e.http2 ? ' over HTTP/2' : ''}, pid ${e.pid}, id ${e.id}`,
     e.parentId ? `made while handling inbound request ${e.parentId} (see get_call_tree)` : '',
     e.hops ? `redirects: ${e.hops.map((h) => `${h.method} ${h.url} ${h.status ?? ''}`.trim()).join(' -> ')}` : '',
     mockLine(e),
@@ -288,6 +295,7 @@ function describe(e: Entry, max?: number): string {
     `## request body\n${bodyText(e, 'request', max)}`,
     `## response headers\n${headerLines(e.resHeaders)}`,
     `## response body\n${bodyText(e, 'response', max)}`,
+    ...(e.resTrailers ? [`## response trailers\n${headerLines(e.resTrailers)}`] : []),
   ].join('\n\n');
 }
 
@@ -341,22 +349,24 @@ interface Tool {
 
 const READS: Annotations = { readOnlyHint: true, openWorldHint: false };
 
-const STATUS_HELP = '"200", "4xx", "5xx", "error" or "pending", or several: "4xx,5xx,error"';
+const STATUS_HELP = '"200", "4xx", "5xx", "error" or "pending", the code of a gRPC call such as "NOT_FOUND" (also a 4xx), or several: "4xx,5xx,error"';
 
 /** Whether an entry has one of the statuses wanted. Throws for one there is no such thing as. */
 function statusMatcher(wanted: string): (e: EntrySummary) => boolean {
   const all = wanted.toLowerCase().split(/[\s,|]+/).filter(Boolean);
-  const odd = all.find((w) => !/^(?:[1-5x][\dx]{2}|error|pending)$/.test(w));
+  const odd = all.find((w) => !/^(?:[1-5x][\dx]{2}|error|pending)$/.test(w) && !isGrpcCode(w));
   if (odd) throw new ToolError(`unknown status "${odd}": use ${STATUS_HELP}`);
-  return ({ state, status }) =>
-    all.some((w) => state === w || (status != null && [...w].every((ch, i) => ch === 'x' || ch === String(status)[i])));
+  return (e) => {
+    const status = String(statusOf(e) ?? '');
+    return all.some((w) => e.state === w || (e.grpc && statusName(e).toLowerCase() === w) || (status !== '' && [...w].every((ch, i) => ch === 'x' || ch === status[i])));
+  };
 }
 
 const tools: Tool[] = [
   {
     name: 'list_requests',
     description:
-      'List captured server-side HTTP requests, newest last: id, method, url, status, duration, source, the inbound request that made it, start time, and the lines of the app\'s code it was made from ("from", innermost first). Calls that Next.js answered itself are listed too (source cache). Use get_request for headers and bodies.',
+      'List captured server-side HTTP requests and gRPC calls, newest last: id, method, url, status, duration, source, the inbound request that made it, start time, and the lines of the app\'s code it was made from ("from", innermost first). Calls that Next.js answered itself are listed too (source cache). Use get_request for headers and bodies.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -366,8 +376,8 @@ const tools: Tool[] = [
         status: { type: 'string', description: STATUS_HELP },
         source: {
           type: 'string',
-          enum: ['fetch', 'http', 'undici', 'cache', 'replay', 'inbound'],
-          description: 'cache: answered by Next.js without a request, from its cache or along with an equal call',
+          enum: ['fetch', 'http', 'http2', 'grpc', 'undici', 'cache', 'replay', 'inbound'],
+          description: 'what made it. cache: answered by Next.js without a request, from its cache or along with an equal call',
         },
         from: { type: 'string', description: 'only calls made from this code: a file path or a part of one, a line such as "app/page.tsx:12", or a function name' },
         parent: { type: 'string', description: 'only calls made while handling this inbound request id' },
@@ -403,7 +413,7 @@ const tools: Tool[] = [
   {
     name: 'list_hosts',
     description:
-      'Outbound calls per backend host: count, failures (network errors, 4xx, 5xx), p50/p95/max duration and bytes received, busiest first. Shows which backend is slow or failing.',
+      'Outbound calls per backend host: count, failures (network errors, 4xx, 5xx, failed gRPC calls), p50/p95/max duration and bytes received, busiest first. Shows which backend is slow or failing.',
     inputSchema: { type: 'object', properties: { ...PORT_PROP } },
     annotations: READS,
     async run(args) {

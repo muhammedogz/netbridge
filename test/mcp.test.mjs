@@ -7,9 +7,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import http from 'http';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { CLI, FIXTURES, end, runCli, settled, sleep, startMcp, startOrigin, waitFor } from './helpers.mjs';
+
+const { startCollector } = createRequire(import.meta.url)('../dist/collector/index.js');
 
 let origin;
 let nb;
@@ -300,6 +303,64 @@ describe('netbridge mcp: what a request shows', () => {
     const open = await text('/open');
     assert.match(open, /status: 200 OK \(body still arriving\)/);
     assert.match(open, /## response body\n\(not here yet\)/);
+  });
+});
+
+describe('netbridge mcp: gRPC calls', () => {
+  let collector;
+  let agent;
+  before(async () => {
+    collector = await startCollector(0, { token: 'token' });
+    // The message is protobuf: { 1: 'Shoe' }
+    const message = { headers: { 'content-type': 'application/grpc' }, body: 'AAAAAAYKBFNob2U=', encoding: 'base64' };
+    const call = (id, over) => ({
+      id,
+      phase: 'end',
+      ts: Date.now(),
+      durationMs: 5,
+      pid: 1,
+      source: 'http2',
+      method: 'POST',
+      url: `http://shop.test/shop.v1.Shop/${id}`,
+      status: 200,
+      reqHeaders: message.headers,
+      reqBody: message.body,
+      reqBodyEncoding: message.encoding,
+      resHeaders: message.headers,
+      ...over,
+    });
+    const events = [
+      call('Get', { resBody: message.body, resBodyEncoding: message.encoding, resTrailers: { 'grpc-status': '0' } }),
+      call('Missing', { resTrailers: { 'grpc-status': '5', 'grpc-message': 'no such product' } }),
+      call('Nobody', { source: 'grpc', phase: 'error', status: undefined, resHeaders: undefined, error: 'no connection', grpc: { code: 14 } }),
+      call('Came', { source: 'inbound', http2: true, status: 204 }),
+    ];
+    await fetch(`http://127.0.0.1:${collector.port}/ingest`, {
+      method: 'POST',
+      headers: { 'x-netbridge-token': 'token' },
+      body: events.map((event) => `${JSON.stringify(event)}\n`).join(''),
+    });
+    agent = startMcp({ NETBRIDGE_PORT: String(collector.port) });
+  });
+  after(async () => {
+    await agent?.stop();
+    await collector?.close();
+  });
+
+  it('are found by the name of their code, and by the HTTP status that says the same', async () => {
+    const list = async (status) => (await agent.tool('list_requests', { status })).text.match(/(?<=Shop\/)\w+ {2}.*?(?= {2})/g);
+    assert.deepEqual(await list('not_found'), ['Missing  NOT_FOUND']);
+    assert.deepEqual(await list('4xx'), ['Missing  NOT_FOUND']);
+    assert.deepEqual(await list('200, unavailable'), ['Get  OK', 'Nobody  UNAVAILABLE (no connection)']);
+    assert.match((await agent.tool('list_hosts')).text, /3 calls {2}2 FAILED/);
+  });
+
+  it('show their messages, how they ended and the trailers', async () => {
+    const show = async (id) => (await agent.tool('get_request', { id })).text;
+    assert.match(await show('Get'), /## response body\n\(protobuf, with the numbers .*\)\n\{\n {2}"1": "Shoe"\n\}/);
+    assert.match(await show('Missing'), /status: NOT_FOUND no such product, 5 ms\n.*## response trailers\ngrpc-status: 5\n/s);
+    assert.match(await show('Nobody'), /status: UNAVAILABLE \(no connection\)/);
+    assert.match(await show('Came'), /source: inbound over HTTP\/2, pid 1/);
   });
 });
 

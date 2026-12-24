@@ -1,0 +1,38 @@
+syntax = "proto3";
+package shop.v1;
+
+service Shop {
+  rpc GetProduct (ProductRequest) returns (Product);
+  rpc ListProducts (ProductRequest) returns (stream Product);
+  rpc AddProducts (stream Product) returns (Summary);
+  rpc Chat (stream Product) returns (stream Product);
+}
+
+enum Kind {
+  UNKNOWN = 0;
+  SHOE = 1;
+}
+
+message ProductRequest {
+  string id = 1;
+}
+
+message Price {
+  int64 cents = 1;
+  string currency = 2;
+}
+
+message Product {
+  string id = 1;
+  string name = 2;
+  Price price = 3;
+  repeated string tags = 4;
+  Kind kind = 5;
+  double weight = 6;
+  bytes image = 7;
+  map<string, int32> sizes = 8;
+}
+
+message Summary {
+  int32 count = 1;
+}

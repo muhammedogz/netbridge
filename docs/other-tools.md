@@ -2,7 +2,7 @@
 
 The README has [a line for each alternative](../README.md#why-not-). This page has the details for two of them: [node-network-devtools](https://github.com/GrinZero/node-network-devtools), and Node's own flag `--experimental-network-inspection`. Both show an app's calls in Chrome's Network panel.
 
-Everything here was tried on 23 December 2026 with Chrome 159 on Linux (WSL2). The plain Node apps ran on Node 24.24.0, the Next.js app on 14.2.35, 15.5.31 and 16.5.3. This page is in netbridge's repo, so don't take its word for it: [the steps](#try-it-yourself) are short.
+Everything here was tried on 23 and 24 December 2026 with Chrome 159 on Linux (WSL2). The plain Node apps ran on Node 24.24.0, the Next.js app on 14.2.35, 15.5.31 and 16.5.3. This page is in netbridge's repo, so don't take its word for it: [the steps](#try-it-yourself) are short.
 
 ## Which processes they see
 
@@ -10,17 +10,17 @@ Everything here was tried on 23 December 2026 with Chrome 159 on Linux (WSL2). T
 
 The test app makes 12 calls: `fetch` with a GET, a POST and a `Request` object, axios with a GET and a POST, and one each with `http.get`, got, ky, node-fetch, undici's `request`, `http2` and a WebSocket. The table says how many of the 12 each tool lists.
 
-| Who makes the calls | Node's flag | node-network-devtools 2.0.0, `nnd dev --open` | node-network-devtools 2.0.0, `register()` | netbridge 0.8.0 |
+| Who makes the calls | Node's flag | node-network-devtools 2.0.0, `nnd dev --open` | node-network-devtools 2.0.0, `register()` | netbridge |
 |---|---|---|---|---|
-| A server, with `http` or Express | 12 | 12 | 10 | 11 |
-| The server after a watcher restarted it | 12 | 12, in a new tab | 10, in a new tab | 11 |
-| A script that ends | 12 with `--inspect-wait` | 12 | 0 | 11 |
-| A child from `fork()` | 0, or 12 once you [add its port](#nodes---experimental-network-inspection) | 12, in a tab of its own | 0, or 10 if the child calls `register()` too | 11 |
-| The workers of a cluster | 0, or 12 once you [add their ports](#nodes---experimental-network-inspection) | 12, in a tab for each | 10, in a tab for each | 11 |
-| A child from `spawn('node')` | 0 | 0 | 0, or 10 if the child calls `register()` too | 11 |
-| A worker thread | 0, or 12 with [one more flag](#nodes---experimental-network-inspection) | 0 | 0, or 10 if the thread calls `register()` too | 11 |
+| A server, with `http` or Express | 12 | 12 | 10 | 12 |
+| The server after a watcher restarted it | 12 | 12, in a new tab | 10, in a new tab | 12 |
+| A script that ends | 12 with `--inspect-wait` | 12 | 0 | 12 |
+| A child from `fork()` | 0, or 12 once you [add its port](#nodes---experimental-network-inspection) | 12, in a tab of its own | 0, or 10 if the child calls `register()` too | 12 |
+| The workers of a cluster | 0, or 12 once you [add their ports](#nodes---experimental-network-inspection) | 12, in a tab for each | 10, in a tab for each | 12 |
+| A child from `spawn('node')` | 0 | 0 | 0, or 10 if the child calls `register()` too | 12 |
+| A worker thread | 0, or 12 with [one more flag](#nodes---experimental-network-inspection) | 0 | 0, or 10 if the thread calls `register()` too | 12 |
 
-netbridge doesn't list the HTTP/2 call. `register()` misses that one and undici's.
+`register()` misses the HTTP/2 call and undici's. netbridge up to 0.9.0 misses the HTTP/2 call too.
 
 Node's flag and node-network-devtools 2.0.0 show one process at a time, so you go from tab to tab. netbridge loads through `NODE_OPTIONS`, which a child process gets from its parent, and puts everything into one list:
 
@@ -38,7 +38,7 @@ The backend compressed its responses with gzip, as most do.
 | Response body | as it was sent, so usually compressed. On Node 22, nothing for `fetch` | yes, but compressed for axios | yes |
 | Line of code | yes, but a file of Node for got and ky | one line too low for `fetch` and `http.get`, none for the others | yes, but none for got |
 | Request that led to the call | no | no | yes, within one process |
-| HTTP/2 | yes | no | no |
+| HTTP/2 | yes | no | yes |
 | WebSocket | that it was opened | the handshake and the messages | the handshake |
 
 A compressed body looks like this. It's a call through axios in node-network-devtools 2.0.0:

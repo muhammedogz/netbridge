@@ -198,6 +198,7 @@ button.fact.link:disabled { color: var(--fg-dim); cursor: default; text-decorati
 .linkbtn.flash { color: var(--green); }
 .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .flags .badge { margin-left: 0; }
+.flags.on-body { margin: 0 0 6px; }
 .call-error { margin-top: 8px; word-break: break-word; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .toolbar .iconbtn, .toolbar .copymenu-main { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; }
@@ -251,15 +252,15 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .wf-hints { list-style: none; display: flex; flex-direction: column; gap: 4px; margin: -2px 0 10px; padding: 7px 10px; border-left: 2px solid var(--yellow); background: var(--bg); color: var(--fg-dim); font-size: 11px; line-height: 1.5; }
 .wf-hints b { color: var(--yellow); font-weight: 600; }
 .wf-hints code { color: var(--fg); }
-.wf-row.stepped { grid-template-columns: 16px minmax(0, 1.2fr) 34px minmax(80px, 1fr) 58px; }
+.wf-row.stepped { grid-template-columns: 16px minmax(0, 1.2fr) min(var(--wf-status, 34px), 22%) minmax(80px, 1fr) 58px; }
 .wf-step { color: var(--fg-dim); text-align: right; font-size: 11px; }
 .wf-rows { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); overflow: hidden; }
-.wf-row { display: grid; grid-template-columns: minmax(0, 1.2fr) 34px minmax(80px, 1fr) 58px; align-items: center; gap: 8px; padding: 3px 8px; background: none; border: 0; border-bottom: 1px solid var(--row-border); border-radius: 0; text-align: left; width: 100%; }
+.wf-row { display: grid; grid-template-columns: minmax(0, 1.2fr) min(var(--wf-status, 34px), 22%) minmax(80px, 1fr) 58px; align-items: center; gap: 8px; padding: 3px 8px; background: none; border: 0; border-bottom: 1px solid var(--row-border); border-radius: 0; text-align: left; width: 100%; }
 .wf-row:last-child { border-bottom: 0; }
 .wf-row:hover { background: var(--bg3); }
 .wf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-name .host { color: var(--fg-dim); margin-left: 6px; }
-.wf-status { text-align: right; }
+.wf-status { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-ms { text-align: right; color: var(--fg-dim); }
 .wf-track { position: relative; height: 10px; background: var(--bg3); border-radius: 3px; }
 .wf-bar { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--fg-dim); }

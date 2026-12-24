@@ -1,6 +1,23 @@
 import { losslessJson, prettyJson } from '../../src/json';
-import { REDACTED, asUtf8, cacheText, codePlace, hasRedacted, responseSize, startedAt, storedBytes, utf8Length } from '../../src/protocol';
-import type { BodyEncoding, CodeLine } from '../../src/protocol';
+import { grpcAsHttp, hasOnlyNumbers, isGrpc } from '../../src/grpc';
+import {
+  REDACTED,
+  asUtf8,
+  cacheText,
+  codePlace,
+  hasRedacted,
+  isHttp2,
+  overSocket,
+  readableBody,
+  responseSize,
+  sideOf,
+  startedAt,
+  statusName,
+  statusReason,
+  storedBytes,
+  utf8Length,
+} from '../../src/protocol';
+import type { BodyEncoding, CapturedSide, CodeLine } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export function fmtBytes(bytes: number): string {
@@ -72,25 +89,26 @@ export function stackText(stack: readonly CodeLine[], withColumn = false): strin
 }
 
 /** One side of a request: its headers and body. */
-export interface Message {
-  headers?: Record<string, string>;
-  body?: string;
-  encoding?: BodyEncoding;
-  /** Only the beginning of the body was kept. */
-  truncated?: boolean;
+export interface Message extends CapturedSide {
   /** Bytes kept, and bytes the whole body had. */
   kept: number;
   size: number;
 }
 
 export function messageOf(r: CapturedRequest, kind: 'request' | 'response'): Message {
-  if (kind === 'response') {
-    const kept = storedBytes(r.resBody, r.resBodyEncoding);
-    return { headers: r.resHeaders, body: r.resBody, encoding: r.resBodyEncoding, truncated: r.resBodyTruncated, kept, size: responseSize(r) };
-  }
-  const kept = storedBytes(r.reqBody, r.reqBodyEncoding);
-  const size = Math.max(kept, r.reqBodySize ?? 0);
-  return { headers: r.reqHeaders, body: r.reqBody, encoding: r.reqBodyEncoding, truncated: r.reqBodyTruncated, kept, size };
+  const side = sideOf(r, kind);
+  const kept = storedBytes(side.body, side.encoding);
+  return { ...side, kept, size: kind === 'response' ? responseSize(r) : Math.max(kept, r.reqBodySize ?? 0) };
+}
+
+/** Whether a call is one of gRPC, from which client ever. */
+export function isGrpcCall(r: CapturedRequest): boolean {
+  return r.source === 'grpc' || isGrpc(r.reqHeaders?.['content-type']);
+}
+
+/** Why the messages of a body have numbers where names are expected. Empty if they have names. */
+export function numbersNote(m: Message): string {
+  return hasOnlyNumbers(m) ? 'the numbers are those of the fields in the .proto file: their names are not sent' : '';
 }
 
 /** `first 256.0 KB of 1.2 MB`, for a body that was cut. */
@@ -98,7 +116,7 @@ export function cutNote(m: Message): string {
   return `first ${fmtBytes(m.kept)}${m.size > m.kept ? ` of ${fmtBytes(m.size)}` : ''}`;
 }
 
-/** A body as text to read: JSON is indented, with nothing else about it changed. */
+/** A body as text to edit: JSON is indented, with nothing else about it changed. */
 export function displayBody(m: Pick<Message, 'body' | 'encoding' | 'truncated'>): string | null {
   if (m.body == null) return null;
   if (m.encoding === 'base64') return m.body;
@@ -196,7 +214,7 @@ const EXTENSIONS: [RegExp, string][] = [
 
 export function bodyFilename(r: CapturedRequest, kind: 'request' | 'response', m: Message): string {
   const type = contentType(m.headers);
-  const known = EXTENSIONS.find(([re]) => re.test(type));
+  const known = EXTENSIONS.find(([re]) => re.test(isGrpc(type) && m.encoding !== 'base64' ? 'json' : type));
   const ext = known ? known[1].replace('$1', known[0].exec(type)?.[1] ?? '') : m.encoding === 'base64' ? 'bin' : 'txt';
   let host = 'request';
   try {
@@ -227,14 +245,15 @@ export function mockText(r: Pick<CapturedRequest, 'mocked' | 'mockAction'>): str
 /** Pretty body text + a markdown fence language hint. */
 function bodyForMarkdown(m: Message): { text: string; lang: string } | { note: string } {
   if (!m.body) return { note: '_(no body captured)_' };
-  if (m.encoding === 'base64') {
+  const text = readableBody(m);
+  if (text === undefined) {
     const size = m.truncated ? cutNote(m) : fmtBytes(m.kept);
     return { note: `_binary body (${size}) — use download to save_` };
   }
-  const pretty = prettyJson(m.body, m.truncated);
+  const pretty = prettyJson(text, m.truncated);
   if (pretty !== null) return { text: pretty, lang: 'json' };
   const type = contentType(m.headers);
-  return { text: m.body, lang: type.includes('html') ? 'html' : type.includes('xml') ? 'xml' : '' };
+  return { text, lang: type.includes('html') ? 'html' : type.includes('xml') ? 'xml' : '' };
 }
 
 /** Fence that won't collide with backticks inside the body. */
@@ -249,7 +268,8 @@ function mdBodySection(title: string, m: Message): string {
   if ('note' in formatted) return `### ${title}\n${formatted.note}\n`;
   const fence = fenceFor(formatted.text);
   const trunc = m.truncated ? ` _(truncated: ${cutNote(m)})_` : '';
-  return `### ${title}${trunc}\n${fence}${formatted.lang}\n${formatted.text}\n${fence}\n`;
+  const numbers = numbersNote(m);
+  return `### ${title}${trunc}${numbers && ` _(${numbers})_`}\n${fence}${formatted.lang}\n${formatted.text}\n${fence}\n`;
 }
 
 function mdHeaders(title: string, headers?: Record<string, string>): string {
@@ -259,10 +279,16 @@ function mdHeaders(title: string, headers?: Record<string, string>): string {
   return `### ${title}\n${fence}\n${text}\n${fence}\n`;
 }
 
+/** `404 Not Found`, or for gRPC `NOT_FOUND: no such product`. */
+export function fullStatus(r: CapturedRequest): string {
+  return [statusName(r), statusReason(r)].filter(Boolean).join(r.grpc ? ': ' : ' ');
+}
+
 /** How the call went, in a few words. */
 function mdStatus(r: CapturedRequest): string {
-  const status = r.status == null ? '' : `**${r.status}${r.statusText ? ` ${r.statusText}` : ''}**`;
-  if (r.state === 'error') return `${status && `${status}, then `}**ERROR** — ${r.error || 'request failed'}`;
+  const status = r.status == null && !r.grpc ? '' : `**${fullStatus(r)}**`;
+  // The code of a gRPC call has the error's message with it.
+  if (r.state === 'error' && !r.grpc) return `${status && `${status}, then `}**ERROR** — ${r.error || 'request failed'}`;
   if (r.state !== 'done') return status ? `${status} _(body still arriving)_` : '_(pending)_';
   return `${status || '**?**'}${r.cancelled ? ' _(the app stopped reading before the body ended)_' : ''}`;
 }
@@ -283,6 +309,7 @@ export function formatRequestMarkdown(r: CapturedRequest, full: boolean): string
   parts.push(mdBodySection('Request body', messageOf(r, 'request')));
   if (full) parts.push(mdHeaders('Response headers', r.resHeaders));
   parts.push(mdBodySection('Response body', messageOf(r, 'response')));
+  if (full && r.resTrailers) parts.push(mdHeaders('Response trailers', r.resTrailers));
 
   if (full) {
     const metaLines = [
@@ -301,8 +328,9 @@ export function formatRequestMarkdown(r: CapturedRequest, full: boolean): string
 /** A captured body as a JSON value: parsed when that loses nothing, else its text. */
 function bodyForJson(m: Message): unknown {
   if (m.body == null) return undefined;
-  if (m.encoding === 'base64') return { binary: true, base64: m.body, bytes: m.kept };
-  return losslessJson(m.body) ?? m.body;
+  const text = readableBody(m);
+  if (text === undefined) return { binary: true, base64: m.body, bytes: m.kept };
+  return losslessJson(text) ?? text;
 }
 
 export function formatRequestJSON(r: CapturedRequest, full: boolean): string {
@@ -312,6 +340,7 @@ export function formatRequestJSON(r: CapturedRequest, full: boolean): string {
     method: r.method,
     url: r.url,
     status: r.status,
+    grpc: r.grpc && { code: statusName(r), message: r.grpc.message },
     durationMs: r.durationMs,
     request: { body: bodyForJson(req) },
     response: { body: bodyForJson(res) },
@@ -343,6 +372,7 @@ export function formatRequestJSON(r: CapturedRequest, full: boolean): string {
       bodyEncoding: r.resBodyEncoding,
       bodyTruncated: r.resBodyTruncated,
       bodySize: r.resBodySize,
+      trailers: r.resTrailers,
     };
   }
   return JSON.stringify(out, null, 2);
@@ -390,10 +420,17 @@ function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+/** The same, but only for what a shell reads anything into. */
+const shellWord = (s: string) => (/^[\w./:@%+=,-]+$/.test(s) ? s : shellQuote(s));
+
 export function formatRequestCurl(r: CapturedRequest): string {
-  const parts: string[] = [`curl ${shellQuote(r.url)}`];
+  const { socket, path } = overSocket(r.url) ?? {};
+  const url = socket ? `http://localhost${path}` : r.url;
+  const parts: string[] = [`curl ${shellQuote(url)}`];
+  if (socket) parts.push(`--unix-socket ${shellWord(socket)}`);
   // curl reads [1-3] and {a,b} in a url as patterns.
-  if (/[[\]{}]/.test(r.url)) parts.push('--globoff');
+  if (/[[\]{}]/.test(url)) parts.push('--globoff');
+  if (isHttp2(r)) parts.push(url.startsWith('https:') ? '--http2' : '--http2-prior-knowledge');
   const method = r.method || 'GET';
   const body = textBody(r);
   if (method === 'HEAD') parts.push('--head');
@@ -412,6 +449,30 @@ export function formatRequestCurl(r: CapturedRequest): string {
     parts.push("-H 'content-length: 0'");
   }
   return [parts.join(' \\\n  '), ...codeNotes(r).map((note) => `# ${note}`)].join('\n');
+}
+
+/** Headers that grpcurl sends by itself. The rest is the app's metadata. */
+const GRPC_HEADERS = /^(?:content-type|te|user-agent|grpc-.*|x-grpc-web|x-user-agent|connect-.*|accept|accept-encoding|host)$/;
+
+export function formatRequestGrpcurl(r: CapturedRequest): string {
+  const u = new URL(r.url);
+  const { socket, path = u.pathname } = overSocket(r.url) ?? {};
+  const m = messageOf(r, 'request');
+  const parts = ['grpcurl'];
+  if (u.protocol === 'http:') parts.push('-plaintext');
+  if (socket) parts.push('-unix');
+  for (const [name, value] of codeHeaders(r)) if (!GRPC_HEADERS.test(name)) parts.push(`-H ${shellQuote(`${name}: ${value}`)}`);
+  // A stream takes its messages one after the other, not as a list.
+  const text = readableBody(m);
+  const messages = text === undefined ? undefined : losslessJson(text);
+  if (text) parts.push(`-d ${shellQuote(Array.isArray(messages) ? messages.map((one) => JSON.stringify(one)).join('\n') : text)}`);
+  const target = socket ?? `${u.host}${u.port ? '' : u.protocol === 'http:' ? ':80' : ':443'}`;
+  parts.push(`${shellWord(target)} ${shellWord(path.slice(1))}`);
+  const notes = ['if the server has no reflection, add -import-path <folder> -proto <file>.proto'];
+  if (numbersNote(m)) notes.push('put the names of the fields in place of their numbers');
+  if (m.truncated) notes.push(`body truncated at capture: ${cutNote(m)}`);
+  if (hasRedacted(r.reqHeaders)) notes.push(`put the real values in place of ${REDACTED}`);
+  return [parts.join(' \\\n  '), ...notes.map((note) => `# ${note}`)].join('\n');
 }
 
 export function formatRequestFetch(r: CapturedRequest): string {
@@ -466,7 +527,7 @@ export function formatRequestPython(r: CapturedRequest): string {
 
 /** What to ask about a call, given how it ended. */
 function promptTask(r: CapturedRequest): string {
-  const status = `${r.status}${r.statusText ? ` ${r.statusText}` : ''}`;
+  const status = fullStatus(r);
   if (r.cache === 'hit') {
     return (
       'Tell me whether this data is safe to answer from a cache, how old the answer can get with the options this call ' +
@@ -485,6 +546,7 @@ function promptTask(r: CapturedRequest): string {
   if (r.state === 'error') {
     return (
       `This request FAILED at the network level before receiving a response` +
+      (r.grpc ? `, which gRPC calls ${statusName(r)}` : '') +
       (r.error ? ` (error: \`${r.error}\`)` : '') +
       '. Diagnose the most likely root cause — consider DNS resolution, connection refused ' +
       '(wrong host/port, service not running), TLS problems, and timeouts — using the URL and ' +
@@ -500,6 +562,17 @@ function promptTask(r: CapturedRequest): string {
       : `The headers of this response (${status}) are in, but its body was still arriving when I copied it, ${waited} after ` +
           'the request was sent. If it is a stream, explain what it carries; if it should have ended by now, tell me what ' +
           'may be holding it open and how to find out.';
+  }
+  if (r.grpc?.code) {
+    const mine = grpcAsHttp(r.grpc.code) < 500;
+    return (
+      `This gRPC call ended with ${status}. ` +
+      (mine
+        ? 'That code usually means the request is wrong. Compare its message and metadata with what the server says, identify ' +
+          'exactly what it objected to, and show me the corrected call.'
+        : 'That code usually means the server or the way to it is the cause. Tell me the most likely one, whose side the bug ' +
+          'is on, whether a retry or a longer deadline would be right here, and what to check next.')
+    );
   }
   if (r.gqlErrors) {
     return (
@@ -578,7 +651,7 @@ export function agentApiInstructions(origin: string): string {
   return `netbridge — a server-side HTTP inspector — is running at ${origin}, live-capturing this app's outbound HTTP traffic: method, url, status, headers, full request/response bodies, timing and errors.
 
 Read the capture:
-- GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|undici|cache|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)
+- GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|http2|grpc|undici|cache|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)
 - GET  ${origin}/api/requests/<id>   one entry
 - GET  ${origin}/api/health     collector info: { app: "netbridge", version, requests, now, ports, cwd, command }
 - GET  ${origin}/events         SSE stream (the mock rules, the capture so far in one or more snapshot events, then live capture events)
@@ -592,7 +665,7 @@ Mock the app's backends (no app change, takes effect immediately):
 
 Example: \`curl -s ${origin}/api/requests\` shows exactly what the server sent and received. Use it to verify outbound calls, inspect payloads, and diagnose failures (entries with state "error", or status >= 400).
 
-Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. stack lists the lines of the app's code that made the call, the innermost first: { file, line, column, name }, with file as seen from cwd in /api/health and name the function. Entries with source "cache" are calls that Next.js answered without a request: cache is "hit" (from its cache, cacheReason says why) or "shared" (the response to an equal call of the same render). reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
+Reading entries: ts is when the entry last changed, so a finished call started at ts - durationMs. ttfbMs is the wait until the response headers came in (durationMs runs until the body was done); resChunks lists when a body that came in pieces arrived, as [ms since start, bytes]. A pending entry that already has a status is still receiving its body (a stream); cancelled: true means the app stopped reading before the end. hops lists the requests of a followed redirect. stack lists the lines of the app's code that made the call, the innermost first: { file, line, column, name }, with file as seen from cwd in /api/health and name the function. grpc says how a gRPC call ended: { code, message }, with 0 for OK, whatever its HTTP status is; resTrailers has the headers that came after the body. The body of a gRPC call is JSON when it was made with @grpc/grpc-js, a list of messages for a stream, and otherwise the protobuf bytes in base64. Entries with source "cache" are calls that Next.js answered without a request: cache is "hit" (from its cache, cacheReason says why) or "shared" (the response to an equal call of the same render). reqTokens holds the JWTs found in the request headers, decoded at capture (JOSE header and claims, never the signature), so you can check exp, aud, azp and scope even when the header value itself is redacted. Entries with source "inbound" are requests the app's server received (without their bodies); the calls it made while handling one carry parentId = that entry's id, and http2: true says that it came over HTTP/2. mocked names the mock rule that applied and mockAction what it did: "response" and "fail" replaced the backend's answer, "delay" only held it back. Bodies over the capture limit carry reqBodyTruncated/resBodyTruncated: true, and reqBodySize/resBodySize when the full size is known; binary bodies are base64 (reqBodyEncoding/resBodyEncoding: "base64"), and text that wasn't UTF-8 on the wire names its charset (reqBodyCharset/resBodyCharset); sensitive header values (authorization, cookie, …) are redacted by default.
 
 An MCP server with the same abilities: \`claude mcp add netbridge -- npx -y netbridge mcp\`.`;
 }
@@ -623,13 +696,14 @@ function harEntry(r: CapturedRequest): object {
   const time = r.durationMs ?? 0;
   const req = messageOf(r, 'request');
   const res = messageOf(r, 'response');
+  const httpVersion = isHttp2(r) ? 'HTTP/2.0' : 'HTTP/1.1';
   return {
     startedDateTime: new Date(startedAt(r)).toISOString(),
     time,
     request: {
       method: r.method,
       url: r.url,
-      httpVersion: 'HTTP/1.1',
+      httpVersion,
       headers: harHeaders(r.reqHeaders),
       queryString: harQueryString(r.url),
       cookies: [],
@@ -650,7 +724,7 @@ function harEntry(r: CapturedRequest): object {
     response: {
       status: r.status ?? 0,
       statusText: r.statusText ?? '',
-      httpVersion: 'HTTP/1.1',
+      httpVersion,
       headers: harHeaders(r.resHeaders),
       cookies: [],
       content: {
@@ -679,6 +753,8 @@ function harEntry(r: CapturedRequest): object {
     ...(r.mocked ? { _mocked: mockText(r) } : {}),
     ...(r.cache ? { _cache: cacheText(r) } : {}),
     ...(r.hops ? { _hops: r.hops } : {}),
+    ...(r.grpc ? { _grpc: { code: statusName(r), message: r.grpc.message } } : {}),
+    ...(r.resTrailers ? { _trailers: harHeaders(r.resTrailers) } : {}),
     ...(r.state === 'error' && r.error ? { _error: r.error } : {}),
     ...(r.state === 'pending' ? { _state: 'pending' } : {}),
     ...(r.cancelled ? { _cancelled: true } : {}),

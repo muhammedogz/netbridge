@@ -19,7 +19,7 @@
  *   *    /__mock/<id>   answers an http-module call a rule mocks (token)
  */
 import * as http from 'http';
-import { PORT_RANGE, mergeEvent, summarize } from '../protocol';
+import { PORT_RANGE, mergeEvent, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
 import { refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
@@ -75,13 +75,16 @@ function alive(pid: number): boolean {
 function textMatcher(text: string): (e: Entry) => boolean {
   const re = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   const inHeaders = (h?: Record<string, string>) => Object.entries(h ?? {}).some(([k, v]) => re.test(`${k}: ${v}`));
+  const inBody = (e: Entry, side: 'request' | 'response') => re.test(readableBody(sideOf(e, side)) ?? '');
   return (e) =>
     re.test(e.url) ||
     re.test(e.error ?? '') ||
-    (e.reqBodyEncoding !== 'base64' && re.test(e.reqBody ?? '')) ||
-    (e.resBodyEncoding !== 'base64' && re.test(e.resBody ?? '')) ||
+    (e.grpc !== undefined && re.test(`${statusName(e)} ${statusReason(e)}`)) ||
+    inBody(e, 'request') ||
+    inBody(e, 'response') ||
     inHeaders(e.reqHeaders) ||
-    inHeaders(e.resHeaders);
+    inHeaders(e.resHeaders) ||
+    inHeaders(e.resTrailers);
 }
 
 /** The id a path ends with, decoded. */

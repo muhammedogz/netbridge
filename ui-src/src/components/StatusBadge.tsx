@@ -1,7 +1,21 @@
+import { statusName, statusOf, statusReason } from '../../../src/protocol';
 import type { CapturedRequest } from '../types';
 
 export function StatusBadge({ r }: { r: CapturedRequest }) {
-  const status = r.status == null ? null : <span className={`status-${String(r.status)[0]}`}>{r.status}</span>;
+  const code = statusOf(r);
+  // A gRPC call that never got to the server has a code all the same.
+  if (r.grpc && r.state === 'error')
+    return (
+      <span className="error" title={r.error}>
+        {statusName(r)}
+      </span>
+    );
+  const status =
+    code == null ? null : (
+      <span className={`status-${String(code)[0]}`} title={r.grpc && statusReason(r)}>
+        {statusName(r)}
+      </span>
+    );
   if (r.state === 'error')
     return (
       <span title={r.error}>
@@ -19,7 +33,7 @@ export function StatusBadge({ r }: { r: CapturedRequest }) {
   if (r.cancelled)
     return (
       <span title="the app stopped reading before the body ended">
-        {status} <span className="cut">cut</span>
+        {r.grpc ? null : status} <span className="cut">cut</span>
       </span>
     );
   return status ?? <>?</>;

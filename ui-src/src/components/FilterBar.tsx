@@ -13,11 +13,13 @@ const STATUS_ITEMS: { value: StatusClass; cls: string }[] = [
 ];
 
 const BASE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-const SOURCES = ['fetch', 'http', 'undici', 'cache', 'inbound', 'replay'];
+const SOURCES = ['fetch', 'http', 'http2', 'grpc', 'undici', 'cache', 'inbound', 'replay'];
 
 const SOURCE_TITLE: Record<string, string> = {
   fetch: 'calls made with fetch',
   http: 'calls made with node:http and the clients on it (axios, got, …)',
+  http2: 'calls made with node:http2',
+  grpc: 'gRPC calls',
   undici: 'calls made with undici directly',
   cache: 'calls Next.js answered without a request: from its cache, or with the response to an equal call',
   inbound: 'the requests your app answered',

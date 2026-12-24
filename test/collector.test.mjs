@@ -12,6 +12,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { ROOT, sleep, startOrigin, waitFor } from './helpers.mjs';
+import { startHttp2Origin } from './http2-origin.mjs';
 
 const require = createRequire(import.meta.url);
 const dist = (...file) => require(path.join(ROOT, 'dist', ...file));
@@ -200,6 +201,20 @@ describe('collector', () => {
     assert.deepEqual(await found('q=[.*'), []);
   });
 
+  it('finds what gRPC calls say with q=, and has their code', async () => {
+    // The message is protobuf: { 1: 'Shoe' }
+    const answer = { resHeaders: { 'content-type': 'application/grpc' }, resBody: 'AAAAAAYKBFNob2U=', resBodyEncoding: 'base64' };
+    await ingest(
+      line('rpc-ok', 'end', { ...answer, resTrailers: { 'grpc-status': '0' } }),
+      line('rpc-none', 'end', { ...answer, resTrailers: { 'grpc-status': '5', 'grpc-message': 'sold%20out' } })
+    );
+    const found = async (text) => (await get(`/api/requests?q=${encodeURIComponent(text)}`)).map((e) => e.id);
+    assert.deepEqual(await found('"1":"shoe"'), ['rpc-ok', 'rpc-none']);
+    for (const text of ['NOT_FOUND', 'sold out', 'grpc-status: 5']) assert.deepEqual(await found(text), ['rpc-none'], text);
+    const codes = (await get('/api/requests?summary=1')).filter((e) => e.grpc).map((e) => e.grpc);
+    assert.deepEqual(codes, [{ code: 0 }, { code: 5, message: 'sold out' }]);
+  });
+
   it('a summary follows its entry', async () => {
     const summary = async () => (await get('/api/requests?summary=1')).find((e) => e.id === 'late');
     await ingest(line('late', 'error', { error: 'given up' }));
@@ -262,6 +277,60 @@ describe('collector', () => {
       assert.equal(JSON.parse(sent.resBody).echoed, 'by hand');
     });
 
+    describe('over HTTP/2', () => {
+      let server;
+      const call = (id, route, over) => line(id, 'end', { source: 'http2', url: `${server.url}${route}`, ...over });
+      before(async () => {
+        server = await startHttp2Origin();
+        await ingest(
+          call('h2-post', '/echo', { method: 'POST', reqHeaders: { 'content-type': 'text/plain', 'x-id': '7' }, reqBody: 'one two' }),
+          call('h2-trailers', '/trailers'),
+          call('h2-in', '/json', { source: 'inbound', http2: true }),
+          ...['half', 'torn', 'refused', 'gone'].map((id) => call(id, `/${id}`)),
+          call('rpc', '/a.B/C', { source: 'grpc', method: 'POST' }),
+          call('rpc-in', '/a.B/C', { source: 'inbound', method: 'POST', reqHeaders: { 'content-type': 'application/grpc' } })
+        );
+      });
+      after(() => server?.close());
+
+      it('goes out the way the call did', async () => {
+        const sent = await resend({ id: 'h2-post' });
+        assert.deepEqual([sent.state, sent.status, sent.resBody], ['done', 201, '["POST","7","one two"]']);
+        const again = await resend({ id: sent.id, body: 'three' });
+        assert.deepEqual([again.state, again.resBody, again.http2], ['done', '["POST","7","three"]', true]);
+        assert.equal((await resend({ id: 'h2-in' })).resBody, '{"from":"origin"}');
+        const { resBody, resTrailers } = await resend({ id: 'h2-trailers' });
+        assert.deepEqual([resBody, resTrailers], ['with trailers', { 'x-sum': '42' }]);
+      });
+
+      it('says how it failed', async () => {
+        const replays = [...['half', 'torn', 'refused', 'gone'].map((id) => ({ id })), { id: 'h2-trailers', url: 'http://127.0.0.1:1/' }];
+        const failed = await Promise.all(replays.map(resend));
+        assert.deepEqual(failed.map(({ state, resHeaders, resBody }) => [state, resHeaders !== undefined, resBody]), [
+          ['error', true, 'half'],
+          ['error', true, 'torn'],
+          ...Array(3).fill(['error', false, undefined]),
+        ]);
+        const why = [/INTERNAL_ERROR/, /before the response was complete/, /INTERNAL_ERROR/, /before a response came/, /ECONNREFUSED/];
+        for (const [i, { error }] of failed.entries()) assert.match(error, why[i]);
+      });
+
+      it('leaves no connection open, not even for a header that HTTP/2 refuses', async () => {
+        const { state, error } = await resend({ id: 'h2-trailers', headers: { te: 'gzip' } });
+        assert.deepEqual([state, /te\b/.test(error)], ['error', true]);
+        await sleep(200);
+        assert.equal(server.connections(), 0);
+      });
+
+      it('leaves gRPC to grpcurl', async () => {
+        for (const id of ['rpc', 'rpc-in']) {
+          const { status, error } = await resend({ id });
+          assert.equal(status, 400);
+          assert.match(error, /use grpcurl/);
+        }
+      });
+    });
+
     describe('on the wire', () => {
       /** Answers with a redirect that tells what came in: method, headers, and the body in hex. */
       let server;
@@ -321,6 +390,19 @@ describe('collector', () => {
         // What the charset has no bytes for makes it UTF-8, and the header says so.
         const [, headers, body] = await sent({ id: 'turkish', body: '日' });
         assert.deepEqual([headers['content-type'], body], ['text/plain; charset=utf-8', Buffer.from('日').toString('hex')]);
+      });
+
+      it('a call over a Unix socket goes to that socket', { skip: process.platform === 'win32' }, async () => {
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'netbridge-socket-'));
+        const socket = path.join(folder, 'app.sock');
+        const local = http.createServer((req, res) => res.end(`${req.headers.host} ${req.url}`));
+        await new Promise((r) => local.listen(socket, r));
+        try {
+          assert.equal((await resend({ method: 'GET', url: `http://unix:${socket}:/containers/json?all=1` })).resBody, 'localhost /containers/json?all=1');
+        } finally {
+          await new Promise((r) => local.close(r));
+          fs.rmSync(folder, { recursive: true, force: true });
+        }
       });
 
       it('the scheme may be in capitals', async () => {

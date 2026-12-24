@@ -132,13 +132,16 @@ jobs:
       - name: Test the suite's apps on Bun
         env:
           NETBRIDGE_TEST_RUNTIME: bun
-        run: node test/run.mjs capture correlation edge limits
+        run: node test/run.mjs capture correlation edge http2 limits
 
       - name: Test the suite's apps on Deno
         env:
           NETBRIDGE_TEST_RUNTIME: deno run -A
-        # The apps of the last three don't run on Deno 2.6, with netbridge or without.
-        run: node test/run.mjs capture clients limits ${{ matrix.deno == 'v2.x' && 'correlation edge inbound' || '' }}
+        # The apps of the others don't run on older versions, with netbridge or without.
+        run: >-
+          node test/run.mjs capture clients limits
+          ${{ matrix.deno != '2.6.7' && 'http2' || '' }}
+          ${{ matrix.deno == 'v2.x' && 'correlation edge inbound' || '' }}
 
   # Apps on Python: the oldest version that works and the newest, and PyPy.
   python:

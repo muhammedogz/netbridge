@@ -239,6 +239,33 @@ test('op: matches GraphQL operations', () => {
   eq(shown('op:=user'), [], 'not a part of either');
 });
 
+test('gRPC calls, by how they ended and by what is in their messages', () => {
+  const rpc = { method: 'POST', url: 'http://shop.test/shop.v1.Shop/GetProduct', source: 'grpc' };
+  const rows = [
+    // Its HTTP status is 200 all the same. The message is protobuf: { 1: 'Shoe' }
+    row('missing', {
+      ...rpc,
+      grpc: { code: 5, message: 'No such product' },
+      resHeaders: { 'content-type': 'application/grpc' },
+      resBody: 'AAAAAAYKBFNob2U=',
+      resBodyEncoding: 'base64',
+      resTrailers: { 'x-reason': 'Sold-Out' },
+    }),
+    row('fine', { ...rpc, grpc: { code: 0 } }),
+    row('nobody', { ...rpc, state: 'error', status: undefined, grpc: { code: 14 }, error: 'no connection' }),
+    row('rest', { url: 'http://shop.test/products/9', status: 404 }),
+  ];
+  const shown = (query) => rows.filter((r) => matchesFilter(r, parseFilter(query))).map((r) => r.name);
+  eq(shown('status:not_found'), ['missing'], 'the name of the code');
+  eq(shown('status:un'), ['nobody'], 'or how it begins');
+  eq([shown('status:404'), shown('status:4xx')], Array(2).fill(['missing', 'rest']), 'the HTTP status that says the same');
+  eq([shown('status:200'), shown('status:ok')], [['fine'], ['fine']], 'and not the one that every call has');
+  eq(shown('status:error'), ['nobody'], 'one without an answer');
+  for (const text of ['NOT_FOUND', 'such product', 'sold-out', 'shoe']) eq(shown(text), ['missing'], `free text: ${text}`);
+  const chip = (status) => rows.filter((r) => matchesStructured(r, { methods: new Set(), statuses: new Set([status]), sources: new Set() }));
+  eq(['2xx', '4xx', 'error'].map((status) => chip(status).map((r) => r.name)), [['fine'], ['missing', 'rest'], ['nobody']], 'chips');
+});
+
 test('host: knows the port a url leaves out', () => {
   const rows = [
     row('http', { url: 'http://localhost/a' }),
@@ -258,6 +285,17 @@ test('free text follows a row that changes in place', () => {
   eq([hit('done'), hit('don')], [false, false], 'nothing yet');
   Object.assign(r, { state: 'done', status: 200, resBody: 'all done' });
   eq([hit('done'), hit('don'), hit('done!')], [true, true, false], 'found once the body is in');
+});
+
+test('protobuf is read once, however much is typed', (t) => {
+  const decode = t.mock.method(globalThis, 'atob');
+  const headers = { 'content-type': 'application/x-protobuf' };
+  const r = row('export', { url: 'http://localhost:4318/v1/traces', reqHeaders: headers, reqBody: btoa('\x0a\x05hello'), reqBodyEncoding: 'base64' });
+  const hit = (query) => matchesFilter(r, parseFilter(query));
+  eq([hit('h'), hit('he'), hit('hello'), hit('help'), hit('ell')], [true, true, true, false, true], 'what is in it is found');
+  eq(decode.mock.callCount(), 1, 'read once');
+  r.reqBody = btoa('\x0a\x05hills');
+  eq([hit('hills'), hit('hello')], [true, false], 'and again when it changed');
 });
 
 test('from: matches the code a call was made from', () => {

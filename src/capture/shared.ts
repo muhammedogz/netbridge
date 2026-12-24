@@ -11,6 +11,7 @@ import * as http from 'http';
 import { threadId } from 'worker_threads';
 import * as zlib from 'zlib';
 import { decodeText } from '../charset';
+import { isGrpc, isProtobuf, unpackFrames } from '../grpc';
 import { BODY_LIMIT } from '../limits';
 import { REDACTED, otherCharset } from '../protocol';
 import type { BodyEncoding, NetbridgeEvent } from '../protocol';
@@ -83,6 +84,11 @@ export function sanitizeHeaders(
     out[name] = config.redact ? redact(name, text) : text;
   }
   return out;
+}
+
+/** Trailers as the event has them: none, rather than an empty list. */
+export function asTrailers(headers: Record<string, unknown> | undefined): Record<string, string> | undefined {
+  return headers && Object.keys(headers).length > 0 ? sanitizeHeaders(headers) : undefined;
 }
 
 /** Headers from the `name: value` lines of a header block, repeated ones joined. */
@@ -196,8 +202,8 @@ function isUtf8(buf: Buffer): boolean {
  */
 export function encodeBody(buf: Buffer, cut = false, contentType = ''): Pick<CapturedBody, 'body' | 'encoding' | 'charset'> {
   const text = cut ? wholeCharacters(buf) : buf;
-  // Binary formats that happen to be valid UTF-8 still contain NUL bytes.
-  if (isUtf8(text) && !text.includes(0)) return { body: text.toString('utf8'), encoding: 'utf8' };
+  // Binary formats that happen to be valid UTF-8 still contain NUL bytes. A small protobuf message may not.
+  if (isUtf8(text) && !text.includes(0) && !isProtobuf(contentType)) return { body: text.toString('utf8'), encoding: 'utf8' };
   const charset = otherCharset(contentType);
   const decoded = charset && decodeText(buf, charset);
   if (decoded && !decoded.includes('\u0000')) return { body: decoded, encoding: 'utf8', charset };
@@ -251,13 +257,14 @@ export class BodyCollector {
     return this.total > this.kept;
   }
 
-  /** The body as event fields; empty when there was none. */
-  read(contentEncoding = '', contentType = ''): CapturedBody {
+  /** The body as event fields; empty when there was none. `encoding`: how it is compressed, or its messages are. */
+  read(encoding = '', contentType = ''): CapturedBody {
     if (this.total === 0) return {};
     let data: Buffer = Buffer.concat(this.chunks);
     let cut = this.truncated;
     let size = this.total;
-    const plain = contentEncoding ? decompressBody(data, contentEncoding, config.bodyLimit) : null;
+    const inflate = (bytes: Buffer) => decompressBody(bytes, encoding, config.bodyLimit);
+    const plain = !encoding ? null : isGrpc(contentType) ? inflateMessages(data, inflate) : inflate(data);
     if (plain) {
       data = plain.data;
       // The decoded size, when all of it was decoded.
@@ -269,6 +276,44 @@ export class BodyCollector {
       cut = true;
     }
     return { ...encodeBody(data, cut, contentType), ...(cut ? { truncated: true as const, size } : {}) };
+  }
+}
+
+/** A gRPC body, whose messages are compressed one by one: there can be many that are small, but only as long as they are. */
+function inflateMessages(body: Buffer, inflate: (message: Buffer) => { data: Buffer } | null) {
+  let room = config.bodyLimit;
+  let cut = false;
+  const data = unpackFrames(body, (message) => {
+    cut ||= room <= 0;
+    const plain = cut ? undefined : inflate(message as Buffer)?.data;
+    room -= plain?.length ?? 0;
+    return plain;
+  });
+  return { data: Buffer.from(data), cut };
+}
+
+/** The messages of one side of a gRPC call as JSON: one, or a list when the method has a stream there. */
+export class MessageCollector {
+  private readonly body = new BodyCollector();
+  private count = 0;
+
+  constructor(private readonly isStream = false) {}
+
+  /** `size`: the bytes that the message has. `json` may stop after `room` characters: no more of it is kept. */
+  add(size: number, json: (room: number) => string): void {
+    const room = config.bodyLimit - this.body.total;
+    if (room < 0) {
+      this.body.skip(size);
+      return;
+    }
+    const text = (this.count++ === 0 ? (this.isStream ? '[' : '') : ',') + json(room);
+    this.body.push(text);
+    if (text.length > room) this.body.skip(Math.max(0, size - text.length));
+  }
+
+  read(): CapturedBody {
+    const read = this.body.read();
+    return this.isStream && read.body !== undefined && !read.truncated ? { ...read, body: `${read.body}]` } : read;
   }
 }
 

@@ -10,7 +10,7 @@ netbridge --mocks mocks.json -- ./build/my-server
 
 Start the program itself, not a script or `make run`. netbridge only gets into the program that it starts.
 
-You see each request, with its headers, both bodies, the status, the time it took and the error if it failed. Both the easy and the multi interface work, and so do libraries on top of libcurl, such as cpr. Mock rules apply. You don't need to build your program again.
+You see each request, with its headers, both bodies, the status, the time it took and the error if it failed. Both the easy and the multi interface work. Mock rules apply. You don't need to build your program again.
 
 ## What it needs
 

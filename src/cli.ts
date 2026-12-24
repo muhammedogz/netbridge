@@ -391,7 +391,8 @@ async function main(): Promise<void> {
   if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
   if (env.PATH && env.NETBRIDGE_CURL_LIBRARY) env.PATH = withCurl(env.PATH);
   // A program in C or C++ gets the library from here, but nothing that it starts.
-  const native = shellCommand ? undefined : command[0].includes('/') ? command[0] : find(command[0], env.PATH ?? '');
+  // `curl` by its name is curl.sh by now, which loads it itself.
+  const native = shellCommand || command[0] === 'curl' ? undefined : command[0].includes('/') ? command[0] : find(command[0], env.PATH ?? '');
   const library = native && curlAgent(native, env);
   if (library) env.LD_PRELOAD = preloading(library, env.LD_PRELOAD);
 

@@ -21,6 +21,8 @@ The agent for .NET needs the .NET SDK, version 10 or later, and the one for Java
 
 `node test/run.mjs java` compiles an app with the JDK in `JAVA_HOME` or on the `PATH`, which has to be version 17 or later, and tests that. It gets the libraries from Maven Central the first time. `NETBRIDGE_TEST_JAVA=path/to/java` runs the app on another Java, from version 8 on.
 
+`node --test test/shell.test.mjs test/c.test.mjs` runs scripts with `curl` and a program in C, on Linux with `cc`.
+
 ## How it works
 
 ```

@@ -38,6 +38,8 @@ Open the URL. Each call is in the list as it happens, with its headers, bodies, 
 | .NET | `npx netbridge -- dotnet watch` | [.NET](https://github.com/muhammedogz/netbridge/blob/main/docs/dotnet.md) |
 | Java | `npx netbridge -- ./gradlew bootRun` | [Java](https://github.com/muhammedogz/netbridge/blob/main/docs/java.md) |
 | Kotlin | `npx netbridge -- ./gradlew run` | [Kotlin](https://github.com/muhammedogz/netbridge/blob/main/docs/kotlin.md) |
+| Shell scripts | `npx netbridge --keep-open -- ./deploy.sh` | [Shell scripts](https://github.com/muhammedogz/netbridge/blob/main/docs/shell.md), on Linux |
+| C, C++ | `npx netbridge -- ./build/my-server` | [C and C++](https://github.com/muhammedogz/netbridge/blob/main/docs/c.md), on Linux |
 
 It follows every process that the command starts. If one command runs your Next.js app and the Rails API behind it, the calls of both are in one list.
 

@@ -12,7 +12,7 @@ import { isGrpc } from '../grpc';
 import { tokensInHeaders } from '../protocol';
 import { Call } from './call';
 import { soon } from './clock';
-import { isConnecting } from './grpc';
+import { isToldOf } from './grpc';
 import {
   BodyCollector,
   asRequestBody,
@@ -129,7 +129,7 @@ function instrument(stream: Stream, asked: Headers): void {
       if (byApp && call.hasStatus) call.end({ phase: 'end', cancelled: true });
       else call.end({ phase: 'error', error: errorText(args[0]) });
     } else if (event === 'close') {
-      if (!call.hasStatus) call.end({ phase: 'error', error: 'closed before a response came' });
+      if (!call.hasStatus) call.end({ phase: 'error', error: `${byApp ? 'the app closed it' : 'closed'} before a response came` });
       else if (byApp) call.end({ phase: 'end', cancelled: true });
       else call.end({ phase: 'error', error: 'the connection closed before the response was complete' });
     }
@@ -157,9 +157,6 @@ function instrument(stream: Stream, asked: Headers): void {
 /** undici keeps the count of its streams on each session it makes, and Node's own fetch is undici. */
 const ofUndici = (session: Session) => Object.getOwnPropertySymbols(session).some((key) => key.description === 'open streams');
 
-/** The connections of grpc-js, whose calls grpc.ts tells of. */
-const ofGrpc = new WeakSet<Session>();
-
 const patched = new WeakSet<object>();
 
 function patchRequest(proto: Session): void {
@@ -172,7 +169,7 @@ function patchRequest(proto: Session): void {
       const { sentHeaders } = stream;
       // A CONNECT opens a tunnel, such as for a WebSocket.
       const isCall = sentHeaders && sentHeaders[':method'] !== 'CONNECT';
-      if (isCall && !ofUndici(this) && !ofGrpc.has(this)) instrument(stream, sentHeaders);
+      if (isCall && !ofUndici(this) && !isToldOf(sentHeaders)) instrument(stream, sentHeaders);
     } catch {
       /* never break the host app */
     }
@@ -192,7 +189,6 @@ export function patchHttp2(): void {
   http2.connect = function (this: unknown, ...args: any[]) {
     const session = original.apply(this, args);
     try {
-      if (isConnecting()) ofGrpc.add(session);
       patchRequest(Object.getPrototypeOf(session));
     } catch {
       /* never break the host app */

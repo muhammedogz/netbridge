@@ -8,13 +8,11 @@
  * messages into bytes and back, and the channel to send them over. Both are
  * replaced by ones that also tell what they do.
  */
-import Module from 'module';
-import * as path from 'path';
 import { readMessages } from '../grpc';
 import type { GrpcOutcome } from '../grpc';
 import { tokensInHeaders } from '../protocol';
 import { Call } from './call';
-import { callSite, isCalledFrom } from './callsite';
+import { callSite } from './callsite';
 import { BodyCollector, type CapturedBody, asRequestBody, asResponseBody, asTrailers, config, sanitizeHeaders } from './shared';
 
 /** The parts of @grpc/grpc-js that matter here, the same ones since version 1.0. */
@@ -130,11 +128,24 @@ function withOwn<T extends object>(target: T, own: Partial<T>): T {
   });
 }
 
+/** How many calls are open for each path. */
+const open = new Map<string, number>();
+const count = (path: string, by: 1 | -1) => open.set(path, (open.get(path) ?? 0) + by);
+
+/**
+ * Whether a request over HTTP/2 belongs to a call that is told of from here,
+ * and isn't to be shown once more. grpc-js puts its name in each of them.
+ */
+export function isToldOf(headers: Record<string, unknown>): boolean {
+  return /\bgrpc-node-js\//.test(String(headers['user-agent'])) && (open.get(String(headers[':path'])) ?? 0) > 0;
+}
+
 /** What the app sends in one call and gets back, told to the collector. */
 function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: ReturnType<typeof callSite>, objects: WeakMap<Buffer, unknown>): BaseCall {
   const sent = new Messages(method.requestStream);
   const received = new Messages(method.responseStream);
   let reqHeaders: Record<string, unknown> = {};
+  let isOpen = false;
   const call = new Call({ source: 'grpc', method: 'POST', url }, {
     request: () => ({ reqHeaders: sanitizeHeaders(reqHeaders), reqTokens: tokensInHeaders(reqHeaders), ...asRequestBody(sent.read()) }),
     response: () => asResponseBody(received.read()),
@@ -143,6 +154,8 @@ function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: Re
   /** The app itself let go of it. */
   let byApp = false;
   const over = ({ code, details, metadata }: Status) => {
+    if (isOpen) count(method.path, -1);
+    isOpen = false;
     const trailers = headersOf(metadata);
     const grpc: GrpcOutcome = details && !(code === 0 && details === 'OK') ? { code, message: details } : { code };
     // An answer that is only an error has its headers in the trailers. An
@@ -160,6 +173,8 @@ function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: Re
       } catch {
         /* never break the host app */
       }
+      if (!isOpen) count(method.path, 1);
+      isOpen = true;
       inner.start(metadata, {
         onReceiveMetadata: (answer) => {
           quietly(() => call.answer({ status: 200, resHeaders: sanitizeHeaders(headersOf(answer)) }));
@@ -240,41 +255,41 @@ function watched(method: MethodDefinition, channel: Channel): [MethodDefinition,
   ];
 }
 
-const patched = new WeakSet<object>();
-/** Where the files of each patched copy of the package are. */
-const folders = new Set<string>();
+const NAME = 'getInterceptingCall';
+const wrappers = new WeakSet<object>();
 
-/**
- * Whether it is one of them that is connecting right now. What goes over that
- * connection is told of from here, and not to be shown once more as HTTP/2.
- */
-export function isConnecting(): boolean {
-  return folders.size > 0 && isCalledFrom(folders);
-}
-
-function patchInterceptors(exports: { getInterceptingCall?: GetInterceptingCall }, folder: string): void {
-  const original = exports?.getInterceptingCall;
-  if (typeof original !== 'function' || patched.has(exports)) return;
-  patched.add(exports);
-  folders.add(folder);
-  exports.getInterceptingCall = function (this: unknown, interceptors, method, options, channel) {
+function wrap(original: GetInterceptingCall): GetInterceptingCall {
+  const wrapper: GetInterceptingCall = function (this: unknown, interceptors, method, options, channel) {
     let target: [MethodDefinition, Channel] = [method, channel];
     try {
-      target = watched(method, channel);
+      // The package `grpc`, which came before this one, has such a function too, but for other arguments.
+      if (typeof method.requestSerialize === 'function' && typeof channel.createCall === 'function') target = watched(method, channel);
     } catch {
       /* never break the host app */
     }
     return original.call(this, interceptors, target[0], options, target[1]);
   };
+  wrappers.add(wrapper);
+  return wrapper;
 }
 
+/**
+ * The package has `exports.getInterceptingCall = …` in it. A bundler, such as
+ * the one of Next.js, leaves that as it is, while the package has no file of
+ * its own anymore. So this waits for the assignment: a setter that every
+ * object inherits gets to see it.
+ */
 export function patchGrpc(): void {
-  // The way modules get each other on every runtime, also when the app imports them.
-  const { prototype } = Module as unknown as { prototype: { require(this: NodeModule, id: string): any } };
-  const original = prototype.require;
-  prototype.require = function (this: NodeModule, id: string, ...rest: []) {
-    const exports = original.call(this, id, ...rest);
-    if (id === './client-interceptors') quietly(() => patchInterceptors(exports, path.dirname(this.filename)));
-    return exports;
-  };
+  quietly(() =>
+    Object.defineProperty(Object.prototype, NAME, {
+      configurable: true,
+      get: () => undefined,
+      set(this: object, value: unknown) {
+        // Some versions first set all of their exports to undefined.
+        if (value === undefined) return;
+        const own = typeof value === 'function' && !wrappers.has(value) ? wrap(value as GetInterceptingCall) : value;
+        Object.defineProperty(this, NAME, { value: own, configurable: true, enumerable: true, writable: true });
+      },
+    })
+  );
 }

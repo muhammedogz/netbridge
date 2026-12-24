@@ -320,11 +320,6 @@ function locate({ site, file }: Frame): Place | undefined {
   return module ? { file: path.resolve(module) } : undefined;
 }
 
-/** Whether code of a file right in one of these folders led to where we are. */
-export function isCalledFrom(folders: ReadonlySet<string>): boolean {
-  return takeStack().some((site) => folders.has(path.dirname(scriptOf(site.getFileName() ?? '') ?? '')));
-}
-
 function codeLine(frame: Frame): CodeLine | undefined {
   try {
     const place = locate(frame);

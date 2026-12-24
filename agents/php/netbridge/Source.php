@@ -40,7 +40,7 @@ final class Source
             if ($once && isset(self::$known[$file])) {
                 return $file;
             }
-            $code = Rewriter::file($file);
+            $code = Cache::code($file);
             if ($code === null) {
                 // By its own path, as PHP would look next to our file for `require 'config.php'`.
                 return $path[0] === '/' || $path[0] === '.' ? $path : $file;

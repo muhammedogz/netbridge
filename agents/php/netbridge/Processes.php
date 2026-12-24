@@ -69,7 +69,7 @@ final class Processes
             $ours['NETBRIDGE_PHP_ROUTER'] = $router;
         }
         if (!isset($given['NETBRIDGE_PORT'])) {
-            foreach (['port', 'token', 'body_limit', 'quiet', 'debug'] as $name) {
+            foreach (['port', 'token', 'body_limit', 'quiet', 'debug', 'php_cache'] as $name) {
                 $value = Agent::setting($name);
                 if ($value !== '') {
                     $ours['NETBRIDGE_' . \strtoupper($name)] = $value;

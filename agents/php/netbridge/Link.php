@@ -95,10 +95,11 @@ final class Link
         return self::$socket !== null;
     }
 
-    /** A file that is there for a while after the collector has let a request wait. Nobody else can guess its name. */
+    /** A file that is there for a while after the collector has let a request wait. */
     private static function mark(): string
     {
-        return \sys_get_temp_dir() . \DIRECTORY_SEPARATOR . 'netbridge-' . \substr(\hash('sha256', Agent::setting('port') . Agent::setting('token')), 0, 32);
+        $folder = Cache::folder();
+        return $folder === '' ? '' : $folder . \DIRECTORY_SEPARATOR . 'late';
     }
 
     private static function connect(): bool
@@ -108,7 +109,7 @@ final class Link
         }
         $mark = self::mark();
         \clearstatcache(true, $mark);
-        if (\is_file($mark)) {
+        if ($mark !== '' && \is_file($mark)) {
             if (\time() - (int) \filemtime($mark) < self::RETRY) {
                 self::$retryAt = self::now() + 1;
                 return false;
@@ -188,7 +189,8 @@ final class Link
             }
         } while (self::$socket && self::now() < $until);
         if (self::$socket && $seconds > 0) {
-            \touch(self::mark());
+            $mark = self::mark();
+            $mark === '' || \touch($mark);
         }
         return false;
     }

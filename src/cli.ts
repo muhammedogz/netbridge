@@ -31,7 +31,7 @@ import { runMcp } from './mcp';
 import { DEFAULT_PORT } from './protocol';
 import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
-import { phpCommand, phpEnv } from './php';
+import { phpCommand, phpEnv, removePhpCache } from './php';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
 import { packageVersion } from './version';
@@ -372,6 +372,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   mocks.watch();
+  process.on('exit', removePhpCache);
   const collector = await startCollector(options.port, {
     exclude: options.exclude,
     token,

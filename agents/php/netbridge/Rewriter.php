@@ -72,6 +72,10 @@ final class Rewriter
         $added = [];
         foreach ($tokens as $i => $token) {
             if (isset(self::INCLUDES[$token->id])) {
+                // Methods, constants and arguments may have such a name too.
+                if (!self::isCall($tokens, $i) || \in_array($tokens[$i + 1]->text ?? ';', [';', '=', ',', ')', ':', '}'], true)) {
+                    continue;
+                }
                 $last = self::endOfOperand($tokens, $i + 1);
                 if ($last === null) {
                     return null;
@@ -119,7 +123,14 @@ final class Rewriter
             $out .= \substr($code, $at, $position - $at) . $text;
             $at = $position;
         }
-        return $out . \substr($code, $at);
+        $out .= \substr($code, $at);
+        try {
+            // If this is wrong about anything, the app is to run as it is.
+            \PhpToken::tokenize($out, \TOKEN_PARSE);
+            return $out;
+        } catch (\ParseError) {
+            return null;
+        }
     }
 
     /** proc_open() fills a variable, so its command and its environment are changed where they stand. */

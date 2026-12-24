@@ -30,7 +30,7 @@ final class Agent
             return;
         }
         require __DIR__ . '/hooks.php';
-        require __DIR__ . '/Rewriter.php';
+        require __DIR__ . '/Cache.php';
         self::$isOn = \stream_wrapper_register(Source::SCHEME, Source::class);
         \register_shutdown_function([self::class, 'atEnd']);
     }
@@ -83,6 +83,9 @@ final class Agent
     /** Runs after the other functions for the end of a request, in which the app may still make calls. */
     public static function atEnd(int $round = 0): void
     {
+        if ($round === 0) {
+            self::quiet(static fn () => Cache::save());
+        }
         if ($round < 2) {
             \register_shutdown_function([self::class, 'atEnd'], $round + 1);
         } elseif (\class_exists(__NAMESPACE__ . '\Link', false)) {

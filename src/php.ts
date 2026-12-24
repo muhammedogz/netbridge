@@ -4,7 +4,9 @@
  * the path of that from a variable, so where only one of the two gets through,
  * PHP runs nothing of ours.
  */
+import { randomBytes } from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 /** The folder with the ini file. */
@@ -20,6 +22,18 @@ export function phpFolders(folder: string, given = ''): string {
   return [...given.split(path.delimiter).filter((one) => !isAgent(one)), folder].join(path.delimiter);
 }
 
+/** Where the agent keeps what it has made of the app's files, for as long as this run lasts. It makes the folder if it needs one. */
+const cache = path.join(os.tmpdir(), `netbridge-php-${randomBytes(12).toString('hex')}`);
+
+/** At the end of the run. */
+export function removePhpCache(): void {
+  try {
+    fs.rmSync(cache, { recursive: true, force: true });
+  } catch {
+    // PHP can run as somebody else.
+  }
+}
+
 /** The variables that load the agent in `dist`. */
 export function phpEnv(dist: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const folder = phpAgent(dist);
@@ -28,6 +42,7 @@ export function phpEnv(dist: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   return {
     PHP_INI_SCAN_DIR: env.PHP_INI_SCAN_DIR === '' ? folder : phpFolders(folder, env.PHP_INI_SCAN_DIR),
     NETBRIDGE_PHP_PREPEND: path.join(folder, '..', 'prepend.php'),
+    NETBRIDGE_PHP_CACHE: cache,
     NETBRIDGE_PHP_APPEND: path.join(folder, '..', 'append.php'),
   };
 }

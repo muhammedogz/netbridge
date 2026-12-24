@@ -42,7 +42,7 @@ final class Script
                 self::holdCache() && self::cover();
                 return false;
             }
-            $code = \is_file($first) ? Rewriter::file($first, true) : null;
+            $code = \is_file($first) ? Cache::code($first, true) : null;
             if ($code === null) {
                 return false;
             }
@@ -159,9 +159,9 @@ final class Script
             if ($file === \dirname(__DIR__) . \DIRECTORY_SEPARATOR . 'router.php') {
                 $file = \realpath((string) \getenv('NETBRIDGE_PHP_ROUTER'));
                 // This one can't stay as it is.
-                return [$file, Rewriter::file($file, true) ?? \file_get_contents($file)];
+                return [$file, Cache::code($file, true) ?? \file_get_contents($file)];
             }
-            return $file === false ? null : [$file, Rewriter::file($file, true)];
+            return $file === false ? null : [$file, Cache::code($file, true)];
         }) ?? [null, null];
         if ($code !== null) {
             self::$code = null;

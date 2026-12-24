@@ -49,6 +49,7 @@ public final class Agent {
         JdkHttp.addTo(weaver);
         OkHttp.addTo(weaver);
         Apache.addTo(weaver);
+        Servers.addTo(weaver);
         instrumentation.addTransformer(weaver, true);
         List<Class<?>> loaded = new ArrayList<Class<?>>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {

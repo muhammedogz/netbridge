@@ -12,7 +12,7 @@ final class Call {
     private static final int LIMIT = limit();
     /** Milliseconds between two messages that have nothing but that number. */
     private static final int COUNT_EVERY = 100;
-    private static final long PID = Terminal.pid();
+    static final long PID = Terminal.pid();
     private static final String PREFIX = PID + "-" + UUID.randomUUID().toString().substring(0, 8) + "-";
     private static final AtomicLong COUNT = new AtomicLong();
 

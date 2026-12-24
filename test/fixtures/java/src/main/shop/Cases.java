@@ -22,6 +22,8 @@ public final class Cases {
 
     /** The first ones are only there from Java 11 on. */
     private static final String[] CLASSES = {"Apache4", "Apache5", "JdkClient", "OkHttp", "UrlConnections"};
+    /** Servers of the app, each a `Site`. */
+    private static final String[] SITES = {"HttpServers", "Jetty12", "Jetty9", "Tomcat11", "Tomcat9", "Undertow2"};
 
     private Cases() {
     }
@@ -57,14 +59,21 @@ public final class Cases {
                 all.put(method.getName(), () -> method.invoke(null));
             }
         }
+        for (String name : SITES) {
+            try {
+                ((Site) Class.forName("shop." + name).getDeclaredConstructor().newInstance()).addTo(all, name.substring(0, 1).toLowerCase() + name.substring(1));
+            } catch (ClassNotFoundException missing) {
+                // This app has other ones.
+            }
+        }
         return all;
     }
 
     /** None if the library isn't there. */
-    private static Method[] methodsOf(String name) throws ClassNotFoundException {
+    private static Method[] methodsOf(String name) {
         try {
             return Class.forName("shop." + name).getDeclaredMethods();
-        } catch (NoClassDefFoundError | ExceptionInInitializerError missing) {
+        } catch (ClassNotFoundException | NoClassDefFoundError | ExceptionInInitializerError missing) {
             return new Method[0];
         }
     }

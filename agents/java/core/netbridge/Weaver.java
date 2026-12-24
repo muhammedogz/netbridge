@@ -94,7 +94,7 @@ final class Weaver implements ClassFileTransformer {
 
         @Override
         public void visitMethodInsn(int code, String owner, String name, String descriptor, boolean isInterface) {
-            if (owner.equals("java/lang/Runnable") && name.equals("run")) {
+            if (name.equals("run") && (owner.equals("java/lang/Runnable") || owner.equals("java/util/TimerTask"))) {
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, "netbridge/Hooks", "runs", "(Ljava/lang/Object;)V", false);
             }

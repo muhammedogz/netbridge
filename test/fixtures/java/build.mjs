@@ -1,0 +1,132 @@
+/**
+ * Gets the libraries of the fixture from Maven Central, and compiles it. There
+ * are several versions of some of them, which no single project could have.
+ *
+ * `node build.mjs` prints the class path of each app.
+ */
+import { spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const cache = path.join(here, '..', '..', '..', 'node_modules', '.cache', 'netbridge', 'jars');
+const bin = path.join(here, 'bin');
+
+const jars = (group, version, ...names) => names.map((name) => `${group}:${name}:${version}`);
+
+const OKHTTP_3 = ['com.squareup.okhttp3:okhttp:3.12.13', 'com.squareup.okio:okio:1.15.0'];
+const OKHTTP_4 = ['com.squareup.okhttp3:okhttp:4.12.1', 'com.squareup.okio:okio-jvm:3.6.0', 'org.jetbrains.kotlin:kotlin-stdlib:1.9.10'];
+const OKHTTP_5 = ['com.squareup.okhttp3:okhttp-jvm:5.5.1', 'com.squareup.okio:okio-jvm:3.18.1', 'org.jetbrains.kotlin:kotlin-stdlib:2.1.21'];
+const APACHE_4 = ['org.apache.httpcomponents:httpclient:4.5.14', 'org.apache.httpcomponents:httpcore:4.4.16', 'commons-logging:commons-logging:1.2', 'commons-codec:commons-codec:1.11'];
+const APACHE_5 = ['org.apache.httpcomponents.client5:httpclient5:5.7', ...jars('org.apache.httpcomponents.core5', '5.5.1', 'httpcore5', 'httpcore5-h2'), 'org.slf4j:slf4j-api:2.0.20'];
+const TOMCAT_9 = ['org.apache.tomcat.embed:tomcat-embed-core:9.0.125', 'org.apache.tomcat:tomcat-annotations-api:9.0.125'];
+const TOMCAT_11 = ['org.apache.tomcat.embed:tomcat-embed-core:11.0.30', 'org.apache.tomcat:tomcat-annotations-api:11.0.30'];
+const JETTY_9 = jars('org.eclipse.jetty', '9.4.58.v20250814', 'jetty-servlet', 'jetty-security', 'jetty-server', 'jetty-http', 'jetty-io', 'jetty-util');
+const JETTY_12 = ['org.eclipse.jetty.ee10:jetty-ee10-servlet:12.1.16', ...jars('org.eclipse.jetty', '12.1.16', 'jetty-security', 'jetty-server', 'jetty-http', 'jetty-io', 'jetty-util', 'jetty-session')];
+const UNDERTOW_2 = [
+  ...jars('io.undertow', '2.3.27.Final', 'undertow-servlet', 'undertow-core'),
+  ...jars('org.jboss.xnio', '3.8.16.Final', 'xnio-api', 'xnio-nio'),
+  'org.jboss.logging:jboss-logging:3.4.3.Final',
+  'org.jboss.threads:jboss-threads:3.7.0.Final',
+  'org.wildfly.common:wildfly-common:1.5.4.Final',
+  'org.wildfly.client:wildfly-client-config:1.0.1.Final',
+  ...jars('io.smallrye.common', '2.6.0', 'smallrye-common-annotation', 'smallrye-common-constraint', 'smallrye-common-cpu', 'smallrye-common-function'),
+  'jakarta.annotation:jakarta.annotation-api:2.1.1',
+];
+const GRPC = [
+  ...jars('io.grpc', '1.86.0', 'grpc-api', 'grpc-context', 'grpc-core', 'grpc-inprocess', 'grpc-netty-shaded', 'grpc-okhttp', 'grpc-protobuf', 'grpc-protobuf-lite', 'grpc-services', 'grpc-stub', 'grpc-util'),
+  ...jars('com.google.protobuf', '3.25.9', 'protobuf-java', 'protobuf-java-util'),
+  'com.google.api.grpc:proto-google-common-protos:2.64.1',
+  'com.google.guava:guava:33.7.2-android',
+  'com.google.guava:failureaccess:1.0.3',
+  'com.google.code.findbugs:jsr305:3.0.2',
+  'com.google.code.gson:gson:2.15.0',
+  'com.google.errorprone:error_prone_annotations:2.51.0',
+  'com.google.android:annotations:4.1.1.4',
+  'io.perfmark:perfmark-api:0.27.0',
+];
+
+/** Several apps, since only one version of a library can be in each: what they have, and which of the classes. */
+const APPS = {
+  javax: { jars: [...OKHTTP_4, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9], classes: ['main', 'java11', 'javax'] },
+  // From Java 17 on.
+  jakarta: { jars: [...OKHTTP_5, ...APACHE_5, ...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], classes: ['main', 'java11', 'jakarta'] },
+  okhttp3: { jars: OKHTTP_3, classes: ['main'] },
+  grpc: { jars: [...OKHTTP_4, ...GRPC], classes: ['main', 'grpc'] },
+};
+
+const MAVEN = 'https://repo.maven.apache.org/maven2';
+
+/** `kind`: what comes after the version in the name of the file. */
+async function fetched(jar, kind = '.jar') {
+  const [group, name, version] = jar.split(':');
+  const file = path.join(cache, `${name}-${version}${kind}`);
+  if (fs.existsSync(file)) return file;
+  const url = `${MAVEN}/${group.replaceAll('.', '/')}/${name}/${version}/${name}-${version}${kind}`;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      const part = `${file}.${process.pid}`;
+      fs.writeFileSync(part, Buffer.from(await response.arrayBuffer()), { mode: 0o755 });
+      fs.renameSync(part, file);
+      return file;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
+function run(file, args) {
+  const { JAVA_TOOL_OPTIONS, JDK_JAVAC_OPTIONS, ...env } = process.env;
+  const child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (text) => (output += text));
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(output) : reject(new Error(`${file} ${args.join(' ')}\n${output}`))));
+  });
+}
+
+const filesIn = (folder) => fs.readdirSync(folder).flatMap((name) => (fs.statSync(path.join(folder, name)).isDirectory() ? filesIn(path.join(folder, name)) : [path.join(folder, name)]));
+
+async function protoc(to) {
+  const system = { linux: 'linux', darwin: 'osx', win32: 'windows' }[process.platform];
+  const kind = `-${system}-${process.arch === 'arm64' && system !== 'windows' ? 'aarch_64' : 'x86_64'}.exe`;
+  const [compiler, plugin] = await Promise.all([fetched('com.google.protobuf:protoc:3.25.9', kind), fetched('io.grpc:protoc-gen-grpc-java:1.86.0', kind)]);
+  fs.mkdirSync(to, { recursive: true });
+  await run(compiler, [`--plugin=protoc-gen-grpc-java=${plugin}`, `--java_out=${to}`, `--grpc-java_out=${to}`, '-I', path.join(here, '..'), 'shop.proto']);
+}
+
+/** Resolves with the class path of each app. */
+export async function build({ javac = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'javac') : 'javac' } = {}) {
+  fs.mkdirSync(cache, { recursive: true });
+  const all = [...new Set(Object.values(APPS).flatMap((app) => app.jars))];
+  const files = new Map(await Promise.all(all.map(async (jar) => [jar, await fetched(jar)])));
+  const pathOf = (list) => list.map((jar) => files.get(jar)).join(path.delimiter);
+
+  fs.rmSync(bin, { recursive: true, force: true });
+  const classes = (name) => path.join(bin, name);
+  const compile = (name, release, sources, list, ...others) =>
+    run(javac, ['--release', String(release), '-Xlint:-options', '-g', '-encoding', 'UTF-8', '-d', classes(name), '-cp', [pathOf(list), ...others.map(classes)].join(path.delimiter), ...sources.flatMap(filesIn)]);
+  const source = (name) => path.join(here, 'src', name);
+  // The same app for the new names of the packages.
+  const jakarta = path.join(bin, 'sources', 'jakarta');
+  fs.mkdirSync(jakarta, { recursive: true });
+  for (const [from, to] of [['Servlets', 'Servlets'], ['Tomcat9', 'Tomcat11']]) {
+    const text = fs.readFileSync(path.join(source('javax'), 'shop', `${from}.java`), 'utf8');
+    fs.writeFileSync(path.join(jakarta, `${to}.java`), text.replaceAll('javax.servlet', 'jakarta.servlet').replaceAll(from, to));
+  }
+  const generated = path.join(bin, 'sources', 'grpc');
+  await Promise.all([protoc(generated), compile('main', 8, [source('main')], [...OKHTTP_4, ...APACHE_4, ...APACHE_5])]);
+  await Promise.all([
+    compile('java11', 11, [source('java11')], [], 'main'),
+    compile('javax', 8, [source('javax')], [...TOMCAT_9, ...JETTY_9], 'main'),
+    compile('jakarta', 17, [source('jakarta'), jakarta], [...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], 'main'),
+    compile('grpc', 8, [source('grpc'), generated], GRPC, 'main'),
+  ]);
+  return Object.fromEntries(Object.entries(APPS).map(([name, app]) => [name, [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]));
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) console.log(JSON.stringify(await build(), null, 2));

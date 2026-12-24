@@ -26,7 +26,8 @@ final class Context {
 
     static void carry(Object job) {
         Call inbound = INBOUND.get();
-        if (inbound != null) JOBS.put(job, inbound);
+        // A virtual thread that goes on is a job too, and has the request already.
+        if (inbound != null && !job.getClass().getName().startsWith("java.lang.VirtualThread")) JOBS.put(job, inbound);
     }
 
     static void runs(Object job) {
@@ -84,6 +85,16 @@ final class Context {
         weaver.add(concurrent + "ThreadPoolExecutor", "execute", "(Ljava/lang/Runnable;)", PASSED_ON)
             .addRunner(concurrent + "ThreadPoolExecutor", "runWorker")
             .add(concurrent + "ScheduledThreadPoolExecutor", "delayedExecute", "", PASSED_ON)
+            .add("java/util/Timer", "sched", "", PASSED_ON)
+            .addRunner("java/util/TimerThread", "mainLoop")
+            // It is there for all that follow, and not only for the request that it was made for.
+            .add(concurrent + "ForkJoinWorkerThread", "run", "()", new Hook() {
+                @Override
+                Object before(Object self, Object[] args) {
+                    enter(null);
+                    return null;
+                }
+            })
             .add(concurrent + "ForkJoinTask", "doExec", "()", RUN)
             .add(concurrent + "ForkJoinTask", "fork", "()", new Hook() {
                 @Override
@@ -92,7 +103,20 @@ final class Context {
                     return null;
                 }
             });
-        for (String method : new String[] {"execute", "submit"}) weaver.add(concurrent + "ForkJoinPool", method, "", PASSED_ON);
+        // Servers have pools of their own.
+        for (String pool : new String[] {"org/apache/tomcat/util/threads/ThreadPoolExecutor", "org/eclipse/jetty/util/thread/QueuedThreadPool", "org/jboss/threads/EnhancedQueueExecutor"}) {
+            weaver.add(pool, "execute", "(Ljava/lang/Runnable;)", PASSED_ON);
+        }
+        weaver.addRunner("org/apache/tomcat/util/threads/ThreadPoolExecutor", "runWorker")
+            .addRunner("org/eclipse/jetty/util/thread/QueuedThreadPool", "runJob")
+            .add("org/jboss/threads/EnhancedQueueExecutor$Task", "run", "()", new Hook() {
+                @Override
+                Object before(Object self, Object[] args) throws Exception {
+                    runs(Its.get(self, "delegate"));
+                    return null;
+                }
+            });
+        for (String method : new String[] {"execute", "submit", "invoke"}) weaver.add(concurrent + "ForkJoinPool", method, "", PASSED_ON);
         // What is to happen after something else.
         for (String method : new String[] {"push", "unipush"}) weaver.add(concurrent + "CompletableFuture", method, "", PASSED_ON);
         for (String method : new String[] {"bipush", "orpush"}) {

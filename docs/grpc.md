@@ -1,0 +1,20 @@
+# HTTP/2 and gRPC
+
+Calls through Node's `http2` module show up like all others. got and axios make them when you turn HTTP/2 on, and so do the clients for gRPC.
+
+gRPC answers with HTTP status 200 even when a call fails, so the list shows the code the call ended with, such as `OK`, `NOT_FOUND` or `UNAVAILABLE`. The detail pane has the server's error message, the metadata, the trailers and the messages as JSON. Where a method streams, you get a list of its messages. `status:not_found` in the filter box finds a code by its name. `status:4xx` finds it too, along with every other code that puts the blame on the request.
+
+On the wire the fields of a message have numbers. Their names are only in your `.proto` files. `@grpc/grpc-js` gives netbridge the message as your code had it, with names, and most of the others are built on that package. nice-grpc, NestJS and the Google Cloud clients are. The names are there too when Next.js or another bundler has put the package into its own files. In Python, Ruby, .NET and Java they come from the code that `protoc` generated. For a client on Node that isn't built on `@grpc/grpc-js`, such as Connect with its binary format, you see the numbers:
+
+```json
+{ "1": "7", "2": "Running shoe", "3": { "1": 4999, "2": "EUR" } }
+```
+
+The same goes for protobuf that is sent over plain HTTP.
+
+What doesn't work yet:
+
+- [Mock rules](mocks.md) don't apply to gRPC calls, or to anything else that goes through Node's `http2` module.
+- netbridge can't [send a gRPC call again](ui.md#replay). Copy it as `grpcurl` and run that.
+- On Python, a request to a gRPC server on asyncio shows up without the headers of its response, and one to a server with several ports may show up without its port.
+- On Bun 1.2.15 `@grpc/grpc-js` gets no answers, and on Deno 2.6.7 the `http2` module is incomplete. Both are like that without netbridge too. Bun 1.3.14 and Deno 2.7.14 are fine.

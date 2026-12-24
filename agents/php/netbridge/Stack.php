@@ -29,9 +29,10 @@ final class Stack
             $path = \str_replace('\\', '/', $file);
             // WordPress has its own code next to that of the app.
             $isPackage = \preg_match('~^.*/(?:vendor/|(?=wp-(?:includes|admin)/))~', $path, $parts) === 1;
-            $isPhar = \str_starts_with($path, 'phar://');
-            if ($isPackage || $isPhar) {
-                if (!$guest && !$isPhar && !\preg_match(self::CLIENTS, \substr($path, \strlen($parts[0])))) {
+            // A phar, or code that isn't in a file: a closure in a queue of Laravel.
+            $isElsewhere = \str_contains($path, '://');
+            if ($isPackage || $isElsewhere) {
+                if (!$guest && !$isElsewhere && !\preg_match(self::CLIENTS, \substr($path, \strlen($parts[0])))) {
                     $guest = $line + self::name($frames[$i + 1] ?? null);
                 }
                 continue;

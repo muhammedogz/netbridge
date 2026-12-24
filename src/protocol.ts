@@ -36,6 +36,8 @@ export interface NetbridgeEvent {
   replayOf?: string;
   /** The inbound request whose handling made this call. */
   parentId?: string;
+  /** An inbound request, or a replay, that went over HTTP/2. Of a call its source tells. See isHttp2(). */
+  http2?: boolean;
   /** The mock rule that answered (or delayed, or failed) this call. */
   mocked?: string;
   /** What that rule did. After a `delay` the answer is the real backend's. */
@@ -273,6 +275,7 @@ const EVENT_FIELDS: readonly (keyof Entry)[] = [
   'url',
   'replayOf',
   'parentId',
+  'http2',
   'mocked',
   'mockAction',
   'reqHeaders',
@@ -357,6 +360,17 @@ export function sideOf(e: Partial<Entry>, side: 'request' | 'response'): Capture
 /** A body as text to read or to search: the messages of gRPC and protobuf as JSON, others as they are. Undefined for bytes. */
 export function readableBody(side: CapturedSide): string | undefined {
   return readMessages(side) ?? (side.encoding === 'base64' ? undefined : side.body);
+}
+
+/** Whether a call is known to have gone over HTTP/2. */
+export function isHttp2({ source, http2 = false }: Pick<Entry, 'source' | 'http2'>): boolean {
+  return http2 || source === 'http2' || source === 'grpc';
+}
+
+/** What is behind the url of a call over a Unix socket: `http://unix:/run/app.sock:/path`. */
+export function overSocket(url: string): { socket: string; path: string } | undefined {
+  const [, socket, path] = /^https?:\/\/unix:(.+?):(\/.*)$/s.exec(url) ?? [];
+  return socket ? { socket, path } : undefined;
 }
 
 type WithStatus = Pick<Partial<Entry>, 'status' | 'grpc'>;

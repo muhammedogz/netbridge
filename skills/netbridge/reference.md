@@ -57,6 +57,7 @@ The collector sends it and returns the settled entry (`source: "replay"`, `repla
 - Header values redacted at capture are dropped from the replay. Pass real values in `headers`, or start the app with `NETBRIDGE_REDACT=0` so the capture keeps them.
 - `host`, `content-length` and similar headers are recomputed.
 - Redirects are not followed.
+- What went over HTTP/2 goes over HTTP/2 again.
 - A gRPC call can't be sent again (400). Use `grpcurl`; the copy menu in the UI writes the command.
 - Of a body cut at capture (`reqBodyTruncated`), only the kept part is sent. Pass the whole `body`, or raise `NETBRIDGE_BODY_LIMIT` and capture again.
 - The body of an `inbound` request isn't captured: to replay a `POST` the server received, pass its `body`.

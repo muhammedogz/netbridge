@@ -333,6 +333,7 @@ describe('netbridge mcp: gRPC calls', () => {
       call('Get', { resBody: message.body, resBodyEncoding: message.encoding, resTrailers: { 'grpc-status': '0' } }),
       call('Missing', { resTrailers: { 'grpc-status': '5', 'grpc-message': 'no such product' } }),
       call('Nobody', { source: 'grpc', phase: 'error', status: undefined, resHeaders: undefined, error: 'no connection', grpc: { code: 14 } }),
+      call('Came', { source: 'inbound', http2: true, status: 204 }),
     ];
     await fetch(`http://127.0.0.1:${collector.port}/ingest`, {
       method: 'POST',
@@ -359,6 +360,7 @@ describe('netbridge mcp: gRPC calls', () => {
     assert.match(await show('Get'), /## response body\n\(protobuf, with the numbers .*\)\n\{\n {2}"1": "Shoe"\n\}/);
     assert.match(await show('Missing'), /status: NOT_FOUND no such product, 5 ms\n.*## response trailers\ngrpc-status: 5\n/s);
     assert.match(await show('Nobody'), /status: UNAVAILABLE \(no connection\)/);
+    assert.match(await show('Came'), /source: inbound over HTTP\/2, pid 1/);
   });
 });
 

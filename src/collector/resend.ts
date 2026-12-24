@@ -19,7 +19,7 @@ import {
 } from '../capture/shared';
 import { encodeBodyText } from '../charset';
 import { isGrpc } from '../grpc';
-import { REDACTED, otherCharset, tokensInHeaders } from '../protocol';
+import { REDACTED, isHttp2, otherCharset, overSocket, tokensInHeaders } from '../protocol';
 import type { BodyEncoding, Entry, NetbridgeEvent } from '../protocol';
 
 const RESEND_TIMEOUT_MS = 30_000;
@@ -59,8 +59,8 @@ export interface ResendSpec {
   bodyIsUtf8?: boolean;
   /** The inherited captured body was truncated: the replay is lossy. */
   bodyTruncated?: boolean;
-  /** Without TLS, a server for HTTP/2 understands nothing else. */
-  isHttp2?: boolean;
+  /** Go over HTTP/2. Without TLS, a server for that understands nothing else. */
+  http2?: boolean;
   replayOf?: string;
 }
 
@@ -110,8 +110,6 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
   if (base?.source === 'grpc' || (base?.source === 'inbound' && isGrpc(base.reqHeaders?.['content-type']))) {
     return { status: 400, error: "netbridge can't resend a gRPC call: use grpcurl" };
   }
-  let original = base;
-  while (original?.source === 'replay' && original.replayOf) original = lookup(original.replayOf);
 
   const method = String(p.method ?? base?.method ?? '').toUpperCase();
   if (!/^[A-Z][A-Z-]*$/.test(method)) return { status: 400, error: 'invalid or missing method' };
@@ -166,7 +164,7 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
       bodyEncoding,
       bodyIsUtf8: base?.reqBody != null && base.reqBodyEncoding !== 'base64' && !base.reqBodyCharset,
       bodyTruncated,
-      isHttp2: original?.source === 'http2',
+      http2: base && isHttp2(base),
       replayOf: p.id != null ? String(p.id) : undefined,
     },
   };
@@ -184,7 +182,9 @@ interface Answer {
 
 /** Send a request over HTTP/1.1. Returns what can be stopped, and has `close` and `error` events. */
 function overHttp1(url: string, method: string, headers: Record<string, string>, body: Buffer | undefined, onAnswer: (answer: Answer) => void) {
-  const req = (new URL(url).protocol === 'https:' ? https : http).request(url, { method, headers });
+  const { socket: socketPath, path } = overSocket(url) ?? {};
+  const over = new URL(url).protocol === 'https:' ? https : http;
+  const req = socketPath ? over.request({ socketPath, path, method, headers }) : over.request(url, { method, headers });
   req.on('response', (res) => onAnswer({ status: res.statusCode, statusText: res.statusMessage, headers: res.headers, body: res }));
   return req.end(body);
 }
@@ -193,7 +193,13 @@ function overHttp2(url: string, method: string, headers: Record<string, string>,
   const { origin, pathname, search } = new URL(url);
   const session = http2.connect(origin);
   session.on('error', () => {}); // the stream has it too
-  const stream = session.request({ ...headers, ':method': method, ':path': pathname + search }, { endStream: !body });
+  let stream: http2.ClientHttp2Stream;
+  try {
+    stream = session.request({ ...headers, ':method': method, ':path': pathname + search }, { endStream: !body });
+  } catch (err) {
+    session.destroy();
+    throw err; // a header that HTTP/2 doesn't have
+  }
   stream.on('close', () => session.destroy());
   stream.on('response', ({ ':status': status, ...headers }) => {
     const answer: Answer = { status, headers, body: stream };
@@ -216,7 +222,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
   const id = nextId();
   const started = Date.now();
   const url = withoutCredentials(spec.url);
-  const base = { id, pid: process.pid, source: 'replay' as const, method: spec.method, url };
+  const base = { id, pid: process.pid, source: 'replay' as const, method: spec.method, url, http2: spec.http2 || undefined };
   let headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(spec.headers)) {
     const lower = k.toLowerCase();
@@ -308,7 +314,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
         ...headers,
         ...(body ? { 'content-length': String(body.length) } : {}),
       };
-      req = (spec.isHttp2 ? overHttp2 : overHttp1)(spec.url, spec.method, all, body, whenAnswered);
+      req = (spec.http2 ? overHttp2 : overHttp1)(spec.url, spec.method, all, body, whenAnswered);
       req.on('error', fail);
       req.on('close', () => {
         if (!res) fail(new Error('closed before a response came'));

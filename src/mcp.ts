@@ -279,7 +279,7 @@ function describe(e: Entry, max?: number): string {
     `${e.method} ${e.url}`,
     `status: ${outcome(e, statusReason(e))}${e.durationMs != null ? `, ${e.durationMs} ms` : ''}`,
     `started: ${date} ${clock(started.getTime())} (${Math.round((Date.now() - started.getTime()) / 1000)} s ago)`,
-    `source: ${e.source}, pid ${e.pid}, id ${e.id}`,
+    `source: ${e.source}${e.http2 ? ' over HTTP/2' : ''}, pid ${e.pid}, id ${e.id}`,
     e.parentId ? `made while handling inbound request ${e.parentId} (see get_call_tree)` : '',
     e.hops ? `redirects: ${e.hops.map((h) => `${h.method} ${h.url} ${h.status ?? ''}`.trim()).join(' -> ')}` : '',
     mockLine(e),

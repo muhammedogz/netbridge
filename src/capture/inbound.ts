@@ -39,6 +39,7 @@ export interface Arrival {
   method: string;
   url: string;
   headers: Record<string, unknown>;
+  http2?: boolean;
 }
 
 /** How it went. */
@@ -55,15 +56,15 @@ const UNFINISHED: Ending = { phase: 'error', error: 'connection closed before th
 export function newInbound(arrival: () => Arrival, ending: () => Ending): InboundContext & { close(): void } {
   const id = nextId();
   const ts = now();
-  let base: Pick<NetbridgeEvent, 'id' | 'pid' | 'source' | 'method' | 'url'> | undefined;
+  let base: Pick<NetbridgeEvent, 'id' | 'pid' | 'source' | 'method' | 'url' | 'http2'> | undefined;
   let closedAt: number | undefined;
   const finish = (at: number) => base && emit({ ...base, ts: at, durationMs: at - ts, ...ending() });
   const ctx: InboundContext & { close(): void } = {
     id,
     open() {
       if (base) return;
-      const { method, url, headers } = arrival();
-      base = { id, pid: process.pid, source: 'inbound', method, url };
+      const { method, url, headers, http2 } = arrival();
+      base = { id, pid: process.pid, source: 'inbound', method, url, http2 };
       const action = headers['next-action'];
       emit({
         ...base,
@@ -136,7 +137,7 @@ function track(req: httpType.IncomingMessage, res: httpType.ServerResponse): Inb
   const stream = req.httpVersionMajor > 1 ? (req as unknown as http2Type.Http2ServerRequest).stream : undefined;
   const onStream = stream && endingOf(stream);
   const ctx = newInbound(
-    () => ({ method, url, headers: stream ? withoutPseudo(req.headers) : req.headers }),
+    () => ({ method, url, ...(stream ? { headers: withoutPseudo(req.headers), http2: true } : { headers: req.headers }) }),
     onStream
       ? onStream.ending
       : () => {
@@ -165,7 +166,7 @@ function trackStream(stream: http2Type.ServerHttp2Stream, headers: http2Type.Inc
   const method = String(headers[':method']);
   const url = urlOfStream(headers);
   const { isLast, ending } = endingOf(stream);
-  const ctx = newInbound(() => ({ method, url, headers: withoutPseudo(headers) }), ending);
+  const ctx = newInbound(() => ({ method, url, headers: withoutPseudo(headers), http2: true }), ending);
   keepContext(stream, ctx, (event) => isLast(event) && ctx.close());
   return ctx;
 }

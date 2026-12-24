@@ -449,7 +449,7 @@ The endpoints, all on `127.0.0.1`:
 
 You can send any captured request again. `resend` sends it unchanged, `edit & resend` lets you change method, url, headers and body first. The replay shows up in the list as a new `replay` entry that links to the original. netbridge sends it, not your app. Agents do the same through `POST /api/resend`.
 
-A replay can differ from the original:
+A replay goes out over HTTP/2 if the original did. What can differ:
 
 - It leaves out header values that were redacted (`«redacted»`). Paste the real ones in the editor to send them.
 - netbridge works out computed headers such as `host` and `content-length` again.

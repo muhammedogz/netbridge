@@ -84,6 +84,8 @@ jobs:
           grep -q "dist/agents/ruby/netbridge/link.rb" pack.txt
           grep -q "dist/agents/dotnet/netbridge-hook.dll" pack.txt
           grep -q "dist/agents/dotnet/netbridge-agent.dll" pack.txt
+          grep -q "dist/agents/java/netbridge-agent.jar" pack.txt
+          grep -q "dist/agents/java/netbridge-core.jar" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
           echo "tarball contents ok"
 
@@ -270,3 +272,57 @@ jobs:
           NETBRIDGE_TEST_DOTNET: dotnet
           NETBRIDGE_TEST_DOTNET_FRAMEWORK: net${{ matrix.dotnet }}
         run: node test/run.mjs dotnet
+
+  # Apps on Java: the versions with long support, and the newest.
+  java:
+    name: Java ${{ matrix.java }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        java: ['25']
+        include:
+          - os: ubuntu-latest
+            java: '8'
+          - os: ubuntu-latest
+            java: '11'
+          - os: ubuntu-latest
+            java: '17'
+          - os: ubuntu-latest
+            java: '21'
+          - os: ubuntu-latest
+            java: '27'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      # The last one is for building: the servers in the app need Java 17.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            ${{ matrix.java }}
+            17
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Keep the libraries of the app
+        uses: actions/cache@v6
+        with:
+          path: node_modules/.cache/netbridge/jars
+          key: jars-${{ runner.os }}-${{ hashFiles('test/fixtures/java/build.mjs') }}
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on Java
+        shell: bash
+        run: |
+          home=JAVA_HOME_${{ matrix.java }}_${{ runner.arch }}
+          NETBRIDGE_TEST_JAVA="${!home}/bin/java" node test/run.mjs java

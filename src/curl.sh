@@ -1,4 +1,6 @@
 #!/bin/sh
+# Bash takes the options of the script that has started it, if that exports SHELLOPTS.
+{ set +xuv; } 2>/dev/null
 # Stands in front of `curl` in the PATH, for the scripts that netbridge runs. It
 # takes itself out of the PATH and starts the real one with our library in it,
 # see curl.ts. If that isn't the one the library was tried with, or the library

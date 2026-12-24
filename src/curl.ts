@@ -24,7 +24,9 @@ import { say } from './say';
 const HAS_AGENT = /^(?:node|bun|deno|python|pypy|ruby|php|java|dotnet)[\d.]*$/;
 /** These want to be the first library in a program. */
 const SANITIZERS = /\blib[a-z]{1,2}san\.so/;
-const COMPILE_MS = 30_000;
+/** How long each of the programs that we ask here may take. One that hangs may not listen to a SIGTERM either. */
+const COMPILE = { timeout: 10_000, killSignal: 'SIGKILL' } as const;
+const LOOK = { timeout: 5000, killSignal: 'SIGKILL' } as const;
 
 /** What starts a program, as named in it: the loader of its libc. Undefined if it is static, a script or for another machine. */
 function loaderOf(program: string): string | undefined {
@@ -52,7 +54,7 @@ function loaderOf(program: string): string | undefined {
 
 /** The files of all libraries that a program would get. Undefined if there is anything wrong with them. */
 function librariesOf(program: string, loader: string, env: NodeJS.ProcessEnv): string[] | undefined {
-  const { status, stdout, stderr } = spawnSync(loader, ['--list', program], { env, encoding: 'utf8', timeout: 5000 });
+  const { status, stdout, stderr } = spawnSync(loader, ['--list', program], { env, encoding: 'utf8', ...LOOK });
   if (status !== 0 || stderr || /not found/.test(stdout)) return undefined;
   return stdout.split('\n').flatMap((line) => /(?:=> |^\s*)(\/.*) \(0x[0-9a-f]+\)$/.exec(line)?.[1] ?? []);
 }
@@ -67,8 +69,8 @@ function cacheFolder(env: NodeJS.ProcessEnv): string {
   return folder;
 }
 
-/** The library for programs with this libcurl. It is compiled if there is none yet. */
-function libraryFor(libraries: string[], env: NodeJS.ProcessEnv): string {
+/** The library for programs with this libcurl. It is compiled if there is none yet that works. */
+function libraryFor(libraries: string[], env: NodeJS.ProcessEnv, works: (file: string) => boolean): string {
   const source = path.join(__dirname, 'agents', 'c', 'netbridge.c');
   const [libcurl, libc] = [/\/libcurl[^/]*$/, /\/libc\.so\.6$/].map((name) => libraries.find((file) => name.test(file)));
   if (!libcurl || !libc) throw new Error('no libcurl, or no glibc');
@@ -80,15 +82,17 @@ function libraryFor(libraries: string[], env: NodeJS.ProcessEnv): string {
   const file = path.join(cacheFolder(env), `curl-${createHash('sha256').update(key).digest('hex').slice(0, 16)}.so`);
   // Spaces and colons are between two files in LD_PRELOAD.
   if (/[\s:$]/.test(file)) throw new Error(`the loader can't take ${file}`);
-  if (fs.existsSync(file)) return file;
+  if (fs.existsSync(file) && works(file)) return file;
   const work = fs.mkdtempSync(`${file}-`);
   try {
     const [made, names] = [path.join(work, 'made.so'), path.join(work, 'names')];
     fs.writeFileSync(names, `${version} { global: curl_*; local: *; };\n`);
     const options = ['-std=gnu11', '-O2', '-fPIC', '-shared', '-w', `-Wl,--version-script=${names}`];
     if (version) options.push(`-DVERSION="${version}"`);
-    const { status, stderr, error } = spawnSync('cc', [...options, '-o', made, source, '-ldl', '-lpthread'], { env, encoding: 'utf8', timeout: COMPILE_MS, stdio: ['ignore', 'ignore', 'pipe'] });
+    const { status, stderr, error } = spawnSync('cc', [...options, '-o', made, source, '-ldl', '-lpthread'], { env, encoding: 'utf8', ...COMPILE, stdio: ['ignore', 'ignore', 'pipe'] });
     if (status !== 0) throw error ?? new Error(`cc: ${stderr}`);
+    // A broken one must not get into the cache.
+    if (!works(made)) throw new Error("the loader doesn't take the library");
     // Another netbridge may be at the same.
     fs.renameSync(made, file);
   } finally {
@@ -117,9 +121,7 @@ export function curlAgent(program: string, given: NodeJS.ProcessEnv): string | u
     }
     if (count > 1) throw new Error('it has more than one libcurl');
     if (libraries.some((file) => SANITIZERS.test(file))) throw new Error('it was built with a sanitizer');
-    const library = libraryFor(libraries, env);
-    if (!librariesOf(program, loader, { ...env, LD_PRELOAD: preloading(library, env.LD_PRELOAD) })?.includes(library)) throw new Error("the loader doesn't take the library");
-    return library;
+    return libraryFor(libraries, env, (file) => librariesOf(program, loader, { ...env, LD_PRELOAD: preloading(file, env.LD_PRELOAD) })?.includes(file) ?? false);
   } catch (err) {
     if (given.NETBRIDGE_DEBUG) say(`[netbridge] calls of ${program} won't show up: ${(err as Error).message}`);
     return undefined;

@@ -127,6 +127,22 @@ describe('RUBYOPT in the script of a shell', () => {
   });
 });
 
+describe('PHP_INI_SCAN_DIR in the script of a shell', () => {
+  const OURS = '/netbridge/dist/agents/php/ini:';
+  const inSh = (script, front = OURS) => keepInScript(script, { name: 'PHP_INI_SCAN_DIR', front }, 'sh');
+  const inCmd = (script, front = 'C:\\nb\\dist\\agents\\php\\ini;') => keepInScript(script, { name: 'PHP_INI_SCAN_DIR', front }, 'cmd');
+
+  it('gets our folder in front of its own', () => {
+    assert.equal(inSh('PHP_INI_SCAN_DIR=:conf php artisan serve'), `PHP_INI_SCAN_DIR=${OURS}:conf php artisan serve`);
+    assert.equal(inCmd('set PHP_INI_SCAN_DIR=conf&& php app.php'), 'set PHP_INI_SCAN_DIR=C:\\nb\\dist\\agents\\php\\ini;conf&& php app.php');
+  });
+
+  it('is left alone where it is emptied, read or has a netbridge in it', () => {
+    const scripts = ['PHP_INI_SCAN_DIR= php app.php', 'PHP_INI_SCAN_DIR=$PHP_INI_SCAN_DIR:conf php app.php', inSh('PHP_INI_SCAN_DIR=conf php app.php')];
+    for (const script of scripts) assert.equal(inSh(script, '/other/dist/agents/php/ini:'), script);
+  });
+});
+
 describe('DOTNET_STARTUP_HOOKS in the script of a shell', () => {
   const OURS = '/netbridge/dist/agents/dotnet/netbridge-hook.dll:';
   const inSh = (script, front = OURS) => keepInScript(script, { name: 'DOTNET_STARTUP_HOOKS', front }, 'sh');

@@ -10,3 +10,5 @@ __pycache__/
 obj/
 /test/fixtures/dotnet/bin/
 /agents/dotnet/*/bin/
+/test/fixtures/php/vendor/
+/test/fixtures/php/composer.lock

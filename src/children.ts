@@ -2,10 +2,10 @@
  * Keeps netbridge in what this process starts. Node loads it by an option in
  * NODE_OPTIONS, Python by a folder in PYTHONPATH, Ruby by an option in RUBYOPT,
  * .NET by a file in DOTNET_STARTUP_HOOKS, Java by an option in JAVA_TOOL_OPTIONS
- * and PHP by a folder in PHP_INI_SCAN_DIR. So a script that gives the variable a value of its own
- * leaves it out: `NODE_OPTIONS=--inspect next dev`. What runs such a script is
- * mostly on Node itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and
- * adds what is missing to the new value.
+ * and PHP by a folder in PHP_INI_SCAN_DIR. So a script that gives the variable a
+ * value of its own leaves it out: `NODE_OPTIONS=--inspect next dev`. What runs
+ * such a script is mostly on Node itself (npm, pnpm, Yarn, cross-env). netbridge
+ * is in there, and adds what is missing to the new value.
  */
 import * as childProcess from 'child_process';
 import { delimiter, dirname, win32 } from 'path';

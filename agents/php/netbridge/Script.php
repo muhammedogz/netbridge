@@ -48,7 +48,9 @@ final class Script
             }
             self::$file = $first;
             // The auto_append_file of the app has to run after the script, and only if that gets to its end.
-            $canSkip = \PHP_VERSION_ID < 80600 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === '';
+            // And PHP has to open ours next, which it doesn't if the variable for that got lost.
+            $canSkip = \PHP_VERSION_ID < 80600 && \PHP_OS_FAMILY !== 'Windows' && _netbridge_theirs('auto_append_file') === ''
+                && \realpath((string) \ini_get('auto_append_file')) === \dirname(__DIR__) . '/append.php';
             // Of an empty script opcache must not keep anything either.
             if ($canSkip && self::holdCache() && self::skipToEnd($first)) {
                 self::$code = $code;

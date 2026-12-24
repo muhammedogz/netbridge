@@ -56,20 +56,32 @@ final class Curl
             return null;
         }
         $state = self::$states[$handle] ??= new CurlState();
+        try {
+            return self::prepare($function, $args, $pending, $handle, $state);
+        } catch (\Throwable $error) {
+            // Whatever the app has set just now, we have missed it.
+            $state->isKnown = false;
+            throw $error;
+        }
+    }
+
+    private static function prepare(string $function, array $args, Pending $pending, \CurlHandle $handle, CurlState $state): ?array
+    {
         if (!\in_array($function, self::ONLY_ASK, true) && ($state->transfer?->call->isOver ?? false)) {
             self::settle($handle, $state);
         }
         switch ($function) {
             case 'curl_setopt':
-                $pending->after = static fn (mixed $isSet) => $isSet === true && isset($args[1]) ? self::note($state, $args[1], $args[2] ?? null) : null;
-                break;
             case 'curl_setopt_array':
-                $pending->after = static function (mixed $isSet) use ($state, $args): ?array {
-                    // It stops at the first that is wrong.
-                    $state->isKnown = $state->isKnown && $isSet === true;
-                    foreach ($isSet === true ? $args[1] : [] as $option => $value) {
+                $isKnown = $state->isKnown;
+                $state->isKnown = false;
+                $pending->after = static function (mixed $isSet) use ($function, $state, $args, $isKnown): ?array {
+                    $options = $function === 'curl_setopt' ? [$args[1] => $args[2] ?? null] : $args[1];
+                    foreach ($isSet === true ? $options : [] as $option => $value) {
                         self::note($state, $option, $value);
                     }
+                    // With many of them it stops at the first that is wrong.
+                    $state->isKnown = $isKnown && ($isSet === true || $function === 'curl_setopt');
                     return null;
                 };
                 break;
@@ -91,7 +103,15 @@ final class Curl
                 };
                 break;
             case 'curl_getinfo':
-                $pending->after = static fn (mixed $info) => self::info($state, $info, $args[1] ?? null);
+                $pending->after = static function (mixed $info) use ($state, $args): ?array {
+                    if ($state->hasHeaderOut && ($args[1] ?? null) === \CURLINFO_HEADER_OUT) {
+                        return [false];
+                    }
+                    if ($state->hasHeaderOut && \is_array($info)) {
+                        unset($info['request_header']);
+                    }
+                    return [Agent::quiet(static fn () => self::info($state, $info, $args[1] ?? null), $info)];
+                };
                 break;
             case 'curl_error':
                 $pending->after = static fn (mixed $text) => $state->refusal !== null && $text !== '' ? [$state->refusal] : null;
@@ -141,7 +161,7 @@ final class Curl
         return null;
     }
 
-    private static function note(CurlState $state, int $option, mixed $value): ?array
+    private static function note(CurlState $state, int $option, mixed $value): void
     {
         $state->options[$option] = $value;
         switch ($option) {
@@ -171,7 +191,6 @@ final class Curl
                 $state->writes = $value === null ? 'unknown' : 'function';
                 break;
         }
-        return null;
     }
 
     private static function begin(\CurlHandle $handle, CurlState $state): bool
@@ -186,12 +205,16 @@ final class Curl
         $method = (string) (($options[\CURLOPT_CUSTOMREQUEST] ?? '') ?: $state->method);
         $rule = Mocks::rule($method, $url);
         $limits = \array_filter([(float) ($options[\CURLOPT_TIMEOUT] ?? 0), ($options[\CURLOPT_TIMEOUT_MS] ?? 0) / 1000]);
-        $transfer = $state->transfer = new Transfer(new Call($method, $url, self::headers($options), $rule), $rule, $limits ? \min($limits) : null);
+        // libcurl doesn't look at the time any more once it has the answer, so nobody gives it one.
+        $isTooLate = $limits && Mocks::delay($rule) > \min($limits);
+        $transfer = $state->transfer = new Transfer(new Call($method, $url, self::headers($options), $rule), $isTooLate ? null : $rule);
         $transfer->hasHeadersInBody = !empty($options[\CURLOPT_HEADER]);
         $transfer->isDecoded = ($options[\CURLOPT_ENCODING] ?? null) !== null;
         self::listen($handle, $state, $transfer);
         $transfer->sends($options, $state->method);
-        if ($rule && Mocks::action($rule) !== 'delay') {
+        if ($isTooLate) {
+            self::divert($handle, $state, null, $address);
+        } elseif ($rule && Mocks::action($rule) !== 'delay') {
             self::divert($handle, $state, $rule, $address);
         }
         return true;
@@ -261,12 +284,12 @@ final class Curl
         return ($about['wrapper_type'] ?? '') === 'plainfile' && \is_file($about['uri'] ?? '') ? [$about['uri'], (int) \ftell($stream)] : null;
     }
 
-    /** Has a request go to the collector, or to where nobody is. */
-    private static function divert(\CurlHandle $handle, CurlState $state, array $rule, string $address): void
+    /** Has a request go to the collector, or to where nobody is. Without a rule: to where nobody answers. */
+    private static function divert(\CurlHandle $handle, CurlState $state, ?array $rule, string $address): void
     {
-        $detour = Mocks::detour($rule);
+        $detour = $rule ? Mocks::detour($rule) : Mocks::silent();
         $state->url = $address;
-        $state->refusal = Mocks::action($rule) === 'fail' ? Mocks::refusal($rule) : null;
+        $state->refusal = $rule && Mocks::action($rule) === 'fail' ? Mocks::refusal($rule) : null;
         if ($state->refusal !== null) {
             $state->transfer->pause();
         }
@@ -317,22 +340,15 @@ final class Curl
         $state->back = [];
     }
 
-    /** What the app gets to know, without what is there because of us. */
-    private static function info(CurlState $state, mixed $info, ?int $option): ?array
+    /** What the app gets to know, with the URL it has asked for. */
+    private static function info(CurlState $state, mixed $info, ?int $option): mixed
     {
-        if ($state->hasHeaderOut && $option === \CURLINFO_HEADER_OUT) {
-            return [false];
-        }
-        if (\is_array($info)) {
-            if ($state->hasHeaderOut) {
-                unset($info['request_header']);
-            }
+        if ($state->url !== null && \is_array($info)) {
             foreach (['url', 'redirect_url'] as $name) {
                 $info[$name] = self::real($state, $info[$name] ?? null);
             }
-            return [$info];
         }
-        return $option === \CURLINFO_EFFECTIVE_URL || $option === \CURLINFO_REDIRECT_URL ? [self::real($state, $info)] : null;
+        return $option === \CURLINFO_EFFECTIVE_URL || $option === \CURLINFO_REDIRECT_URL ? self::real($state, $info) : $info;
     }
 
     /** A URL as it would be at the backend, if a rule has sent the request elsewhere. */
@@ -370,7 +386,7 @@ final class Transfer
     /** A form, which libcurl puts together. What it separates the fields with is in the headers. */
     private ?array $form = null;
 
-    public function __construct(public Call $call, private ?array $rule, private ?float $limit)
+    public function __construct(public Call $call, private ?array $rule)
     {
         $this->began = \hrtime(true) / 1e9;
     }
@@ -487,13 +503,13 @@ final class Transfer
         }
     }
 
-    /** Hold the response back for as long as a rule says, but no longer than the app waits. libcurl does nothing else meanwhile. */
+    /** Hold the response back for as long as a rule says. libcurl does nothing else meanwhile. */
     public function pause(): void
     {
         $seconds = Mocks::delay($this->rule);
         if ($seconds > 0) {
             $this->rule = null;
-            Mocks::wait($this->began + ($this->limit === null ? $seconds : \min($seconds, $this->limit)) - \hrtime(true) / 1e9);
+            Mocks::wait($this->began + $seconds - \hrtime(true) / 1e9);
         }
     }
 

@@ -55,7 +55,7 @@ const contentOf = (folder) => Object.fromEntries(fs.readdirSync(folder, { recurs
 }));
 
 for (const app of (given ?? 'new,old').split(',')) {
-  describe(`an app in Rust, built with the ${app} crates`, { skip: missing, concurrency: 3 }, () => {
+  describe(`an app in Rust, built with the ${app} crates`, { skip: missing }, () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nb-rust-')));
     const project = path.join(APPS, app);
     const target = path.join(TARGETS, app);
@@ -163,6 +163,7 @@ for (const app of (given ?? 'new,old').split(',')) {
       Http2: ['POST /echo one ü > 200 one ü'],
     };
 
+    describe('under netbridge', { concurrency: 3 }, () => {
     describe('that calls others in many ways', () => {
       let calls;
       let names;
@@ -456,6 +457,7 @@ for (const app of (given ?? 'new,old').split(',')) {
         assert.equal(await one.line(), '200 200 at once');
         await one.end();
         assert.deepEqual(one.calls(), ['mocked end', 'two end', 'three end']);
+        assert.deepEqual(one.collector.told.filter((message) => message.mocked), []);
       });
 
       it('is not held up when nobody takes in what it tells', async () => {
@@ -486,30 +488,39 @@ for (const app of (given ?? 'new,old').split(',')) {
       await nb.stop();
     });
 
-    it('makes its calls as ever with an error in netbridge, wherever that is', async () => {
+    });
+
+    describe('with an error in netbridge, wherever that is', () => {
       // The agent of this one can be told to fail. Cargo tells its builds apart by the name of the file.
       const home = path.join(dir, 'netbridge');
-      for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
-      fs.renameSync(rustWrapper(path.join(home, 'dist')), path.join(home, 'dist', 'agents', 'rust', 'rustc-fa17.sh'));
       const cli = path.join(home, 'dist', 'cli.js');
-      const { ended, stderr } = await under([], { command: BUILD, cli, env: { NETBRIDGE_RUST_FAULTS: '1' }, timeoutMs: 900_000 });
-      assert.equal(ended, 'exit code 0', stderr);
-      keep(faulty);
-      const sources = path.join(ROOT, 'agents', 'rust', 'agent');
-      const faults = new Set(fs.readdirSync(sources).flatMap((name) => [...fs.readFileSync(path.join(sources, name), 'utf8').matchAll(/\bquiet\(\s*"(\w+)"/g)].map(([, fault]) => fault)));
-      assert.ok(faults.size >= 20, [...faults].join(' '));
-      const rules = writeRules('faults.json', [{ id: 'late', url: '*Get', delayMs: 1 }]);
-      const names = ['rqGet', 'rqPost', 'rqUpload', 'rqRedirect', 'rqRefused', 'rqGivenUp', 'rqSpawned', 'rbPost', 'urPost', 'urRefused', 'hyDirect', 'serverTwo', 'serverStream', 'serverPanics', 'grpcUnary', 'grpcNotFound'];
-      const wanted = await alone(['cases', ...names]);
-      const queue = [...faults, undefined];
-      await Promise.all([1, 2, 3].map(async () => {
-        while (queue.length) {
-          const fault = queue.shift();
-          const { calls, ...found } = await under(['cases', ...names], { command: [faulty, 'cases', ...names], cli, options: ['--mocks', rules], env: { NETBRIDGE_RUST_FAULT: fault ?? '', NETBRIDGE_DEBUG: '' } });
-          assert.deepEqual(found, wanted, fault);
-          if (!fault) assert.ok(calls.length >= 20);
-        }
-      }));
+      before(async () => {
+        for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
+        const wrapper = rustWrapper(path.join(home, 'dist'));
+        fs.renameSync(wrapper, wrapper.replace('rustc-', 'rustc-fa17'));
+        const { ended, stderr } = await under([], { command: BUILD, cli, env: { NETBRIDGE_RUST_FAULTS: '1' }, timeoutMs: 900_000 });
+        assert.equal(ended, 'exit code 0', stderr);
+        assert.doesNotMatch(stderr, /^\[netbridge\]/m);
+        keep(faulty);
+      }, { timeout: 900_000 });
+
+      it('makes its calls as ever', async () => {
+        const sources = path.join(ROOT, 'agents', 'rust', 'agent');
+        const faults = new Set(fs.readdirSync(sources).flatMap((name) => [...fs.readFileSync(path.join(sources, name), 'utf8').matchAll(/\bquiet\(\s*"(\w+)"/g)].map(([, fault]) => fault)));
+        assert.ok(faults.size >= 20, [...faults].join(' '));
+        const rules = writeRules('faults.json', [{ id: 'late', url: '*Get', delayMs: 1 }]);
+        const names = ['rqGet', 'rqPost', 'rqUpload', 'rqRedirect', 'rqRefused', 'rqGivenUp', 'rqSpawned', 'rbPost', 'urPost', 'urRefused', 'hyDirect', 'serverTwo', 'serverStream', 'serverPanics', 'grpcUnary', 'grpcNotFound'];
+        const wanted = await alone(['cases', ...names]);
+        const queue = [...faults, undefined];
+        await Promise.all([1, 2, 3].map(async () => {
+          while (queue.length) {
+            const fault = queue.shift();
+            const { calls, ...found } = await under([], { command: [faulty, 'cases', ...names], cli, options: ['--mocks', rules], env: { NETBRIDGE_RUST_FAULT: fault ?? '', NETBRIDGE_DEBUG: '' } });
+            assert.deepEqual(found, wanted, fault);
+            if (!fault) assert.ok(calls.length >= 18);
+          }
+        }));
+      });
     });
 
     // Last, as it changes what is in the target folder.

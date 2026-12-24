@@ -90,8 +90,13 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
+/// The way to who answers. If the collector is gone, a call has to go to the real backend.
+pub fn dial() -> Option<TcpStream> {
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], config()?.port)), Duration::from_secs(2)).ok()
+}
+
 /// Has the collector answer for a rule. It waits for as long as the rule says.
-pub fn answer(id: &str) -> Option<Answer> {
+pub fn answer(mut stream: TcpStream, id: &str) -> Option<Answer> {
     let config = config()?;
     let mut path = String::new();
     for byte in id.bytes() {
@@ -100,7 +105,6 @@ pub fn answer(id: &str) -> Option<Answer> {
             _ => path.push_str(&format!("%{:02X}", byte)),
         }
     }
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], config.port)), Duration::from_secs(2)).ok()?;
     let head = format!("GET /__mock/{} HTTP/1.1\r\nhost: 127.0.0.1:{}\r\nx-netbridge-token: {}\r\nconnection: close\r\n\r\n", path, config.port, config.token);
     stream.write_all(head.as_bytes()).ok()?;
     let mut all = Vec::new();

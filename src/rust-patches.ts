@@ -156,7 +156,7 @@ const HYPER_0: Patch = {
       },
       {
         find: /(fn poll_trailers\([\s\S]*?-> Poll<Result<Option<HeaderMap>, Self::Error>> \{)([\s\S]*?\n {8}\})\n {4}\}/,
-        to: `$1 let polled = (|| -> Poll<Result<Option<HeaderMap>, crate::Error>> {$2)(); if self.nb.is_some() { ${NB}::polled_trailers(&mut self, &polled); } polled\n    }`,
+        to: `$1 let polled = (|| -> Poll<Result<Option<HeaderMap>, crate::Error>> {$2})(); if self.nb.is_some() { ${NB}::polled_trailers(&mut self, &polled); } polled\n    }`,
       },
     ],
     'src/client/client.rs': [

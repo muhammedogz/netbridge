@@ -8,6 +8,7 @@ use super::mock::{self, Answer, Offload, Rule};
 use super::quiet;
 use super::stack::{self, Stack};
 use std::future::Future;
+use std::net::TcpStream;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -178,7 +179,12 @@ impl Outgoing {
         } else {
             quiet("rule", None, || link::wait_for_rules().iter().find(|rule| rule.matches(&self.method, &self.url)).cloned())
         };
-        let call = Call::new(self.at, rule, self.grpc.is_some(), false);
+        let line = match &rule {
+            Some(rule) if rule.has_response && rule.fail.is_none() => quiet("dial", None, mock::dial),
+            _ => None,
+        };
+        let rule = rule.filter(|rule| line.is_some() || !rule.has_response || rule.fail.is_some());
+        let call = Call::new(self.at, rule, line, self.grpc.is_some(), false);
         quiet("start", (), || {
             let (id, rule) = (call.0.id.clone(), call.0.rule.clone());
             let cost = self.url.len() + self.headers.iter().map(|(name, value)| name.len() + value.len() + 8).sum::<usize>();
@@ -260,6 +266,8 @@ pub struct Call(Arc<Inner>);
 struct Inner {
     id: Arc<str>,
     rule: Option<Rule>,
+    /// To the collector, if that is to answer.
+    line: Mutex<Option<TcpStream>>,
     since: Instant,
     is_grpc: bool,
     is_inbound: bool,
@@ -291,9 +299,9 @@ const REQUEST: usize = 0;
 const RESPONSE: usize = 1;
 
 impl Call {
-    fn new(at: f64, rule: Option<Rule>, is_grpc: bool, is_inbound: bool) -> Call {
+    fn new(at: f64, rule: Option<Rule>, line: Option<TcpStream>, is_grpc: bool, is_inbound: bool) -> Call {
         let state = State { told_at: at, ..State::default() };
-        Call(Arc::new(Inner { id: new_id(), rule, since: Instant::now(), is_grpc, is_inbound, over: AtomicBool::new(false), state: Mutex::new(state) }))
+        Call(Arc::new(Inner { id: new_id(), rule, line: Mutex::new(line), since: Instant::now(), is_grpc, is_inbound, over: AtomicBool::new(false), state: Mutex::new(state) }))
     }
 
     /// A request that the server of the app got.
@@ -305,7 +313,7 @@ impl Call {
             let at = clock();
             let headers = headers();
             let is_grpc = headers.iter().any(|(name, value)| name == "content-type" && value.starts_with("application/grpc"));
-            let call = Call::new(at, None, is_grpc, true);
+            let call = Call::new(at, None, None, is_grpc, true);
             let (id, method, url) = (call.0.id.clone(), method.to_string(), url());
             let cost = url.len() + headers.iter().map(|(name, value)| name.len() + value.len() + 8).sum::<usize>();
             send(cost, move || first(&id, at, &method, &url, &headers).text("source", "inbound").flag("http2", http2).raw("stack", "[]").done());
@@ -347,12 +355,12 @@ impl Call {
 
     /// Asks the collector for the answer that the rule has.
     pub fn answer(&self) -> Offload<Option<Answer>> {
-        let id = self.0.rule.as_ref().map(|rule| rule.id.clone()).unwrap_or_default();
-        Offload::new(move || quiet("answer", None, || mock::answer(&id)), None)
+        let call = self.clone();
+        Offload::new(move || call.answer_now(), None)
     }
 
     pub fn answer_now(&self) -> Option<Answer> {
-        quiet("answer", None, || mock::answer(&self.0.rule.as_ref()?.id))
+        quiet("answer", None, || mock::answer(self.0.line.lock().ok()?.take()?, &self.0.rule.as_ref()?.id))
     }
 
     fn delay(&self) -> Option<Instant> {

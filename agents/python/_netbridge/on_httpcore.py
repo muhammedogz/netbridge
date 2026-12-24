@@ -139,7 +139,8 @@ def _begin(pool, request, sent_class):
 
 @quiet
 def _answered(call, response, received_class):
-    call.response(response.status, response.extensions.get('reason_phrase'), response.headers)
+    is_http2 = response.extensions.get('http_version') == b'HTTP/2'
+    call.response(response.status, response.extensions.get('reason_phrase'), response.headers, http2=is_http2)
     if response.status == 101:
         call.end()  # what follows is not HTTP
     else:

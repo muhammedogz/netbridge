@@ -17,6 +17,7 @@ import os
 import sys
 import time
 from _thread import allocate_lock, start_new_thread
+from binascii import b2a_base64
 from collections import deque
 
 from . import quiet
@@ -90,6 +91,8 @@ class _Link(object):
         self.waiting = 0
         self.received = b''
         self.rules = []
+        #: The .proto files that the collector has got over this connection.
+        self.files = set()
         self.over = False
 
     def send(self, message):
@@ -179,6 +182,7 @@ class _Link(object):
                 link.setsockopt(_socket.SOL_SOCKET, _SO_NOSIGPIPE, 1)
             link.sendall(_HEAD)
             self.received = b''
+            self.files = set()
             while not self.read(link):
                 pass
             link.settimeout(0)
@@ -267,6 +271,21 @@ def _announce():
     if os.environ.get('NETBRIDGE_QUIET') != '1' and os.isatty(2):
         arrow = '->' if os.name == 'nt' else '\u2192'
         os.write(2, ('[netbridge] capturing HTTP in pid %d %s http://localhost:%d\n' % (os.getpid(), arrow, PORT)).encode('utf-8'))
+
+
+def send_files(file):
+    """Tell the collector what the types in a .proto file look like, and in those that it imports, unless it knows."""
+    if file.name in _link.files:
+        return
+    files = {}
+    todo = [file]
+    while todo:
+        file = todo.pop()
+        if file.name not in files and file.name not in _link.files:
+            files[file.name] = b2a_base64(file.serialized_pb, newline=False).decode('ascii')
+            todo.extend(file.dependencies)
+    _link.send({'kind': 'types', 'files': list(files.values())})
+    _link.files.update(files)
 
 
 #: Tell the collector something.

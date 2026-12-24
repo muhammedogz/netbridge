@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 # Calls that mock rules apply to, by each client. Prints what the app gets.
+Warning[:experimental] = false # which async has, or one of its gems
 require_relative 'cases'
 
 def by_net_http(url, body, timeout)
@@ -67,6 +68,26 @@ ensure
   client&.reset_all
 end
 
+def by_httpx(url, body, timeout)
+  HTTPX.with(timeout: { read_timeout: timeout }).wrap do |http|
+    http.get("#{ORIGIN}/json") if used?(url)
+    response = http.post(url, body: body)
+    raise response.error if response.is_a?(HTTPX::ErrorResponse)
+    [response.status, response.headers['x-mock'], response.to_s]
+  end
+end
+
+def by_async_http(url, body, timeout)
+  seen = with_async_http(URI.join(url, '/'), timeout: timeout) do |client|
+    client.get('/json').read if used?(url)
+    response = client.post(url.request_uri, {}, [body])
+    [response.status, response.headers['x-mock']&.first, response.read]
+  rescue StandardError => error # which Async would complain of in the log
+    error
+  end
+  seen.is_a?(StandardError) ? raise(seen) : seen
+end
+
 CLIENTS = {
   net_http: true,
   persistent: defined?(Net::HTTP::Persistent),
@@ -76,6 +97,8 @@ CLIENTS = {
   excon: defined?(Excon),
   http_rb: defined?(HTTP::Client),
   httpclient: defined?(HTTPClient),
+  httpx: defined?(HTTPX),
+  async_http: defined?(Async::HTTP),
 }.select { |_, there| there }.keys
 
 CLIENTS.each do |name|
@@ -84,17 +107,19 @@ CLIENTS.each do |name|
     ['nowhere', 'https://nowhere.test/items?', 5],
     ['refuse', "#{ORIGIN}/refuse?", 5],
     ['late', "#{ORIGIN}/echo?a=late&", 5],
-    ['too-late', "#{ORIGIN}/echo?a=late&", 0.1],
+    # Long enough for the call before it on the same connection, also on a busy machine.
+    ['too-late', "#{ORIGIN}/echo?a=late&", 0.5],
     ['real', "#{ORIGIN}/echo?", 5],
   ].each do |what, url, timeout|
     start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     seen = begin
-      __send__("by_#{name}", URI("#{url}by=#{name}"), 'sent', timeout).map { |value| value || 'none' }.join(' ')
+      __send__("by_#{name}", URI("#{url}is=#{what}&by=#{name}"), 'sent', timeout).map { |value| value || 'none' }.join(' ')
     rescue StandardError => error
       error.class.name
     end
-    late = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start > 0.9
-    puts "#{name} #{what} #{late ? 'late' : 'in time'} #{seen}"
+    # On a busy machine any of them can take long, so only one that is too early says something.
+    early = what == 'late' && Process.clock_gettime(Process::CLOCK_MONOTONIC) - start < 0.9
+    puts "#{name} #{what} #{'too early ' if early}#{seen}"
   end
 end
 

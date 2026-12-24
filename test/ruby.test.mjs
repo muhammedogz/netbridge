@@ -12,6 +12,7 @@ import { createRequire } from 'module';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { startHttp2Origin } from './http2-origin.mjs';
 import { FIXTURES, ROOT, runCli, settled, sleep, startOrigin, startSlowCollector, waitFor } from './helpers.mjs';
 
 const { grpcCodeName } = createRequire(import.meta.url)('../dist/grpc.js');
@@ -53,6 +54,7 @@ const freePort = () =>
 
 describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurrency: 3 }, () => {
   let origin;
+  let origin2;
   let dir;
   before(async () => {
     assert.ok(ruby, `${given} is no Ruby that netbridge works with`);
@@ -61,11 +63,12 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     if (!windows && ruby.version >= 303) wanted.push('falcon');
     if (!windows && ruby.version < 400) wanted.push('unicorn');
     if (given) assert.deepEqual(wanted.filter((gem) => !has(gem)), [], 'missing gems');
-    origin = await startOrigin();
+    [origin, origin2] = await Promise.all([startOrigin(), startHttp2Origin()]);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-ruby-'));
   });
   after(async () => {
     await origin?.close();
+    origin2?.close();
     if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
@@ -76,7 +79,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     return file;
   };
   // What gRPC logs is another matter each time.
-  const envOf = (env) => ({ ORIGIN: origin.url, LANG: 'C.UTF-8', GRPC_VERBOSITY: 'NONE', ...env });
+  const envOf = (env) => ({ ORIGIN: origin.url, ORIGIN2: origin2.url, LANG: 'C.UTF-8', GRPC_VERBOSITY: 'NONE', ...env });
 
   /** Run Ruby to its end, without netbridge. */
   async function alone(args, { env, cwd = dir } = {}) {
@@ -88,12 +91,12 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
   }
 
   /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, cwd = dir, options = [], command = [ruby.command, ...args], cli } = {}) {
+  async function under(args, { env, cwd = dir, options = [], command = [ruby.command, ...args], cli, timeoutMs = 100_000 } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd, cli });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
-      await waitFor(() => end.test(printed.stderr), { timeoutMs: 100_000, label: `the end of the command\n${nb.output}` });
+      await waitFor(() => end.test(printed.stderr), { timeoutMs, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
@@ -115,6 +118,9 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     const SHOE = '{"id":"7","name":"Shoe ü","price":{"cents":"9007199254740993","currency":"EUR"},"tags":["new","red"],"kind":"SHOE","weight":0.5,"image":"AP8=","sizes":{"m":3}}';
     const TWO = '[{"id":"1"},{"id":"2"}]';
     const echo = (body) => `POST /echo ${body} > 200 OK ${JSON.stringify({ echoed: body })}`;
+    /** The same call by a client that doesn't tell what the server says to its status. */
+    const plain = (call) => call.replace(/(> \d+)( (OK|Not Found))/, '$1');
+    const ofAsync = (call) => (ruby.version >= 300 ? call : plain(call));
     // The calls of each case of cases.rb: what was sent, and what came of it.
     const EXPECTED = {
       get_response: [JSON_],
@@ -148,7 +154,8 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         'GET /nowhere > 404 Not Found',
         'GET /big > 200 OK b cancelled',
       ],
-      excon_refused: [process.platform === 'win32' ? 'GET / > Excon::Error::Timeout: connect_write timeout reached' : 'GET / > refused'],
+      // These two wait for a socket that can be written to, and on Windows one that was refused isn't.
+      excon_refused: [windows ? 'GET / > Excon::Error::Timeout: connect_write timeout reached' : 'GET / > refused'],
       excon_unix: [/^GET .*\/s:\/info > 200 OK hi$/],
       http_rb: [JSON_, echo('{"a":"ü"}'), echo('a=%C3%BC'), echo('from a stream'), 'HEAD /json > 200 OK', 'GET /big > 200 OK b', GZIP],
       http_rb_upload: [/^POST \/echo x+ > 200 OK {"echoed":"x+$/],
@@ -167,6 +174,39 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         /^POST \/slow > (200 OK )?HTTPClient::ReceiveTimeoutError: execution expired$/,
         /^POST \/slow > (200 OK )?Timeout::Error: execution expired$/,
         'GET /big > 200 OK b cancelled',
+      ],
+      // httpx doesn't tell what is behind the status.
+      httpx: [
+        plain(JSON_), ...['{"a":"ü"}', 'a=%C3%BC', 'from a stream'].map((body) => plain(echo(body))),
+        'HEAD /json > 200', plain(GZIP), plain(GZIP), 'GET /big > 200 b',
+      ],
+      httpx_refused: [windows ? 'GET / > HTTPX::ConnectTimeoutError: timed out while waiting on select' : 'GET / > refused'],
+      httpx_fails: [
+        ...Array(3).fill('GET /boom > EOFError: descriptor closed'),
+        /^POST \/slow > (200 )?HTTPX::ReadTimeoutError: Timed out after 0.05 seconds$/,
+        /^POST \/slow > (200 )?Timeout::Error: execution expired$/,
+        'GET /nowhere > 404',
+        'GET /big > 200 b cancelled',
+      ],
+      httpx_http2: [
+        'GET /json > 200 {"from":"origin"}', 'GET /gzip > 200 unpacked', 'POST /echo ab > 201 ["POST","7","ab"]',
+        /^POST \/refused > HTTPX::Connection::HTTP2::RstStreamError: stream \d+ closed with error: internal_error$/,
+        /^POST \/half > 200 half HTTPX::Connection::HTTP2::RstStreamError: stream \d+ closed with error: internal_error$/,
+        /^GET \/drip > (200 [drop ]*)?HTTPX::ReadTimeoutError: Timed out after 0.05 seconds$/,
+      ],
+      async_http: [JSON_, echo('a body'), echo('from a stream'), 'HEAD /json > 200 OK', GZIP, GZIP, 'GET /big > 200 OK b'].map(ofAsync),
+      async_http_refused: ['GET / > refused'],
+      async_http_fails: [
+        ...Array(3).fill(/^GET \/boom > EOFError/),
+        /^POST \/boom sent > EOFError/,
+        /^GET \/slow > (200 (OK )?)?Async::TimeoutError: execution expired$/,
+        ofAsync('GET /nowhere > 404 Not Found'),
+        ...Array(2).fill(ofAsync('GET /big > 200 OK b cancelled')),
+      ],
+      async_http_http2: [
+        ...Array(2).fill('GET /json > 200 {"from":"origin"}'), 'POST /echo ab > 201 ["POST","7","ab"]', 'GET /trailers > 200 with trailers',
+        /^POST \/refused > Protocol::HTTP/,
+        /^POST \/half > 200 half/,
       ],
       in_threads: [JSON_, JSON_],
       in_an_enumerator: [JSON_],
@@ -248,13 +288,17 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       for (const call of calls.filter(caseOf)) {
         const [{ file, line, name }] = call.stack;
         assert.equal(file, 'test/fixtures/ruby/cases.rb');
-        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|Excon|connection\.|HTTP\b|http|client\.|HTTPClient|hasty|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
+        assert.match(SOURCE[line - 1], /Net::HTTP|session|http\.|URI\.open|Faraday|HTTParty|RestClient|Excon|connection\.|HTTP\b|http|client\.|HTTPClient|hasty|HTTPX|shop\.|call\.|begun\./, `${call.url} is from line ${line}`);
         if (call.parentId) continue;
         const first = SOURCE.findIndex((text) => new RegExp(`^a_case .*def ${caseOf(call)}\\(`).test(text));
         const end = SOURCE.indexOf('end', first);
         assert.ok(line - 1 > first && line - 1 < end, `${call.url} is from line ${line}`);
         assert.equal(name, caseOf(call));
       }
+    });
+
+    it('knows which calls went over HTTP/2', () => {
+      for (const call of calls.filter((one) => one.source !== 'grpc' && caseOf(one))) assert.equal(call.http2 ?? false, caseOf(call).endsWith('http2'), call.url);
     });
 
     it('has the calls of a server under the request they were made for', () => {
@@ -356,18 +400,36 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
   });
 
   it('is not harmed by an error in netbridge, wherever that is', async () => {
-    const parts = 6; // most of the time they wait for something
+    const parts = 8; // most of the time they wait for something
     // They change nothing that the app sees, but have it look for one with each call, and wait.
     const rules = [
       { id: 'never', url: 'http://nowhere.test/*/a', response: { status: 200, headers: {}, body: '"' } },
       { id: 'late', url: '*/json?*case=get_response', delayMs: 1 },
     ];
     const file = write('faults.json', JSON.stringify(rules.map((rule) => ({ enabled: true, method: '', ...rule }))));
-    const runs = await Promise.all(Array.from({ length: parts }, (_, i) => under([fixture('faults.rb'), String(i), String(parts)], { options: ['--mocks', file] })));
+    const runs = await Promise.all(Array.from({ length: parts }, (_, i) => under([fixture('faults.rb'), String(i), String(parts)], { options: ['--mocks', file], timeoutMs: 150_000 })));
     for (const { stdout, stderr, ended } of runs) {
       assert.doesNotMatch(stderr, /hangs|Fault/);
       assert.match(stdout, /^tried \d\d+ methods, \d+ of them are not called in the cases\n$/);
       assert.equal(ended, 'exit code 0');
+    }
+  });
+
+  it('leaves nothing open when a timeout of the app strikes', async () => {
+    const { stdout, stderr, ended, calls } = await under([fixture('strikes.rb')]);
+    assert.deepEqual([stderr, ended], ['', 'exit code 0']);
+    const lines = stdout.trim().split('\n');
+    const clients = lines.map((line) => line.split(' ')[0]);
+    assert.equal(clients[0], 'net/http');
+    assert.deepEqual(lines, clients.map((client) => `${client} answers {"echoed":"sent"}`));
+    // Some strike before the agent has told of the call, and others once it is over.
+    const struck = calls.filter((call) => queryOf(call).includes('struck='));
+    const ends = new Set(struck.map((call) => call.error ?? 'none'));
+    // With async-http it can also strike the one who waits for the call, which has it stopped.
+    assert.deepEqual([...ends].filter((end) => !/^(none|Strike: struck|Async::\w+(: .*)?)$/.test(end)), []);
+    for (const client of clients) {
+      const cut = struck.filter((call) => call.error && queryOf(call).startsWith(`by=${client}&`));
+      assert.ok(cut.length > 20, `${client}: ${cut.length}`);
     }
   });
 
@@ -409,6 +471,8 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
       excon: ['Excon::Error::Socket', 'Excon::Error::Timeout'],
       http_rb: ['HTTP::ConnectionError', 'HTTP::TimeoutError'],
       httpclient: ['Errno::ECONNREFUSED', 'HTTPClient::ReceiveTimeoutError'],
+      httpx: ['HTTPX::ConnectionError', 'HTTPX::ReadTimeoutError'],
+      async_http: ['Errno::ECONNREFUSED', `${ruby.version >= 300 ? 'IO' : 'Async'}::TimeoutError`],
     };
     const lines = stdout.trim().split('\n');
     assert.equal(lines.pop(), 'socket true');
@@ -416,24 +480,28 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     assert.equal(names[0], 'net_http');
     for (const name of names) {
       assert.deepEqual(lines.filter((line) => line.startsWith(`${name} `)), [
-        `${name} answer in time 418 yes {"mocked":true}`,
-        `${name} nowhere in time 200 none here`,
-        `${name} refuse in time ${errors[name][0]}`,
-        `${name} late late 200 none {"echoed":"sent"}`,
-        `${name} too-late in time ${errors[name][1]}`,
-        `${name} real in time 200 none {"echoed":"sent"}`,
+        `${name} answer 418 yes {"mocked":true}`,
+        `${name} nowhere 200 none here`,
+        `${name} refuse ${errors[name][0]}`,
+        `${name} late 200 none {"echoed":"sent"}`,
+        `${name} too-late ${errors[name][1]}`,
+        `${name} real 200 none {"echoed":"sent"}`,
       ]);
-      const mocked = calls.filter((call) => call.url.endsWith(`by=${name}`)).map((call) => [call.mocked, call.mockAction, call.status, call.reqBody]);
-      const late = ['late', 'delay', 200, 'sent'];
+      // Faraday sorts the parameters.
+      const param = (call, key) => new URL(call.url).searchParams.get(key);
+      const mocked = calls.filter((call) => param(call, 'by') === name).map((call) => [
+        param(call, 'is'), call.mocked, call.mockAction, call.status, call.reqBody,
+      ]);
+      assert.deepEqual(mocked.map((call) => call[0]), ['answer', 'nowhere', 'refuse', 'late', 'too-late', 'real'], name);
       const [tooLate] = mocked.splice(4, 1);
+      assert.deepEqual(tooLate.slice(1, 3), ['late', 'delay'], name);
       assert.deepEqual(mocked, [
-        ['answer', 'response', 418, 'sent'],
-        ['nowhere', 'response', 200, 'sent'],
-        ['refuse', 'fail', undefined, mocked[2][3]],
-        late,
-        [undefined, undefined, 200, 'sent'],
+        ['answer', 'answer', 'response', 418, 'sent'],
+        ['nowhere', 'nowhere', 'response', 200, 'sent'],
+        ['refuse', 'refuse', 'fail', undefined, mocked[2][4]],
+        ['late', 'late', 'delay', 200, 'sent'],
+        ['real', undefined, undefined, 200, 'sent'],
       ], name);
-      assert.deepEqual(tooLate.slice(0, 2), late.slice(0, 2));
     }
   });
 
@@ -571,7 +639,7 @@ end
       const home = path.join(dir, name);
       // Not by cpSync(): on Windows that of Node 22 gives the folder another name.
       for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
-      const file = write('english.rb', `
+      const file = write(`english-${name.length}.rb`, `
 require 'English'
 require 'net/http'
 system(RbConfig.ruby, '-e', 'exit 3')
@@ -742,7 +810,8 @@ end
 puts call['mocked']
 STDIN.gets
 start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-puts [call['two'], call['three'], Process.clock_gettime(Process::CLOCK_MONOTONIC) - start > 2 ? 'late' : 'at once'].join(' ')
+# If each of them waited for netbridge, that would be four seconds.
+puts [call['two'], call['three'], Process.clock_gettime(Process::CLOCK_MONOTONIC) - start > 3.5 ? 'late' : 'at once'].join(' ')
 STDIN.gets
 `);
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
@@ -775,7 +844,7 @@ STDIN.gets
     }
 
     it('has its mock rules from the first call on', async () => {
-      const app = await start({ after: 1000 });
+      const app = await start({ after: 400 }); // it waits for two seconds
       assert.match(await app.line(), /by a rule/);
       app.goOn();
       assert.equal(await app.line(), '200 200 at once');

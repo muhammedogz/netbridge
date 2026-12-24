@@ -28,18 +28,22 @@ HOOKS = {
   '/lib/excon.rb' => :OnExcon,
   '/lib/http.rb' => :OnHttpRb,
   '/lib/httpclient.rb' => :OnHttpclient,
+  '/lib/httpx.rb' => :OnHttpx,
+  '/lib/async/http/client.rb' => :OnAsyncHttp,
 }.freeze
 ENDS = HOOKS.keys.freeze
 
 # The files of a part, and of what it is built on.
 FILES = {
-  NetHttp: %w[json link stack context calls mocks wire exchange stand_in on_net_http],
+  NetHttp: %w[json link stack context calls mocks wire attempt exchange stand_in on_net_http],
   Servers: %w[json link stack context calls stand_in inbound on_tasks on_servers],
   Tasks: %w[context on_tasks],
-  Grpc: %w[json link stack context calls mocks wire exchange protos stand_in inbound on_tasks on_grpc],
-  OnExcon: %w[json link stack context calls mocks wire exchange watch on_excon],
-  OnHttpRb: %w[json link stack context calls mocks wire exchange watch on_http_rb],
-  OnHttpclient: %w[json link stack context calls mocks wire exchange watch on_httpclient],
+  Grpc: %w[json link stack context calls mocks wire attempt exchange protos stand_in inbound on_tasks on_grpc],
+  OnExcon: %w[json link stack context calls mocks wire attempt exchange watch on_excon],
+  OnHttpRb: %w[json link stack context calls mocks wire attempt exchange watch on_http_rb],
+  OnHttpclient: %w[json link stack context calls mocks wire attempt exchange watch on_httpclient],
+  OnHttpx: %w[json link stack context calls mocks wire attempt watch on_httpx],
+  OnAsyncHttp: %w[json link stack context calls mocks attempt watch on_async_http],
 }.freeze
 
 # Kept from the start, as Timecop and the like put something of their own in its place.
@@ -129,11 +133,24 @@ class << self
   def quiet(otherwise = nil)
     Thread.handle_interrupt(NEVER) do
       begin
-        yield
+        alone { yield }
       rescue StandardError, ScriptError, SystemStackError => error
         trouble(error)
         otherwise
       end
+    end
+  end
+
+  # Has no other fiber get a turn before the block is done. From Ruby 4.0 on a
+  # scheduler gives one to another when a timeout strikes that is held back, and
+  # the loop of async, which finds the same timeout, ends without the others.
+  if Fiber.respond_to?(:blocking)
+    def alone(&block)
+      Fiber.blocking(&block)
+    end
+  else
+    def alone
+      yield
     end
   end
 

@@ -14,7 +14,7 @@ module Tasks
     # From Ruby 3.2 on a thread gets this from the one that starts it.
     def follow_threads
       one = ::Thread.singleton_class
-      return if ::Fiber.respond_to?(:[]) || Patch.kept?(one, :new)
+      return if Context::HANDED_ON || Patch.kept?(one, :new)
       %i[new start fork].each do |name|
         Patch.keep(one, name)
         one.class_eval(<<-RUBY, '<internal:netbridge/on_tasks.rb>', __LINE__ + 1)

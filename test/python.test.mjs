@@ -452,6 +452,39 @@ with ThreadPoolExecutor(16) as pool:
     assert.deepEqual([resBody.length, resBodyTruncated, resBodySize], [2048, true, size]);
   });
 
+  it('can go on in the background and close all files', { skip: process.platform === 'win32' && 'not there on Windows' }, async () => {
+    const file = write('daemon.py', `
+import os
+import sys
+from urllib.request import urlopen
+def call(name):
+    urlopen(os.environ['ORIGIN'] + '/json?' + name).read()
+how = sys.argv[1]
+call('before')
+if how == 'daemon' and os.fork():
+    os._exit(0)
+os.closerange(3, 100)
+own = [open('%s-%d' % (how, i), 'w') for i in range(6)]
+call('after')
+for one in own:
+    one.write('mine')
+    one.close()
+with open(how + '-done', 'w') as done:
+    done.write('yes')
+`);
+    for (const how of ['daemon', 'same']) {
+      const nb = await runCli({ args: ['--keep-open'], command: [python.command, file, how], env: envOf(), cwd: dir });
+      try {
+        await waitFor(() => fs.existsSync(path.join(dir, `${how}-done`)), { label: `the end of ${how}\n${nb.output}`, timeoutMs: 30_000 });
+        const calls = await nb.waitForRequests((list) => list.length === 2 && list.every(settled), `the calls of ${how}`);
+        assert.deepEqual(calls.map((call) => new URL(call.url).search), ['?before', '?after']);
+        for (let i = 0; i < 6; i++) assert.equal(fs.readFileSync(path.join(dir, `${how}-${i}`), 'utf8'), 'mine', how);
+      } finally {
+        await nb.stop();
+      }
+    }
+  });
+
   it('has the names of fields even if there was too much to tell before', { skip: !python?.packages.includes('grpc_tools') && 'no gRPC' }, async () => {
     const file = write('too_much.py', `
 import sys, grpc

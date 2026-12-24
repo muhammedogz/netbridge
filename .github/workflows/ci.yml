@@ -328,3 +328,53 @@ jobs:
         env:
           NETBRIDGE_TEST_JAVA: ${{ steps.app.outputs.path }}/bin/java
         run: node test/run.mjs java
+
+  # Apps on the frameworks that people use, in their newest versions, each
+  # started by its command for development. What they need is installed apart
+  # from the rest.
+  frameworks:
+    name: frameworks on ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [node, python, ruby]
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/test/fixtures/frameworks/ruby/Gemfile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        if: matrix.language == 'python'
+        with:
+          python-version: '3.x'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.language == 'ruby'
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Get the frameworks for Node
+        if: matrix.language == 'node'
+        run: npm install --prefix test/fixtures/frameworks/node --ignore-scripts --no-audit --no-fund --no-package-lock
+
+      - name: Get the frameworks for Python
+        if: matrix.language == 'python'
+        run: python -m pip install -r test/fixtures/frameworks/python/requirements.txt
+
+      - name: Test apps on frameworks
+        env:
+          NETBRIDGE_TEST_FRAMEWORKS: ${{ matrix.language }}
+          NETBRIDGE_TEST_PYTHON: python
+        run: ${{ matrix.language == 'ruby' && 'bundle exec' || '' }} node test/run.mjs frameworks

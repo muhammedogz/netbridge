@@ -52,7 +52,7 @@ public final class Mocks {
                 String url = one[1] + (one[1].contains("?") ? "&" : "?") + "by=" + name;
                 long start = System.nanoTime();
                 String seen = Cases.seenIn(() -> clients.get(name).send(url, Integer.parseInt(one[2])));
-                System.out.println(name + " " + one[0] + " " + (System.nanoTime() - start > 900_000_000L ? "late" : "in time") + " " + seen);
+                System.out.println(name + " " + one[0] + " " + (System.nanoTime() - start > 1_400_000_000L ? "late" : "in time") + " " + seen);
             }
         }
     }

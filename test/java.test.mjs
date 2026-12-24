@@ -102,7 +102,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   const caseOf = ({ url, reqHeaders }) => reqHeaders['x-case'] ?? new URL(url).searchParams.get('case') ?? '';
   const told = ({ method, url, reqBody, status, statusText, grpc, resBody, cancelled, error }) => {
     // The words for it are those of the system.
-    const how = /refused|^ConnectException$/i.test(error) ? 'refused' : error?.replace(/(PKIX path building failed).*/, '$1');
+    const how = /refused|^ConnectException$/i.test(error) ? 'refused' : error?.replace(/(\(certificate_unknown\) )?(PKIX path building failed).*/, '$2');
     const said = grpc ? [status, grpcCodeName(grpc.code), !error && grpc.message] : [status, statusText];
     const answer = resBody?.replace(/^(x+|b+)$/, (all) => all[0]);
     return [method, new URL(url).pathname, reqBody, '>', ...said, answer === 'x' ? '' : answer, cancelled && 'cancelled', how].filter(Boolean).join(' ');
@@ -130,7 +130,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     Proxied: [JSON_],
     Redirect: ['GET /moved > 302 Found', JSON_],
     Refused: ['GET / > refused'],
-    TooSlow: ['GET /slow > 200 OK SocketTimeoutException: Read timed out'],
+    // It may have waited too long for the headers already.
+    TooSlow: [/^GET \/slow >( 200 OK)? SocketTimeoutException: (timeout|Read timed out)$/],
     Upload: [echo('one two', 'PUT')],
   };
   const CLIENTS = {
@@ -148,7 +149,6 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       Enqueue: [JSON_, JSON_],
       Form: [/^POST \/echo --part\r\nContent-Disposition: form-data; name="id"\r\n[^>]*> 200 OK \{"echoed":"--part/],
       Interceptors: [JSON_],
-      TooSlow: [/^GET \/slow > 200 OK SocketTimeoutException: (timeout|Read timed out)$/],
       WebSocket: ['GET /socket > 101 Switching Protocols'],
     },
     hc4: {
@@ -168,7 +168,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       Async: [JSON_],
       AtTheSameTime: [JSON_, JSON_, JSON_],
       BadRequests: ["GET /json > 200 OK IllegalStateException: the app's own"],
-      Cancelled: ['GET /slow > 200 OK CancellationException: the app has cancelled it'],
+      // Before Java 16 the request goes on, for as long as the process does.
+      Cancelled: [version >= 16 ? 'GET /slow > 200 OK CancellationException: the app has cancelled it' : /^GET \/slow > 200( cancelled)?$/],
       ClosedByTheServer: [/^POST \/boom( x)? > EOFException: EOF reached while reading$/],
       Form: undefined,
       Gzip: undefined,
@@ -199,8 +200,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   /** Run these cases with and without netbridge, and compare. Resolves with the calls. */
   async function compared(app, names) {
     const [plain, { calls, ...run }] = await Promise.all([alone(['Cases', ...names], { app }), under(['Cases', ...names], { app })]);
-    // What this one ends with depends on where it was when it was cancelled.
-    for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|okTooSlow|okCancelled) .*$/gm, '$1');
+    // What they end with depends on where they were in that moment.
+    for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
     assert.deepEqual(run, plain);
     assert.equal(plain.ended, 'exit code 0');
     return { calls, seen: Object.fromEntries(plain.stdout.trim().split('\n').map((line) => [line.split(' ')[0], line.slice(line.indexOf(' ') + 1)])) };
@@ -380,44 +381,54 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     });
   });
 
-  it('is not harmed by an error in netbridge, wherever that is', async () => {
-    // The agent of this netbridge can be told to fail.
-    const home = path.join(dir, 'faulty');
-    for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
-    const cli = path.join(home, 'dist', 'cli.js');
-    const woven = await alone([], { command: [java, ...apps.weaver, path.join(home, 'dist', 'agents', 'java', 'netbridge-core.jar')] });
-    assert.deepEqual([woven.stderr, woven.ended], ['', 'exit code 0']);
-    const methods = woven.stdout.trim().split('\n');
-    assert.ok(methods.length > 400, String(methods.length));
-    const names = write('methods.txt', woven.stdout);
-    // They change nothing that the app sees, but have it look for one with each call, and wait.
-    const rules = writeRules('faults.json', [
-      { id: 'never', url: 'http://nowhere.test/*/a', response: { status: 200, headers: {}, body: '"' } },
-      { id: 'late', url: '*Get', delayMs: 1 },
-    ]);
-    const options = ['--mocks', rules];
-    const CASES = ['Get', 'Post', 'Gzip', 'NotFound', 'Redirect', 'Refused', 'Upload', 'Head', 'Proxied'];
-    const of = (...clients) => clients.flatMap((client) => CASES.map((name) => client + name));
-    const runs = [
-      ['javax', ...of('url', 'ok'), 'okEnqueue', 'okWebSocket', 'secureUrl', 'secureOkHttp'],
-      ['javax', ...of('hc4', 'hc5'), 'secureApache4', 'secureApache5', 'httpServersPool', 'httpServersFails'],
-      ['grpc', 'grpcUnary', 'grpcStreams', 'grpcRefused', 'grpcCancelled'],
-      ['javax', 'tomcat9Pool', 'tomcat9Async', 'tomcat9Fails', 'tomcat9Timer', 'tomcat9Chain', 'jetty9Dispatch', 'jetty9Fork', ...(version >= 11 ? ['jdkAsync', 'jdkWebSocket', 'jdkSecure', 'jdkBadRequests', ...of('jdk')] : [])],
-    ];
-    for (const { stdout, ended } of await Promise.all(runs.map(([app, ...cases]) => under(['Faults', names, '0', '1', ...cases], { app, options, cli, env: { NETBRIDGE_DEBUG: '' }, timeoutMs: 200_000 })))) {
-      assert.equal(ended, 'exit code 0', stdout);
-      assert.match(stdout, /^tried \d{3} methods, \d+ of them are not called in the cases\n$/);
-    }
-    // These are only called when a process starts or ends.
-    const once = methods.filter((name) => /^(Agent\.(start|isTool)|End\.|End\$1|Terminal\.|Link\$\d|Link\.(connect|inBackground|dial|write|read|met|disconnect|close|<clinit>)|Rule\.listIn|(Lines|Call|Hooks|Its|Context|Servers|UrlConnections)\.<clinit>|(UrlConnections|Context)\.addTo|Weaver\.(add|transform|<init>))/.test(name));
-    assert.ok(once.length >= 25, String(once));
-    const wanted = await under(['Cases', 'urlGet'], { options, cli });
-    await Promise.all([0, 1, 2].map(async (nth) => {
-      for (const name of once.filter((_, i) => i % 3 === nth)) {
-        const { stdout, stderr, ended } = await under(['Cases', 'urlGet'], { env: { NETBRIDGE_FAULT: String(methods.indexOf(name) + 1), NETBRIDGE_DEBUG: '' }, options, cli });
-        assert.deepEqual([stdout, stderr, ended], [wanted.stdout, wanted.stderr, 'exit code 0'], name);
+  describe('with an error in netbridge, wherever that is', () => {
+    let cli;
+    let methods;
+    let options;
+    before(async () => {
+      // The agent of this netbridge can be told to fail.
+      const home = path.join(dir, 'faulty');
+      for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
+      cli = path.join(home, 'dist', 'cli.js');
+      const woven = await alone([], { command: [java, ...apps.weaver, path.join(home, 'dist', 'agents', 'java', 'netbridge-core.jar')] });
+      assert.deepEqual([woven.stderr, woven.ended], ['', 'exit code 0']);
+      methods = woven.stdout.trim().split('\n');
+      assert.ok(methods.length > 400, String(methods.length));
+      // They change nothing that the app sees, but have it look for one with each call, and wait.
+      const rules = writeRules('faults.json', [
+        { id: 'never', url: 'http://nowhere.test/*/a', response: { status: 200, headers: {}, body: '"' } },
+        { id: 'late', url: '*Get', delayMs: 1 },
+      ]);
+      options = ['--mocks', rules];
+    });
+
+    it('makes its calls as ever', async () => {
+      const names = write('methods.txt', methods.join('\n'));
+      const CASES = ['Get', 'Post', 'Gzip', 'NotFound', 'Redirect', 'Refused', 'Upload', 'Head', 'Proxied', 'Password'];
+      const of = (...clients) => clients.flatMap((client) => CASES.map((name) => client + name));
+      const runs = [
+        ['javax', ...of('url', 'ok'), 'okEnqueue', 'okWebSocket', 'secureUrl', 'secureOkHttp'],
+        ['javax', ...of('hc4', 'hc5'), 'secureApache4', 'secureApache5', 'httpServersPool', 'httpServersFails'],
+        ['grpc', 'grpcUnary', 'grpcStreams', 'grpcRefused', 'grpcCancelled'],
+        ['javax', 'tomcat9Pool', 'tomcat9Async', 'tomcat9Fails', 'tomcat9Timer', 'tomcat9Chain', 'jetty9Dispatch', 'jetty9Fork', ...(version >= 11 ? ['jdkAsync', 'jdkWebSocket', 'jdkSecure', 'jdkBadRequests', ...of('jdk')] : [])],
+      ];
+      for (const { stdout, ended } of await Promise.all(runs.map(([app, ...cases]) => under(['Faults', names, '0', '1', ...cases], { app, options, cli, env: { NETBRIDGE_DEBUG: '' }, timeoutMs: 170_000 })))) {
+        assert.equal(ended, 'exit code 0', stdout);
+        assert.match(stdout, /^tried \d{3} methods, \d+ of them are not called in the cases\n$/);
       }
-    }));
+    });
+
+    it('starts and ends as ever', async () => {
+      const once = methods.filter((name) => /^(Agent\.(start|isTool)|End\.|End\$1|Terminal\.|Link\$\d|Link\.(connect|inBackground|dial|write|read|met|disconnect|close|<clinit>)|Rule\.listIn|(Lines|Call|Hooks|Its|Context|Servers|UrlConnections)\.<clinit>|(UrlConnections|Context)\.addTo|Weaver\.(add|transform|<init>))/.test(name));
+      assert.ok(once.length >= 25, String(once));
+      const wanted = await under(['Cases', 'urlGet'], { options, cli });
+      await Promise.all([0, 1, 2, 3].map(async (nth) => {
+        for (const name of once.filter((_, i) => i % 4 === nth)) {
+          const { stdout, stderr, ended } = await under(['Cases', 'urlGet'], { env: { NETBRIDGE_FAULT: String(methods.indexOf(name) + 1), NETBRIDGE_DEBUG: '' }, options, cli });
+          assert.deepEqual([stdout, stderr, ended], [wanted.stdout, wanted.stderr, 'exit code 0'], name);
+        }
+      }));
+    });
   });
 
   it('is not harmed by a netbridge that is broken', async () => {
@@ -436,9 +447,9 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     const file = writeRules('mocks.json', [
       { id: 'answer', url: '*/answer*', response: { status: 418, headers: { 'x-mock': 'yes' }, body: { mocked: true } } },
       { id: 'nowhere', url: 'https://nowhere.test/*', response: { status: 200, headers: { 'content-type': 'text/plain' }, body: 'here' } },
-      { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1000 },
+      { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1500 },
       { id: 'refuse', url: '*/refuse*', fail: 'ECONNREFUSED' },
-      { id: 'late', url: '*?late*', delayMs: 1000 },
+      { id: 'late', url: '*?late*', delayMs: 1500 },
       { id: 'moved', url: '*/gone*', response: { status: 302, headers: { location: '/json?after' }, body: '' } },
     ]);
     const { stdout, stderr, ended, calls } = await under(['Mocks'], { options: ['--mocks', file] });
@@ -571,8 +582,9 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const [plain, { calls, ...run }] = await Promise.all([alone(args), under(args)]);
       assert.deepEqual(run, plain);
       const last = (name) => calls.filter((call) => pathOf(call) === `/${name}`).pop();
-      // HttpURLConnection doesn't mind that some is missing, so the app isn't told either.
-      for (const name of ['more', 'cut']) assert.deepEqual([last(name).status, last(name).resBody, last(name).error], [200, 'ok', undefined], name);
+      // Up to Java 26 the app isn't told that some of it is missing.
+      const isTold = /^cut IOException: Premature EOF/m.test(plain.stdout);
+      for (const name of ['more', 'cut']) assert.deepEqual([last(name).status, last(name).resBody, last(name).error], [200, 'ok', name === 'cut' && isTold ? 'IOException: Premature EOF' : undefined], name);
       for (const name of ['chunks', 'silent']) assert.ok(last(name).error || last(name).cancelled, name);
     } finally {
       server.close();

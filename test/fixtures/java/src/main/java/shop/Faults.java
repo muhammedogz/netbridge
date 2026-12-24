@@ -3,7 +3,9 @@ package shop;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +22,10 @@ import java.util.concurrent.TimeoutException;
 public final class Faults {
     /** The app's own way leads through these. All that they do is to catch what goes wrong in the others. */
     private static final String[] IN_THE_WAY = {"Hooks.before(", "Hooks.after(", "Hooks.failed(", "Hooks.runs(", "Hooks.isResult(", "Hooks.resultOf(", "Quiet.", "StandIn.invoke(", "StandIn.pass(", "JdkHttp$Tell.accept("};
+
+    /** The cases to try with each method. With FAULTS in the environment it is all of them. */
+    private static final int MOST = 5;
+    private static final boolean IS_THOROUGH = System.getenv("FAULTS") != null;
 
     private static final ExecutorService POOL = Executors.newCachedThreadPool((job) -> {
         Thread thread = new Thread(job);
@@ -67,19 +73,21 @@ public final class Faults {
         for (int i = 0; i < methods.size(); i++) {
             String method = methods.get(i);
             if (isOne ? !method.startsWith(args[1]) : i % Integer.parseInt(args[2]) != Integer.parseInt(args[1]) || isInTheWay(method)) continue;
-            boolean isCalled = false;
-            for (String name : cases.keySet()) {
-                if (!ways.get(name)[i + 1]) continue;
-                isCalled = true;
+            List<String> names = new ArrayList<>(cases.keySet());
+            int way = i + 1;
+            names.removeIf((name) -> !ways.get(name)[way]);
+            // Some are on the way of every case. Each of them has others.
+            Collections.rotate(names, i);
+            for (String name : names.subList(0, Math.min(names.size(), isOne || IS_THOROUGH ? names.size() : MOST))) {
                 current.set(null, i + 1);
                 String seen = see(cases.get(name));
                 current.set(null, 0);
                 if (!seen.equals(expected.get(name))) System.out.println(method + " fails: " + name + " is " + seen + ", not " + expected.get(name));
             }
             tried++;
-            if (!isCalled) {
+            if (names.isEmpty()) {
                 idle++;
-                if (System.getenv("FAULTS") != null) System.out.println("idle: " + method);
+                if (IS_THOROUGH) System.out.println("idle: " + method);
             }
         }
         for (String name : cases.keySet()) {

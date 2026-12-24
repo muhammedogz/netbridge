@@ -1,6 +1,7 @@
 package netbridge;
 
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.AccessibleObject;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,10 +23,14 @@ public final class Agent {
     private Agent() {
     }
 
-    /** Have the module of a class let the agent use what is in the same package. */
-    static void open(Class<?> type) {
+    /** Have a member of `type` be open to the agent, also if the class is in a module that isn't. */
+    static void open(AccessibleObject member, Class<?> type) {
+        if (System.getProperty("java.specification.version", "").startsWith("1.")) {
+            member.setAccessible(true);
+            return;
+        }
         try {
-            Class.forName("netbridge.Modules").getDeclaredMethod("open", Instrumentation.class, Class.class).invoke(null, instrumentation, type);
+            Class.forName("netbridge.Modules").getDeclaredMethod("open", Instrumentation.class, AccessibleObject.class, Class.class).invoke(null, instrumentation, member, type);
         } catch (ReflectiveOperationException error) {
             Quiet.trouble(error);
         }

@@ -134,13 +134,7 @@ final class Its {
 
     /** Public methods of classes that aren't are closed too. */
     static <T extends AccessibleObject & Member> void open(T member) {
-        try {
-            member.setAccessible(true);
-        } catch (RuntimeException closed) {
-            // It is in a module.
-            Agent.open(member.getDeclaringClass());
-            member.setAccessible(true);
-        }
+        Agent.open(member, member.getDeclaringClass());
     }
 
     static Object get(Object of, String name) throws Exception {

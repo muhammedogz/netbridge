@@ -22,6 +22,7 @@ const { flutterCommand } = require('../dist/flutter.js');
 const windows = process.platform === 'win32';
 const given = process.env.NETBRIDGE_TEST_DART;
 const frog = process.env.NETBRIDGE_TEST_DART_FROG;
+const flutter = process.env.NETBRIDGE_TEST_FLUTTER;
 
 function findDart() {
   // On Windows the one of Flutter is a .bat, which spawn() can't start.
@@ -161,6 +162,7 @@ describe('an app on Dart', { skip: !dart && !given && 'not installed', concurren
     const command = [dart, 'run', 'cases.dart'];
     const [without, run] = await Promise.all([alone(command), under(command)]);
     assert.deepEqual(seen(run), seen(without));
+    assert.equal(run.ended, 'exit code 0', run.stderr);
     const JSON_ = 'GET /json > 200 {"route":"json","ok":true}';
     const GZIP = 'GET /gzip > 200 {"route":"gzip","compressed":true}';
     const calls = run.calls.sort((a, b) => a.ts - b.ts);
@@ -198,6 +200,7 @@ describe('an app on Dart', { skip: !dart && !given && 'not installed', concurren
     const command = [dart, 'run', 'clients.dart'];
     const [without, run] = await Promise.all([alone(command), under(command)]);
     assert.deepEqual(seen(run), seen(without));
+    assert.equal(run.ended, 'exit code 0', run.stderr);
     const lines = ['http.post', 'client.send', 'http.get', "dio.post<Object?>('/echo'", "'/gzip'", "'/nowhere'"].map((text) => `clients.dart:${lineOf('clients.dart', text)}`);
     assert.deepEqual(run.calls.sort((a, b) => a.ts - b.ts).map(({ stack }) => stack[0] && `${stack[0].file}:${stack[0].line}`), lines);
   });
@@ -213,7 +216,7 @@ describe('an app on Dart', { skip: !dart && !given && 'not installed', concurren
   });
 
   it('goes on when netbridge is killed', { skip: windows && 'the app ends with it there' }, async () => {
-    const child = spawn(process.execPath, [CLI, '--port', '0', '--', dart, 'ends.dart', 'wait'], { cwd: dir, env: { ...process.env, ...envOf() }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(process.execPath, [CLI, '--port', '0', '--', dart, 'ends.dart', 'wait'], { cwd: dir, env: { ...process.env, ...envOf(), TMPDIR: dir }, stdio: ['ignore', 'pipe', 'ignore'] });
     let printed = '';
     child.stdout.setEncoding('utf8').on('data', (text) => (printed += text));
     await waitFor(() => printed.includes('waiting'), { timeoutMs: 40_000, label: 'the app' });
@@ -296,7 +299,7 @@ Future<void> main() async {
   for (final path in ['/json', '/gzip', '/echo', '/moved', '/terse']) {
     final watch = Stopwatch()..start();
     try {
-      final request = await client.postUrl(Uri.parse('\${Platform.environment['ORIGIN']}\$path'));
+      final request = await client.postUrl(Uri.parse('\${Platform.environment["ORIGIN"]}$path'));
       request.headers.set('origin', 'http://shop.test');
       request.write('x');
       final response = await request.close();
@@ -425,6 +428,44 @@ Future<void> main() async {
       file: path.join('routes', 'orders.dart'),
       edit: (file) => fs.writeFileSync(file, `// moved\n${fs.readFileSync(file, 'utf8').replace('second.data}', 'second.data} again')}`),
     });
+  });
+
+  // On the device that Flutter has for tests, which needs no phone and no emulator.
+  it('works with Flutter', { skip: !flutter && 'NETBRIDGE_TEST_FLUTTER is not set' }, async () => {
+    const cwd = path.join(dir, 'flutter');
+    assert.equal(spawnSync(flutter, ['pub', 'get'], { cwd }).status, 0);
+    const tool = path.join(dir, 'flutter.pid');
+    const nb = await runCli({ command: [flutter, 'run', '-d', 'flutter-tester', '--pid-file', tool, `--dart-define=ORIGIN=${origin.url}`], cwd, env: envOf({ FLUTTER_SUPPRESS_ANALYTICS: 'true' }) });
+    try {
+      const main = path.join(cwd, 'lib', 'main.dart');
+      const check = async (label) => {
+        // The first two are the ones that main() makes, before anyone has asked for them.
+        const calls = (await nb.waitForRequests((all) => all.filter(settled).length >= 2, label)).sort((a, b) => a.ts - b.ts);
+        const lines = fs.readFileSync(main, 'utf8').split('\n');
+        for (const [i, text] of ['http.get', '/slow-ish'].entries()) {
+          assert.deepEqual([calls[i].stack[0].file, calls[i].stack[0].line], ['lib/main.dart', lines.findIndex((line) => line.includes(text)) + 1]);
+        }
+      };
+      await waitFor(() => /SAW 200 .* ok/.test(nb.output), { timeoutMs: 90_000, label: 'the app' });
+      await check('the first calls');
+      const rule = { url: '/json', response: { status: 418, headers: { 'x-mock': 'yes' }, body: 'mocked' } };
+      await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(rule) });
+      await waitFor(() => /SAW 418 mocked ok/.test(nb.output), { label: 'the mocked answer' });
+      fs.writeFileSync(main, `// moved\n${fs.readFileSync(main, 'utf8')}`);
+      const pid = Number(fs.readFileSync(tool, 'utf8'));
+      process.kill(pid, 'SIGUSR2'); // a hot restart
+      await waitFor(() => /Restarted application/.test(nb.output), { timeoutMs: 60_000, label: 'the restart' });
+      await fetch(`${nb.base}/api/clear`, { method: 'POST' });
+      // One of the two may have been cleared while it was open.
+      await sleep(2500);
+      const list = await nb.waitForRequests((all) => all.some(({ url, state }) => url.endsWith('/json') && state === 'done'), 'calls after the restart');
+      const at = fs.readFileSync(main, 'utf8').split('\n').findIndex((line) => line.includes('http.get')) + 1;
+      assert.equal(list.find(({ url }) => url.endsWith('/json')).stack[0].line, at);
+      nb.child.kill('SIGINT');
+      await nb.exited;
+    } finally {
+      await nb.stop();
+    }
   });
 
   it('leaves no files behind', async () => {

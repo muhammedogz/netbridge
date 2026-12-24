@@ -13,7 +13,7 @@ Future<void> main() async {
   final request = http.StreamedRequest('POST', Uri.parse('$origin/echo'));
   final sent = client.send(request);
   request.sink.add([111, 110, 101]);
-  await request.sink.close();
+  request.sink.close();
   print('stream ${await (await sent).stream.bytesToString()}');
   client.close();
   try {

@@ -1,0 +1,9 @@
+name: phone
+publish_to: none
+environment:
+  sdk: ^3.5.0
+dependencies:
+  dio: any
+  flutter:
+    sdk: flutter
+  http: any

@@ -28,17 +28,30 @@ class Watch
       io.instance_variable_get(:@_netbridge_watch).add(exchange)
     end
 
-    # The error for a request that a rule has fail, the way Ruby has it when nobody listens there.
-    def refused(rule)
-      sleep(Mocks.delay(rule))
+    # The client was stopped halfway, and has no more use for `io`. A timeout can
+    # strike between two reads, and not all clients close the connection then.
+    def give_up(io)
+      io.instance_variable_get(:@_netbridge_watch).give_up if io.instance_variable_defined?(:@_netbridge_watch)
+    end
+
+    # The error for a request that a rule has fail, the way Ruby has it when
+    # nobody listens there. A block waits in a way of its own.
+    def refused(rule, &pause)
+      wait(Mocks.delay(rule), &pause)
       Errno::ECONNREFUSED.new(rule['fail'])
     end
 
     # Wait as long as a rule wants to. Returns false if the app doesn't wait any longer than `limit`.
-    def hold_back(rule, limit = nil)
+    def hold_back(rule, limit = nil, &pause)
       delay = Mocks.delay(rule)
-      sleep(limit ? [delay, limit].min : delay)
+      wait(limit ? [delay, limit].min : delay, &pause)
       limit.nil? || delay <= limit
+    end
+
+    private
+
+    def wait(seconds)
+      block_given? ? yield(seconds) : sleep(seconds)
     end
   end
 
@@ -62,18 +75,17 @@ class Watch
   def read(io)
     exchange = @exchanges.find { |one| !one.over? }
     return yield unless exchange
+    # A timeout that strikes while the agent is at work comes out of it, so only the end is the end.
     came = false
     data = yield
-    came = true
     if !data.is_a?(String)
       # The client says what is wrong, or closes the connection.
       exchange.waiting? ? @end = 'EOFError: end of file reached' : exchange.cut_off(nil)
     elsif exchange.received(data) == :too_early
-      came = false
       @client.hold_back(io, exchange.rule)
-      came = true
       exchange.go_on
     end
+    came = true
     data
   ensure
     if exchange && !came
@@ -103,6 +115,10 @@ class Watch
     yield
   ensure
     @exchanges.each { |one| one.dropped(error) unless one.over? }
+  end
+
+  def give_up
+    @exchanges.each { |one| one.failed(AGENT.reason) }
   end
 
   private

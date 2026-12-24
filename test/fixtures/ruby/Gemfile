@@ -9,6 +9,7 @@ gem 'grpc', *('~> 1.62.0' if RUBY_VERSION < '3.0'), *('~> 1.84.0' if Gem.win_pla
 gem 'http'
 gem 'httparty'
 gem 'httpclient'
+gem 'httpx'
 gem 'net-http-persistent'
 gem 'puma'
 gem 'rackup'
@@ -22,6 +23,7 @@ if Gem.win_platform?
   gem 'ffi'
   gem 'tzinfo-data'
 else
+  gem 'async-http'
   gem 'falcon' if RUBY_VERSION >= '3.3'
   # It crashes on Ruby 4.0.
   gem 'unicorn' if RUBY_VERSION < '4.0'

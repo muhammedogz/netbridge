@@ -87,10 +87,12 @@ export async function startOrigin() {
     } else if (route === '/slow') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       res.flushHeaders();
+      // For one who gives up before it is over there can be more, as a busy machine can stop a process for a while.
+      const times = Number(new URL(req.url, 'http://x').searchParams.get('times')) || 10;
       let i = 0;
       const t = setInterval(() => {
         res.write('x');
-        if (++i === 10) {
+        if (++i === times) {
           clearInterval(t);
           res.end();
         }

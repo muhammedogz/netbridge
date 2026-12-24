@@ -10,9 +10,9 @@ module OnExcon
   class << self
     def patch(_)
       return unless defined?(::Excon::Connection) && defined?(::Excon::Socket)
-      return unless Patch.possible?(::Excon::Connection, :request_call, :socket, :sockets, :reset)
+      return unless Patch.possible?(::Excon::Connection, :request, :requests, :request_call, :socket, :sockets, :reset)
       return unless Patch.possible?(::Excon::Socket, :read, :readline, :write, :data)
-      Patch.keep(::Excon::Connection, :request_call, :socket)
+      Patch.keep(::Excon::Connection, :request, :requests, :request_call, :socket)
       patch_connection(::Excon::Connection)
     end
 
@@ -51,6 +51,15 @@ module OnExcon
 
     def patch_connection(connection)
       connection.class_eval do
+        def request(*args, &block)
+          _netbridge_to_the_end { _netbridge_request(*args, &block) }
+        end
+
+        # One after the other, before the first response.
+        def requests(*args)
+          _netbridge_to_the_end { _netbridge_requests(*args) }
+        end
+
         def request_call(datum)
           exchange = AGENT.quiet { OnExcon.exchange_for(datum) }
           return _netbridge_request_call(datum) unless exchange
@@ -79,6 +88,17 @@ module OnExcon
           socket
         end
         private :socket
+
+        private
+
+        def _netbridge_to_the_end
+          done = false
+          result = yield
+          done = true
+          result
+        ensure
+          AGENT.quiet { sockets[@socket_key]&.then { |socket| Watch.give_up(socket) } } unless done
+        end
       end
     end
   end

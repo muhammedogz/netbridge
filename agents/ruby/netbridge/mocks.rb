@@ -36,12 +36,21 @@ module Mocks
       end
     end
 
-    # The header block that asks the collector for the answer a rule has.
-    def head(rule, method, headers)
+    # Where the collector has the answer of a rule.
+    def path(rule)
+      "/__mock/#{escape(rule['id'])}"
+    end
+
+    # The headers of a request for it.
+    def headers(headers)
       own = [['host', "127.0.0.1:#{Link::PORT}"], ['connection', 'close'], ['x-netbridge-token', Link::TOKEN]]
-      others = headers.reject { |name, _| NOT_FOR_MOCKS.include?(name.downcase) }
-      lines = (own + others).map { |name, value| "#{name}: #{value}\r\n".b }
-      "#{method} /__mock/#{escape(rule['id'])} HTTP/1.1\r\n#{lines.join}\r\n".b
+      own + headers.reject { |name, _| NOT_FOR_MOCKS.include?(name.downcase) }
+    end
+
+    # The header block of such a request.
+    def head(rule, method, headers)
+      lines = headers(headers).map { |name, value| "#{name}: #{value}\r\n".b }
+      "#{method} #{path(rule)} HTTP/1.1\r\n#{lines.join}\r\n".b
     end
 
     private

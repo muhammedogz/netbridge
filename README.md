@@ -19,7 +19,7 @@ npx netbridge -- next dev
 
 Open the URL. Every call your server makes appears there as it happens, with its headers, bodies, status and timing. netbridge decompresses responses and formats JSON. Each call sits under the page render or API route that made it and names the line of your code it came from. Calls that Next.js answers from its cache are in the list too.
 
-netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node or on [Bun or Deno](#bun-and-deno). On [Python](#python) netbridge captures requests, httpx, aiohttp, urllib and grpcio, and on [Ruby](#ruby) the grpc gem and `Net::HTTP`, with all the gems that are built on them.
+netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API (response bodies need undici 7 or later). Calls over [HTTP/2 and gRPC](#http2-and-grpc) are in the list too. Your app can run on Node or on [Bun or Deno](#bun-and-deno). On [Python](#python) netbridge captures requests, httpx, aiohttp, urllib and grpcio, and on [Ruby](#ruby) `Net::HTTP`, excon, httpx, http.rb, httpclient, async-http and the grpc gem, with all the gems that are built on them.
 
 ## Quick start
 
@@ -205,7 +205,7 @@ netbridge --keep-open -- ruby import.rb
 
 This works from Ruby 2.7 on, and you don't add a gem to your app. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
 
-netbridge captures every call that goes through `Net::HTTP`. open-uri, Faraday, HTTParty, rest-client and net-http-persistent all use it, and so do the gems of AWS, Stripe, OpenAI and Anthropic. excon, httpclient and http.rb have connections of their own, and netbridge captures those too. It also captures the calls of the grpc gem from version 1.28 on, which gruf and the Google Cloud clients are built on. See [HTTP/2 and gRPC](#http2-and-grpc).
+netbridge captures every call that goes through `Net::HTTP`. open-uri, Faraday, HTTParty, rest-client and net-http-persistent all use it, and so do the gems of AWS, Stripe, OpenAI and Anthropic. excon, httpclient and http.rb have connections of their own, and netbridge captures those too. The same goes for httpx from version 1.4 on and async-http from 0.56 on, over HTTP/2 as well. It also captures the calls of the grpc gem from version 1.28 on, which gruf and the Google Cloud clients are built on. See [HTTP/2 and gRPC](#http2-and-grpc).
 
 It groups the calls of a server under the request they were made for. Rails, Sinatra and any other Rack app work, under Puma, Unicorn, Pitchfork, Falcon, Thin or WEBrick. The servers of the grpc gem work too. netbridge follows a request into the threads and fibers it starts, and into the thread pools of concurrent-ruby. Active Job uses one of these as long as you haven't set another queue.
 
@@ -215,7 +215,7 @@ A few things don't work, or work differently:
 - foreman gives your app the variables of a `.env` file. If `RUBYOPT` is one of them, set it on the command instead: `RUBYOPT=-W0 netbridge -- foreman start`.
 - If your app has Spring, it runs `bin/rails runner`, `bin/rake` and the like in a process that may have been there before netbridge. Then the list stays empty. Set `DISABLE_SPRING=1` for these.
 - `ruby --disable=rubyopt` keeps netbridge out. JRuby and TruffleRuby run without it.
-- Calls of httpx, Typhoeus, Curb and async-http don't show up yet.
+- Calls of Typhoeus and Curb don't show up yet.
 - Calls that a Sidekiq job makes stand on their own, without the request that asked for it. Under Falcon that also goes for those of an `Async` block, up to Ruby 3.1.
 - `--overlay` doesn't add its bubble to the pages of a Ruby server.
 - Up to Ruby 3.4 a backtrace can have a few more lines, from files named `<internal:netbridge/…>`.

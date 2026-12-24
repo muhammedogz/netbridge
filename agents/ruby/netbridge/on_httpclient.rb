@@ -3,12 +3,17 @@
 # httpclient. The connection is a socket of Ruby, or an object around one.
 module OnHttpclient
   WATCHED = Watch.kind(%i[gets read readpartial], %i[<<])
+  # The exchange that a thread is at.
+  NOW = :netbridge_httpclient
 
   class << self
     def patch(_)
       return unless defined?(::HTTPClient::Session) && Patch.possible?(::HTTPClient::Session, :query, :connect, :close, :closed?)
+      return unless Patch.possible?(::HTTPClient, :do_get_block, :do_get_stream)
       Patch.keep(::HTTPClient::Session, :query, :connect)
+      Patch.keep(::HTTPClient, :do_get_block, :do_get_stream)
       patch_session(::HTTPClient::Session)
+      patch_client(::HTTPClient)
     end
 
     def exchange_for(request)
@@ -44,6 +49,7 @@ module OnHttpclient
         def query(request)
           exchange = AGENT.quiet { OnHttpclient.exchange_for(request) }
           return _netbridge_query(request) unless exchange
+          Thread.current[NOW] = exchange
           exchange.during do
             begin
               close if exchange.diverted? && !closed?
@@ -72,6 +78,34 @@ module OnHttpclient
             _netbridge_connect
           end
           AGENT.quiet { OnHttpclient.follow(@socket, exchange) }
+        end
+      end
+    end
+
+    def patch_client(client)
+      client.class_eval do
+        private
+
+        def do_get_block(*args, &block)
+          _netbridge_to_the_end { _netbridge_do_get_block(*args, &block) }
+        end
+
+        # In a thread of its own.
+        def do_get_stream(*args)
+          _netbridge_to_the_end { _netbridge_do_get_stream(*args) }
+        end
+
+        # A timeout can strike between two reads. The connection stays open then.
+        def _netbridge_to_the_end
+          # The app can send another request in a block that gets the pieces of a response.
+          outer = Thread.current[NOW]
+          done = false
+          result = yield
+          done = true
+          result
+        ensure
+          Thread.current[NOW]&.failed(AGENT.reason) unless done || Thread.current[NOW].equal?(outer)
+          Thread.current[NOW] = outer
         end
       end
     end

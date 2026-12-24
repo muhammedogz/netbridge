@@ -3,9 +3,12 @@
 # The request that the app is handling, wherever in it a call is made. It may be
 # over: work that it has started can go on.
 module Context
+  # Whether new threads and fibers get what the one has that starts them. A gem
+  # that comes with async adds `Fiber[]` to older versions, where threads don't.
+  HANDED_ON = RUBY_VERSION.to_f >= 3.2
+
   class << self
-    if Fiber.respond_to?(:[])
-      # New threads and fibers get what this one has.
+    if HANDED_ON
       def current
         Fiber[:netbridge_request]
       end
@@ -14,8 +17,8 @@ module Context
         Fiber[:netbridge_request] = request
       end
     else
-      # Up to Ruby 3.1 they don't. A thread gets it from the part for tasks, and
-      # a fiber sees that of its thread. That has none if each fiber handles a request of its own.
+      # A thread gets it from the part for tasks, and a fiber sees that of its
+      # thread. That has none if each fiber handles a request of its own.
       def current
         thread = Thread.current
         thread[:netbridge_request] || thread.thread_variable_get(:netbridge_request)

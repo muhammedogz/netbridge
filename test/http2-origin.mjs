@@ -27,9 +27,9 @@ export async function startHttp2Origin() {
       stream.end('with trailers');
     },
     '/empty': (stream) => stream.respond({ ':status': 204 }, { endStream: true }),
-    '/drip': (stream) => {
+    '/drip': (stream, headers) => {
       stream.respond({ ':status': 200, 'content-type': 'text/plain' });
-      let left = 4;
+      let left = headers[':path'].includes('forever') ? Infinity : 4;
       const timer = setInterval(() => {
         if (stream.destroyed || stream.closed) clearInterval(timer);
         else if (left-- > 0) stream.write('drop ');

@@ -8,10 +8,13 @@ module OnHttpRb
   class << self
     def patch(_)
       return unless defined?(::HTTP::Connection) && defined?(::HTTP::Timeout::Null) && defined?(::HTTP::Request)
-      return unless Patch.possible?(::HTTP::Connection, :initialize, :send_request, :read_headers!, :failed_proxy_connect?)
+      return unless Patch.possible?(::HTTP::Connection, :initialize, :send_request, :read_headers!, :readpartial, :failed_proxy_connect?)
       return unless Patch.possible?(::HTTP::Timeout::Null, :readpartial, :write, :<<, :close)
-      Patch.keep(::HTTP::Connection, :initialize, :send_request, :read_headers!)
+      return unless defined?(::HTTP::Client) && Patch.possible?(::HTTP::Client, :perform)
+      Patch.keep(::HTTP::Connection, :initialize, :send_request, :read_headers!, :readpartial)
+      Patch.keep(::HTTP::Client, :perform)
       patch_connection(::HTTP::Connection)
+      patch_client(::HTTP::Client)
     end
 
     def exchange_for(request)
@@ -54,6 +57,20 @@ module OnHttpRb
       "#{uri.scheme}://#{host}#{port}#{target}"
     end
 
+    def patch_client(client)
+      client.class_eval do
+        def perform(*args)
+          done = false
+          response = _netbridge_perform(*args)
+          done = true
+          response
+        ensure
+          # A timeout can strike in between, and the connection stays open then.
+          @connection&.instance_variable_get(:@_netbridge_exchange)&.failed(AGENT.reason) unless done
+        end
+      end
+    end
+
     def patch_connection(connection)
       connection.class_eval do
         # The first request comes with the connection, and is sent right after.
@@ -92,6 +109,12 @@ module OnHttpRb
         def read_headers!
           return _netbridge_read_headers! unless @_netbridge_exchange
           @_netbridge_exchange.during { _netbridge_read_headers! }
+        end
+
+        # Of the body.
+        def readpartial(*args)
+          return _netbridge_readpartial(*args) unless @_netbridge_exchange
+          @_netbridge_exchange.during { _netbridge_readpartial(*args) }
         end
 
         private

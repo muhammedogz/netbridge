@@ -16,6 +16,7 @@ require 'tmpdir'
 
 ORIGIN = URI(ENV.fetch('ORIGIN'))
 HOST = "#{ORIGIN.host}:#{ORIGIN.port}"
+ORIGIN2 = URI(ENV.fetch('ORIGIN2', 'http://127.0.0.1:9')) # one that speaks HTTP/2
 NOBODY = URI('http://127.0.0.1:9/') # no server is there
 CASES = {}
 
@@ -114,11 +115,11 @@ a_case def given_up(url)
 end
 
 a_case def too_slow(url)
-  session(read_timeout: 0.03) { |http| http.post(url['/slow'].request_uri, '') }
+  session(read_timeout: 0.03) { |http| http.post(url['/slow?times=100'].request_uri, '') }
 end
 
 a_case def out_of_time(url)
-  Timeout.timeout(0.05) { Net::HTTP.post(url['/slow'], '') }
+  Timeout.timeout(0.05) { Net::HTTP.post(url['/slow?times=100'], '') }
 end
 
 a_case def no_such_file(_)
@@ -180,8 +181,8 @@ a_case 'excon', def excon_fails(url)
   [
     error_of { Excon.get(url['/boom'].to_s) },
     error_of { Excon.get(url['/boom'].to_s, idempotent: true, retry_limit: 2) },
-    error_of { Excon.get(url['/slow'].to_s, timeout: 0.05) },
-    error_of { Timeout.timeout(0.05) { Excon.post(url['/slow'].to_s) } },
+    error_of { Excon.get(url['/slow?times=100'].to_s, timeout: 0.05) },
+    error_of { Timeout.timeout(0.05) { Excon.post(url['/slow?times=100'].to_s) } },
     error_of { Excon.get(url['/nowhere'].to_s, expects: 200) }[0],
     error_of { Excon.get(url['/big?kb=2000'].to_s, response_block: ->(*) { raise 'a bug of the app' }) },
   ]
@@ -228,9 +229,9 @@ end
 a_case 'http', def http_rb_fails(url)
   [
     error_of { HTTP.get(url['/boom']) },
-    error_of { HTTP.timeout(connect: 5, read: 0.03).post(url['/slow']).to_s },
-    error_of { HTTP.timeout(0.2).get(url['/slow']).to_s }[0],
-    error_of { Timeout.timeout(0.05) { HTTP.post(url['/slow']).to_s } },
+    error_of { HTTP.timeout(connect: 5, read: 0.03).post(url['/slow?times=100']).to_s },
+    error_of { HTTP.timeout(0.2).get(url['/slow?times=100']).to_s }[0],
+    error_of { Timeout.timeout(0.05) { HTTP.post(url['/slow?times=100']).to_s } },
     HTTP::Client.new.then { |http| [http.get(url['/big?kb=2000']).body.readpartial[0], http.close] },
   ]
 end
@@ -261,8 +262,8 @@ a_case 'httpclient', def httpclient_fails(url)
   test = HTTPClient.new.tap { |client| client.test_loopback_http_response << "HTTP/1.0 200 OK\r\n\r\nmade up" }
   [
     error_of { HTTPClient.post(url['/boom']) }[0],
-    error_of { hasty.post(url['/slow']) },
-    error_of { Timeout.timeout(0.05) { HTTPClient.post(url['/slow']) } },
+    error_of { hasty.post(url['/slow?times=100']) },
+    error_of { Timeout.timeout(0.05) { HTTPClient.post(url['/slow?times=100']) } },
     error_of { HTTPClient.get_content(url['/big?kb=2000']) { raise 'a bug of the app' } },
     test.get(url['/json']).body,
   ]
@@ -270,6 +271,107 @@ end
 
 a_case 'httpclient', def httpclient_refused(_)
   HTTPClient.get(NOBODY, case: 'httpclient_refused')
+end
+
+# ---------------------------------------------------------------------------
+# Clients that can do HTTP/2 as well
+# ---------------------------------------------------------------------------
+
+def over_http2(url)
+  url.dup.tap { |one| one.port = ORIGIN2.port }
+end
+
+a_case 'httpx', def httpx(url)
+  bodies = [{ json: { a: 'ü' } }, { form: { a: 'ü' } }, { headers: { 'transfer-encoding' => 'chunked' }, body: ['from ', 'a stream'] }]
+  size = 0
+  [
+    HTTPX.get(url['/json'], params: { a: 'ü' }).then { |response| [response.status, response.version, response.to_s] },
+    HTTPX.request(bodies.map { |body| ['POST', url['/echo'], body] }).map(&:to_s),
+    HTTPX.head(url['/json']).then { |response| [response.status, response.to_s] },
+    HTTPX.wrap { |http| 2.times.map { http.get(url['/gzip']).to_s } },
+    HTTPX.plugin(:stream).get(url['/big?kb=100'], stream: true).each { |piece| size += piece.bytesize }.status,
+    size,
+  ]
+end
+
+a_case 'httpx', def httpx_fails(url)
+  seen = ->(response) { [response.error.class, response.error.message] }
+  [
+    seen[HTTPX.get(url['/boom'])],
+    seen[HTTPX.plugin(:retries).get(url['/boom'], max_retries: 1)],
+    seen[HTTPX.with(timeout: { read_timeout: 0.05 }).post(url['/slow?times=100'])],
+    error_of { Timeout.timeout(0.05) { HTTPX.post(url['/slow?times=100']) } },
+    error_of { HTTPX.get(url['/nowhere']).raise_for_status }[0],
+    error_of { HTTPX.plugin(:stream).get(url['/big?kb=2000'], stream: true).each { raise 'a bug of the app' } },
+  ]
+end
+
+a_case 'httpx', def httpx_refused(_)
+  HTTPX.get("#{NOBODY}?case=httpx_refused").then { |response| [response.error.class, response.error.message] }
+end
+
+a_case 'httpx', def httpx_http2(url)
+  json, echo, gzip, refused, half, slow = %w[/json /echo /gzip /refused /half /drip?forever].map { |path| over_http2(url[path]) }
+  HTTPX.with(fallback_protocol: 'h2').wrap do |http|
+    [
+      http.get(json, gzip).map { |response| [response.status, response.version, response.to_s] },
+      http.post(echo, headers: { 'x-id' => '7' }, body: %w[a b].each).to_s,
+      [refused, half].map { |one| http.post(one).then { |response| [response.error.class, response.error.message] } },
+      http.with(timeout: { read_timeout: 0.05 }).get(slow).then { |response| response.error.class },
+    ]
+  end
+end
+
+def with_async_http(origin, **options)
+  Async { Async::HTTP::Client.open(Async::HTTP::Endpoint.parse(origin.to_s, **options)) { |client| yield client } }.wait
+end
+
+a_case 'async/http', def async_http(url)
+  size = 0
+  with_async_http(ORIGIN) do |client|
+    stream = Class.new(Protocol::HTTP::Body::Readable) { define_method(:read) { (@left ||= ['from ', 'a stream']).shift } }
+    json, gzip, echo, big = %w[/json /gzip /echo /big?kb=100].map { |path| url[path].request_uri }
+    [
+      client.get(json, { 'x-mine' => 'yes' }).then { |response| [response.status, response.version, response.headers['content-type'], response.read] },
+      client.post(echo, {}, ['a ', 'body']).read,
+      client.post(echo, {}, stream.new).read,
+      client.head(json).then { |response| [response.status, response.read] },
+      Array.new(2) { Async { client.get(gzip).finish.join } }.map(&:wait),
+      client.get(big).each { |piece| size += piece.bytesize },
+      size,
+    ]
+  end
+end
+
+a_case 'async/http', def async_http_fails(url)
+  boom, slow, nowhere, big = %w[/boom /slow?times=100 /nowhere /big?kb=2000].map { |path| url[path].request_uri }
+  with_async_http(ORIGIN) do |client|
+    [
+      error_of { client.get(boom).read },
+      error_of { client.post(boom, {}, ['sent']).read },
+      error_of { Async::Task.current.with_timeout(0.05) { client.get(slow).read } },
+      client.get(nowhere).then { |response| [response.status, response.read] },
+      error_of { client.get(big).each { raise 'a bug of the app' } },
+      client.get(big).then { |response| [response.body.read[0], response.close] },
+    ]
+  end
+end
+
+a_case 'async/http', def async_http_refused(_)
+  with_async_http(NOBODY) { |client| error_of { client.get('/?case=async_http_refused') } }
+end
+
+a_case 'async/http', def async_http_http2(url)
+  json, echo, trailers, refused, half = %w[/json /echo /trailers /refused /half].map { |path| url[path].request_uri }
+  with_async_http(ORIGIN2, protocol: Async::HTTP::Protocol::HTTP2) do |client|
+    [
+      Array.new(2) { Async { client.get(json).then { |response| [response.status, response.version, response.read] } } }.map(&:wait),
+      client.post(echo, { 'x-id' => '7' }, %w[a b]).read,
+      client.get(trailers).then { |response| [response.read, response.headers['x-sum']] },
+      error_of { client.post(refused).read },
+      error_of { client.post(half).read },
+    ]
+  end
 end
 
 # ---------------------------------------------------------------------------
@@ -428,7 +530,7 @@ if HAS_GRPC
       case request.id
       when 'none' then raise GRPC::NotFound.new('no such product: ü', { 'x-reason' => 'unknown' })
       when 'oops' then raise 'a bug of the server'
-      when 'late' then sleep([call.deadline.to_time - Time.now, 0].max + 0.1) # which goes on if the clock is set
+      when 'late' then sleep(0.5) # longer than the client waits
       end
       call.output_metadata['x-took'] = '3ms'
       call.send_initial_metadata('x-server' => 'one', 'x-bin' => "\x00\xff".b)
@@ -539,6 +641,7 @@ end
 def error_of
   yield
 rescue StandardError, LoadError => error
+  $last_error = error
   [error.class.name, error.message]
 end
 

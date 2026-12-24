@@ -13,6 +13,7 @@ public final class Agent {
     /** Programs that build an app, or start it in a process of its own. What those download isn't the app's. */
     private static final String[] TOOLS = {
         "org.gradle.wrapper.", "org.gradle.launcher.", "org.gradle.internal.daemon.", "org.jetbrains.kotlin.", "org.apache.maven.wrapper.", "scala.tools.", "sbt.", "xsbt.", "jdk.", "com.sun.tools.", "sun.tools.",
+        "com.oracle.svm.",
     };
 
     /** Set while the agent itself uses what it has hooks in. */
@@ -62,6 +63,19 @@ public final class Agent {
             if (weaver.knows(type.getName()) && instrumentation.isModifiableClass(type)) loaded.add(type);
         }
         if (!loaded.isEmpty()) instrumentation.retransformClasses(loaded.toArray(new Class<?>[0]));
+    }
+
+    /** Maven runs some apps in its own process, and gets libraries in there too. */
+    private static final boolean IS_MAVEN = System.getProperty("sun.java.command", "").startsWith("org.codehaus.plexus.classworlds.launcher.");
+
+    /** Whether a call that this thread makes is for the build. */
+    static boolean isForBuild() {
+        if (!IS_MAVEN) return false;
+        for (Frames.Frame frame : Frames.now()) {
+            String type = frame.type.getName();
+            if (type.startsWith("org.eclipse.aether.") || type.startsWith("org.apache.maven.wagon.")) return true;
+        }
+        return false;
     }
 
     private static boolean isTool() {

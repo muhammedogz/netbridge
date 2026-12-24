@@ -73,7 +73,7 @@ final class Apache {
     }
 
     private static boolean isOwn(String url) {
-        return url.startsWith("http://127.0.0.1:" + Link.PORT + "/") || url.startsWith("http://localhost:" + Link.PORT + "/");
+        return url.startsWith("http://127.0.0.1:" + Link.PORT + "/") || url.startsWith("http://localhost:" + Link.PORT + "/") || Agent.isForBuild();
     }
 
     private static Call start(Object request, String url, boolean isFive, Rule rule) throws Exception {

@@ -84,9 +84,9 @@ final class Link {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
-    /** Whether that is netbridge itself. An app may read the list of its calls, or change the mock rules. */
+    /** Whether a call to there isn't one to show. To netbridge itself an app may talk to read the list of its calls, or to change the mock rules. */
     static boolean isOwn(String host, int port) {
-        return port == PORT && ("127.0.0.1".equals(host) || "localhost".equals(host));
+        return port == PORT && ("127.0.0.1".equals(host) || "localhost".equals(host)) || Agent.isForBuild();
     }
 
     /** The app is about to make calls. Connect while it goes on. */

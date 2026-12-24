@@ -546,6 +546,12 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     }
   });
 
+  it('is captured without what Maven and Gradle do to build it', async () => {
+    const [maven, gradle] = await Promise.all(['org.codehaus.plexus.classworlds.launcher.Launcher', 'org.gradle.wrapper.GradleWrapperMain'].map((main) => under([], { command: [java, ...apps.javax, main] })));
+    assert.deepEqual([maven, gradle].map(({ stderr, ended }) => [stderr, ended]), Array(2).fill(['', 'exit code 0']));
+    assert.deepEqual([maven, gradle].map(({ calls }) => calls.map(queryOf)), [['by=app'], []]);
+  });
+
   for (const name of ["it's my folder", 'Bücher']) {
     it(`is captured by a netbridge in a folder that is called ${name}`, async () => {
       const home = path.join(dir, name);

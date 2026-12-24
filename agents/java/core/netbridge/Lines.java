@@ -115,6 +115,11 @@ final class Lines {
         return false;
     }
 
+    /** Made by protoc, as `ShopGrpc$ShopBlockingStub`. */
+    private static boolean isStub(String type) {
+        return (type.contains("Grpc$") || type.contains("GrpcKt$")) && (type.endsWith("Stub") || type.endsWith("$MethodHandlers"));
+    }
+
     /** The app's lines on the way to here, the innermost first. Without any, the library that makes the call. */
     static List<Message> ofApp() {
         List<Message> own = new ArrayList<Message>();
@@ -125,7 +130,7 @@ final class Lines {
             if (origin.place == null) continue;
             if (origin.isOfApp) {
                 // What a framework has made of a class of the app has no lines.
-                if (frame.line <= 0 || frame.file == null || frame.method.startsWith("access$")) continue;
+                if (frame.line <= 0 || frame.file == null || frame.method.startsWith("access$") || isStub(frame.type.getName())) continue;
                 String file = fileOf(origin, frame.file), here = file + ":" + frame.line;
                 // A lambda, and what called it in that same line.
                 if (here.equals(last)) own.remove(own.size() - 1);

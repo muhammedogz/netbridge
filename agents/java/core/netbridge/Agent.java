@@ -50,6 +50,7 @@ public final class Agent {
         OkHttp.addTo(weaver);
         Apache.addTo(weaver);
         Servers.addTo(weaver);
+        Grpc.addTo(weaver);
         instrumentation.addTransformer(weaver, true);
         List<Class<?>> loaded = new ArrayList<Class<?>>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {

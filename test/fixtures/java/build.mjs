@@ -110,7 +110,7 @@ export async function build({ javac = process.env.JAVA_HOME ? path.join(process.
   const classes = (name) => path.join(bin, name);
   const compile = (name, release, sources, list, ...others) =>
     run(javac, ['--release', String(release), '-Xlint:-options', '-g', '-encoding', 'UTF-8', '-d', classes(name), '-cp', [pathOf(list), ...others.map(classes)].join(path.delimiter), ...sources.flatMap(filesIn)]);
-  const source = (name) => path.join(here, 'src', name);
+  const source = (name) => path.join(here, 'src', name, 'java');
   // The same app for the new names of the packages.
   const jakarta = path.join(bin, 'sources', 'jakarta');
   fs.mkdirSync(jakarta, { recursive: true });

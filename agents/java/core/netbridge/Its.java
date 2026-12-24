@@ -52,6 +52,7 @@ final class Its {
     }
 
     static Object invoke(Method method, Object of, Object... args) throws Exception {
+        if (!method.isAccessible()) open(method);
         try {
             return method.invoke(of, args);
         } catch (InvocationTargetException error) {
@@ -62,12 +63,21 @@ final class Its {
 
     /** An object of a class that a library keeps to itself. */
     static Object create(Class<?> type, Object... args) throws Exception {
+        Constructor<?> constructor = constructor(type, args);
+        if (constructor == null) throw new NoSuchMethodException(type.getName());
+        open(constructor);
+        return constructor.newInstance(args);
+    }
+
+    static boolean canCreate(Class<?> type, Object... args) {
+        return constructor(type, args) != null;
+    }
+
+    private static Constructor<?> constructor(Class<?> type, Object[] args) {
         for (Constructor<?> constructor : type.getDeclaredConstructors()) {
-            if (constructor.getParameterTypes().length != args.length || !takes(constructor.getParameterTypes(), args)) continue;
-            open(constructor);
-            return constructor.newInstance(args);
+            if (constructor.getParameterTypes().length == args.length && takes(constructor.getParameterTypes(), args)) return constructor;
         }
-        throw new NoSuchMethodException(type.getName());
+        return null;
     }
 
     /** Whether it is of the class or interface with that name, in any library. */
@@ -108,7 +118,6 @@ final class Its {
     private static Method[] find(Class<?> type, String name, int count) {
         List<Method> found = pick(type.getMethods(), name, count);
         for (Class<?> one = type; found.isEmpty() && one != null; one = one.getSuperclass()) found = pick(one.getDeclaredMethods(), name, count);
-        for (Method method : found) open(method);
         return found.toArray(new Method[0]);
     }
 

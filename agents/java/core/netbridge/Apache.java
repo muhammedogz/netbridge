@@ -23,6 +23,9 @@ final class Apache {
     /** Whether a request has gone out since the thread has asked for a connection. */
     private static final ThreadLocal<Boolean> IS_CONNECTED = new ThreadLocal<Boolean>();
 
+    /** What 4 calls the server that a request is for. */
+    private static final String HOST = "http.target_host";
+
     private Apache() {
     }
 
@@ -64,6 +67,8 @@ final class Apache {
         // It is a whole url if it goes through a proxy.
         if (path.startsWith("http://") || path.startsWith("https://")) return path;
         String server = host != null ? Its.call(host, "toURI").toString() : Its.call(request, "getScheme") + "://" + Its.call(request, "getAuthority");
+        // 4 has these in it if they were left out.
+        server = server.replaceFirst("^(https://.*):443$", "$1").replaceFirst("^(http://.*):80$", "$1");
         return server + (path.startsWith("/") ? path : "/" + path);
     }
 
@@ -90,7 +95,7 @@ final class Apache {
         }
 
         private String urlIn(Object[] args) throws Exception {
-            return urlOf(requestIn(args), isFive ? null : Its.call(args[0], "getTargetHost"));
+            return urlOf(requestIn(args), isFive ? null : Its.call(args[2], "getAttribute", HOST) != null ? Its.call(args[2], "getAttribute", HOST) : Its.call(args[0], "getTargetHost"));
         }
 
         @Override
@@ -189,7 +194,7 @@ final class Apache {
             if (isFive) {
                 url = urlOf(request, null);
             } else {
-                Object host = Its.call(args[2], "getAttribute", "http.target_host");
+                Object host = Its.call(args[2], "getAttribute", HOST);
                 if (host == null) return null;
                 url = urlOf(request, host);
             }

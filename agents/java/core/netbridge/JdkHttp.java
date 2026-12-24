@@ -14,6 +14,8 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * java.net.http, the client that the JDK has since Java 11. What the app sends can become several requests, one after the
@@ -51,22 +53,29 @@ final class JdkHttp {
     private static final class Sending extends StandIn {
         final List<Message> stack = Lines.ofApp();
         final Call parent = Context.inbound();
-        final Rule rule;
-        /** The request that is under way, and its call. */
+        /** The request that is under way, its call, and the mock rule for it. */
         Object request;
         Call call;
+        Rule rule;
+        /** The answer to it was held back already. */
+        boolean isHeld;
 
-        Sending(Object handler, Rule rule) {
+        Sending(Object handler) {
             super(handler);
-            this.rule = rule;
         }
 
-        Call start(Object request) throws Exception {
+        void start(Object request) throws Exception {
+            String method = (String) Its.call(request, "method"), url = withoutFragment((URI) Its.call(request, "uri"));
+            rule = Rule.of(method, url);
+            // What follows after the handshake of a WebSocket can't come from a rule.
+            if (rule != null && rule.isDiverted() && (Boolean) Its.call(request, "isWebSocket")) rule = null;
             Headers headers = new Headers().add(mapOf(Its.call(request, "headers")));
             Message more = new Message().add("stack", stack);
             if (rule != null) more.add("mocked", rule.id).add("mockAction", rule.action);
             this.request = request;
-            return call = new Call((String) Its.call(request, "method"), withoutFragment((URI) Its.call(request, "uri")), headers, parent, more);
+            isHeld = false;
+            call = new Call(method, url, headers, parent, more);
+            CALLS.put(request, call);
         }
 
         /** Is asked for a BodySubscriber once there are a status and headers. `args` has these. */
@@ -163,17 +172,12 @@ final class JdkHttp {
         Object before(Object self, Object[] args) throws Throwable {
             Object request = args[0];
             if (request == null || args[1] == null) return null;
-            URI uri = (URI) Its.call(request, "uri");
-            if (Link.isOwn(uri.getHost(), uri.getPort())) return null;
-            Rule rule = Rule.of((String) Its.call(request, "method"), withoutFragment(uri));
-            // What follows after the handshake of a WebSocket can't come from a rule.
-            boolean isSocket = Its.has(request, "isWebSocket", 0) && (Boolean) Its.call(request, "isWebSocket");
-            Sending sending = new Sending(args[1], rule != null && rule.isDiverted() && isSocket ? null : rule);
+            if (isToCollector(request)) return null;
+            // The first call waits for them, and it is better if a thread of the app does than one of the client.
+            Link.rules();
+            Sending sending = new Sending(args[1]);
             args[1] = sending.as(Class.forName("java.net.http.HttpResponse$BodyHandler", false, self.getClass().getClassLoader()));
-            if (sending.rule == null || !sending.rule.isDiverted()) return sending;
-            sending.start(request);
-            if (sending.rule.action.equals("fail")) return new Result(refusedBy(sending));
-            return new Result(mocked(self, sending, args));
+            return sending;
         }
 
         @Override
@@ -184,13 +188,12 @@ final class JdkHttp {
 
     private static CompletableFuture<?> refusedBy(Sending sending) throws Exception {
         final Throwable refused = new Hook.Thrown(sending.rule.refused()).getCause();
-        // The app gets the error inside of another one, as it does from a CompletableFuture that depends on others.
-        return watched(sending, held(sending, CompletableFuture.completedFuture(null)).thenApply(new java.util.function.Function<Object, Object>() {
+        return held(sending, CompletableFuture.completedFuture(null)).thenApply(new Function<Object, Object>() {
             @Override
             public Object apply(Object nothing) {
                 throw new CompletionException(refused);
             }
-        }));
+        });
     }
 
     /** If it fails, the call has failed too. Errors after which the client tries once more aren't seen here. */
@@ -229,48 +232,55 @@ final class JdkHttp {
             Sending sending = sendingOf(Its.get(self, "multi"));
             if (sending == null) return null;
             Object request = Its.get(self, "request");
-            boolean isAnswered = sending.call != null && sending.call.isAnswered();
-            if (sending.rule != null && sending.rule.isDiverted()) {
+            if (isToCollector(request)) {
+                // The one for a rule. Its body is that of the call.
                 CALLS.put(request, sending.call);
-                return sending.call;
+                return null;
             }
             // The client starts over with the same request if the server has closed a connection that was used before.
-            if (sending.request == request && !isAnswered) return sending.call;
-            if (isAnswered) sending.call.end();
-            CALLS.put(request, sending.start(request));
-            return sending.call;
+            if (sending.request != request || sending.call.isAnswered()) {
+                if (sending.call != null && sending.call.isAnswered()) sending.call.end();
+                sending.start(request);
+            }
+            if (sending.rule == null || !sending.rule.isDiverted()) return sending.call;
+            return new Result(sending.rule.action.equals("fail") ? refusedBy(sending) : answered(self, sending));
         }
 
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
             if (state == null) return result;
-            final Call call = (Call) state;
             CompletableFuture<?> response = (CompletableFuture<?>) result;
             Sending sending = sendingOf(Its.get(self, "multi"));
-            if (sending.rule != null && !sending.rule.isDiverted()) response = held(sending, response);
-            response.whenComplete(new BiConsumer<Object, Throwable>() {
-                @Override
-                public void accept(Object response, Throwable error) {
-                    try {
-                        if (response == null) return;
-                        respond(call, response);
-                        // From here on it is a WebSocket.
-                        if (Its.call(response, "statusCode").equals(101)) call.end();
-                    } catch (Exception trouble) {
-                        Quiet.trouble(trouble);
-                    }
-                }
-            });
+            if (sending.rule != null) response = held(sending, response);
+            tell((Call) state, response);
             return response;
         }
     };
 
+    private static void tell(final Call call, CompletableFuture<?> response) {
+        response.whenComplete(new BiConsumer<Object, Throwable>() {
+            @Override
+            public void accept(Object response, Throwable error) {
+                try {
+                    if (response == null) return;
+                    respond(call, response);
+                    // From here on it is a WebSocket.
+                    if (Its.call(response, "statusCode").equals(101)) call.end();
+                } catch (Exception trouble) {
+                    Quiet.trouble(trouble);
+                }
+            }
+        });
+    }
+
     private static CompletableFuture<?> held(Sending sending, CompletableFuture<?> response) throws Exception {
+        if (sending.isHeld) return response;
+        sending.isHeld = true;
         Optional<?> timeout = (Optional<?>) Its.call(sending.request, "timeout");
         long limit = timeout.isPresent() ? Math.max(1, (Long) Its.call(timeout.get(), "toMillis")) : 0;
         Method hold = Its.method(Class.forName("netbridge.Later"), "hold", 4);
         final Class<?> late = Class.forName("java.net.http.HttpTimeoutException", false, sending.request.getClass().getClassLoader());
-        return (CompletableFuture<?>) Its.invoke(hold, null, response, sending.rule.delay, limit, new java.util.function.Supplier<Throwable>() {
+        return (CompletableFuture<?>) Its.invoke(hold, null, response, sending.rule.delay, limit, new Supplier<Throwable>() {
             @Override
             public Throwable get() {
                 try {
@@ -293,50 +303,40 @@ final class JdkHttp {
         }
     }
 
-    /** A client for what the collector answers. The app's may have a proxy, or keep cookies by the host they are from. */
-    private static Object client;
-
-    private static synchronized Object ownClient(Class<?> of) throws Exception {
-        if (client != null) return client;
-        Class<?> type = Class.forName("java.net.http.HttpClient", false, of.getClassLoader());
-        Object builder = type.getMethod("newBuilder").invoke(null);
-        Its.call(builder, "proxy", new NoProxy());
-        Its.call(builder, "version", constant(type, "java.net.http.HttpClient$Version", "HTTP_1_1"));
-        return client = Its.call(builder, "build");
-    }
-
-    private static Object constant(Class<?> near, String type, String name) throws Exception {
-        return Class.forName(type, false, near.getClassLoader()).getField(name).get(null);
-    }
-
-    /** The same request, but to the collector. What the app gets of the response has the address that it has asked for. */
-    private static CompletableFuture<?> mocked(Object self, final Sending sending, Object[] args) throws Exception {
-        final Object request = args[0];
-        final Class<?> response = Class.forName("java.net.http.HttpResponse", false, self.getClass().getClassLoader());
-        Class<?> requests = Class.forName("java.net.http.HttpRequest", false, self.getClass().getClassLoader());
-        Object builder = requests.getMethod("newBuilder", URI.class).invoke(null, new URI(sending.rule.url()));
+    /**
+     * The same request, but to the collector. The client makes another exchange for it, and goes on as if the answer had
+     * come over the first one: it follows where it points to, and keeps its cookies.
+     */
+    private static CompletableFuture<?> answered(final Object exchange, final Sending sending) throws Exception {
+        final Object request = sending.request, multi = Its.get(exchange, "multi");
+        ClassLoader loader = exchange.getClass().getClassLoader();
+        Object builder = Class.forName("java.net.http.HttpRequest", false, loader).getMethod("newBuilder", URI.class).invoke(null, new URI(sending.rule.url()));
         for (Map.Entry<String, List<String>> header : mapOf(Its.call(request, "headers")).entrySet()) {
             for (String value : header.getValue()) Its.call(builder, "header", header.getKey(), value);
         }
         Object body = ((Optional<?>) Its.call(request, "bodyPublisher")).orElse(null);
-        if (body == null) body = Class.forName("java.net.http.HttpRequest$BodyPublishers", false, self.getClass().getClassLoader()).getMethod("noBody").invoke(null);
+        if (body == null) body = Class.forName("java.net.http.HttpRequest$BodyPublishers", false, loader).getMethod("noBody").invoke(null);
         Its.call(builder, "method", Its.call(request, "method"), body);
-        Object timeout = ((Optional<?>) Its.call(request, "timeout")).orElse(null);
-        if (timeout != null) Its.call(builder, "timeout", timeout);
-        Object own = ownClient(response);
-        CompletableFuture<?> answer = (CompletableFuture<?>) Its.call(own, "sendAsync", Its.call(builder, "build"), args[1], args[2], args[3]);
-        return watched(sending, answer.thenApply(new java.util.function.Function<Object, Object>() {
+        // Older versions take one thing more.
+        Object[] made = {Its.call(builder, "build"), new NoProxy()};
+        Class<?> requests = request.getClass();
+        Object other = Its.canCreate(requests, made) ? Its.create(requests, made) : Its.create(requests, made[0], made[1], null);
+        final Object second = Its.canCreate(exchange.getClass(), other, multi) ? Its.create(exchange.getClass(), other, multi) : Its.create(exchange.getClass(), other, multi, null);
+        // If time is up, or the app has enough, it is this one that has to stop.
+        Its.set(multi, "exchange", second);
+        CompletableFuture<?> answer = ((CompletableFuture<?>) Its.call(second, "responseAsync")).thenApply(new Function<Object, Object>() {
             @Override
-            public Object apply(Object real) {
-                return new StandIn(real) {
-                    @Override
-                    Object called(Method method, Object[] args) throws Throwable {
-                        if (method.getName().equals("request")) return request;
-                        return method.getName().equals("uri") ? Its.call(request, "uri") : pass(method, args);
-                    }
-                }.as(response);
+            public Object apply(Object response) {
+                try {
+                    Its.set(exchange, "exchImpl", Its.get(second, "exchImpl"));
+                    return Its.create(response.getClass(), request, exchange, Its.call(response, "headers"), null, Its.call(response, "statusCode"), Its.call(response, "version"));
+                } catch (Exception error) {
+                    throw new CompletionException(error);
+                }
             }
-        }));
+        });
+        tell(sending.call, answer);
+        return answer;
     }
 
     /** All that a request begins with, as it goes out. */
@@ -346,7 +346,7 @@ final class JdkHttp {
             Object request = Its.get(self, "request");
             Call call = CALLS.get(request);
             // For a rule it is one that goes to the collector.
-            if (call == null || isDiverted(request)) return result;
+            if (call == null || isToCollector(request)) return result;
             StringBuilder text = new StringBuilder();
             for (Object buffer : (List<?>) result) text.append(new String(bytesIn((ByteBuffer) buffer), StandardCharsets.ISO_8859_1));
             Headers headers = new Headers();
@@ -360,7 +360,7 @@ final class JdkHttp {
         }
     };
 
-    private static boolean isDiverted(Object request) throws Exception {
+    private static boolean isToCollector(Object request) throws Exception {
         URI uri = (URI) Its.call(request, "uri");
         return Link.isOwn(uri.getHost(), uri.getPort());
     }

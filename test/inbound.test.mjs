@@ -6,7 +6,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'path';
-import { FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+import { despiteCrashes, FIXTURES, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
 
 let origin;
 let nb;
@@ -14,12 +14,16 @@ let seen;
 let list;
 before(async () => {
   origin = await startOrigin();
-  nb = await runCli({
-    args: ['--overlay'],
-    command: [process.execPath, path.join(FIXTURES, 'servers.mjs')],
-    env: { TARGET_ORIGIN: origin.url },
+  await despiteCrashes(async () => {
+    nb = await runCli({
+      args: ['--overlay', '--keep-open'],
+      command: [process.execPath, path.join(FIXTURES, 'servers.mjs')],
+      env: { TARGET_ORIGIN: origin.url },
+    });
+    const line = await waitFor(() => /^\[(?:servers|netbridge)\] (\{.*|the command ended.*)$/m.exec(nb.output)?.[1], { timeoutMs: 20_000, label: 'the end of the fixture' });
+    if (!line.startsWith('{')) throw await nb.stop().then(() => new Error(nb.output));
+    seen = JSON.parse(line);
   });
-  seen = JSON.parse(await waitFor(() => /^\[servers\] (.*)$/m.exec(nb.output)?.[1], { timeoutMs: 20_000, label: 'the end of the fixture' }));
   list = await nb.waitForRequests((l) => l.every(settled), 'settled requests');
 });
 after(async () => {

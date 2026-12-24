@@ -559,6 +559,7 @@ sys.stdin.readline()
       assert.equal(await app.line(), '200 200 at once');
       await sleep(2500);
       app.collector.resume();
+      await waitFor(() => app.calls().includes('three end'), { label: 'all that there was to tell' });
       await app.end();
       assert.deepEqual(app.calls(), ['mocked error', 'two end', 'three end']);
     });

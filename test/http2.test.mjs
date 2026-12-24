@@ -10,7 +10,7 @@ import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 import { startGrpcOrigin } from './grpc-origin.mjs';
-import { FIXTURES, runAlone, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
+import { despiteCrashes, FIXTURES, runAlone, runCli, settled, startOrigin, waitFor } from './helpers.mjs';
 import { startHttp2Origin } from './http2-origin.mjs';
 
 const { readMessages } = createRequire(import.meta.url)('../dist/grpc.js');
@@ -24,7 +24,7 @@ after(() => {
 });
 
 /** Run an app twice. What it saw both times is in its last line, and `list` has what netbridge captured. */
-async function runBoth(fixture, env) {
+const runBoth = (fixture, env) => despiteCrashes(async () => {
   const command = [process.execPath, path.resolve(FIXTURES, fixture)];
   const nb = await runCli({ args: ['--keep-open'], command, env });
   try {
@@ -32,14 +32,15 @@ async function runBoth(fixture, env) {
     const [alone] = await Promise.all([runAlone(command, env), ended]);
     const list = await nb.waitForRequests((l) => l.length > 0 && l.every(settled), 'settled calls');
     const seenIn = (output) => JSON.parse(/^\[\w+\] (\{.*)$/m.exec(output)?.[1] ?? 'null');
-    assert.ok(seenIn(alone), alone);
+    assert.ok(seenIn(alone), `without netbridge it printed ${JSON.stringify(alone)}`);
+    assert.ok(seenIn(nb.output), 'under netbridge it printed no line of what it saw');
     return { alone: seenIn(alone), seen: seenIn(nb.output), printed: nb.output, list };
   } catch (err) {
     throw new Error(`${err.message}\n${nb.output}`, { cause: err });
   } finally {
     await nb.stop();
   }
-}
+});
 
 const lineOf = (e) => e.stack?.[0] && `${e.stack[0].file.split('/').pop()}:${e.stack[0].line}`;
 

@@ -814,6 +814,51 @@ fgets(STDIN);
       assert.deepEqual(await alone([file], { env: envForAgent(9) }), { stdout: '{"route":"json","ok":true}', stderr: '', ended: 'exit code 0' });
     });
 
+    it('goes on when somebody else is there, or nobody any longer', async () => {
+      const file = write('stranger.php', '<?php for ($i = 0; $i < 3; $i++) echo $a = file_get_contents(getenv("ORIGIN") . "/json?$i");');
+      const flood = (head, line) => (socket) => {
+        const block = line.repeat(5000);
+        const more = () => {
+          while (!socket.destroyed && socket.write(block));
+        };
+        socket.write(head);
+        socket.on('drain', more);
+        more();
+      };
+      const strangers = {
+        'with another protocol': (socket) => socket.write('SSH-2.0-OpenSSH_9\r\n'),
+        'with a page': (socket) => socket.end('HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n<html>\n[no list\n</html>'),
+        'that has no end': flood('HTTP/1.1 200 OK\r\n\r\n', 'some text\n'),
+        'that has no end and no lines': flood('', 'some text'),
+        'that hangs up': (socket) => socket.destroy(),
+      };
+      for (const [name, answer] of Object.entries(strangers)) {
+        let told = '';
+        const sockets = new Set();
+        const server = net.createServer((socket) => {
+          sockets.add(socket);
+          socket.on('error', () => {}).on('data', (data) => (told += data)).once('data', () => answer(socket));
+        });
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const begun = Date.now();
+        try {
+          const run = await alone([file], { env: envForAgent(server.address().port) });
+          assert.deepEqual(run, { stdout: '{"route":"json","ok":true}'.repeat(3), stderr: '', ended: 'exit code 0' }, name);
+          assert.ok(Date.now() - begun < 5000, `${name}: it took ${Date.now() - begun} ms`);
+          assert.doesNotMatch(told, /"phase"/, name);
+        } finally {
+          for (const socket of sockets) socket.destroy();
+          server.close();
+        }
+      }
+      const app = await start({ after: 1 });
+      await app.line();
+      app.collector.close();
+      app.goOn();
+      assert.equal(await app.line(), '200 200 at once');
+      await app.end();
+    });
+
     it('is not harmed by an error in netbridge, wherever that is', async () => {
       // These only hand something on, and all the others are called through them. PHP or the app calls
       // them, so nothing could catch what the first line of one throws: that is where the fault goes.

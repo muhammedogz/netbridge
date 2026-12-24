@@ -1,11 +1,11 @@
 # PHP
 
 ```bash
-netbridge -- php artisan serve
-netbridge -- composer run dev
-netbridge -- symfony serve
-netbridge -- php -S localhost:8000 -t public
-netbridge --keep-open -- php import.php
+npx netbridge php artisan serve
+npx netbridge composer run dev
+npx netbridge symfony serve
+npx netbridge php -S localhost:8000 -t public
+npx netbridge --keep-open php import.php
 ```
 
 This works from PHP 8.0 on, and you don't install or require anything in your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
@@ -21,12 +21,12 @@ It groups the calls of a server under the request they were made for, under `php
 
 | Framework | Command |
 | --- | --- |
-| Laravel | `netbridge -- php artisan serve` |
-| Laravel with its queue, logs and Vite | `netbridge -- composer run dev` |
-| Symfony | `netbridge -- symfony serve` |
-| Symfony without its CLI | `netbridge -- php -S localhost:8000 -t public` |
-| Slim | `netbridge -- php -S localhost:8000 -t public` |
-| WordPress | `netbridge -- php -S localhost:8000` |
+| Laravel | `npx netbridge php artisan serve` |
+| Laravel with its queue, logs and Vite | `npx netbridge composer run dev` |
+| Symfony | `npx netbridge symfony serve` |
+| Symfony without its CLI | `npx netbridge php -S localhost:8000 -t public` |
+| Slim | `npx netbridge php -S localhost:8000 -t public` |
+| WordPress | `npx netbridge php -S localhost:8000` |
 
 - A change to your code is there with the next request, as ever.
 - Laravel: calls in an `Http::pool()` have the line of the pool.
@@ -46,6 +46,12 @@ A few things don't work, or work differently:
 - Up to PHP 8.3, `php -S localhost:8000 router.php` works if it is netbridge's own command, but not from a script in `package.json` or `composer.json`.
 - Calls in a `.phar` or in an `eval()` don't show up, and neither do those of `SoapClient`, `fsockopen()`, `stream_socket_client()`, ReactPHP, Amp and gRPC.
 - A function that is called by a name in a string doesn't show up either, such as `call_user_func('curl_exec', $ch)` or `array_map('file_get_contents', $urls)`.
+- `opcache.preload` loads its files before netbridge is there, so calls in them don't show up.
+- Files that a tool reads in its own way, as php-vcr, Patchwork and dg/bypass-finals do, stay as that tool makes them. Calls in them don't show up.
+- If a namespace has a function of its own that is named like one of PHP's, such as `App\copy()`, a call of that isn't captured. One that takes an argument by reference works as long as it is declared or imported in the file that calls it. Declared in another file, it gets a copy of that argument.
+- If your `php.ini` turns off functions that netbridge can't do without, such as `ini_get` or `realpath`, netbridge stays out. An `auto_prepend_file` in that `php.ini` may not run then.
+- A call over `https://` that a mock rule answers has netbridge's address in place of its own in PHP's warnings and in `stream_get_meta_data()`. This is only so for `file_get_contents()` and the others in that list, not for curl. Over `http://` it is the same for a mocked redirect.
+- `$_SERVER['NETBRIDGE_TOKEN']` is empty, so that an error page can't show the token. `getenv()` has it.
 - Calls from a queue worker stand on their own, without the request that asked for them.
 - `--overlay` doesn't add its bubble to the pages of a PHP server.
 - In a stack trace, code that runs inside a call of curl has a few more lines, from files in a folder named `netbridge`. Under php-fpm and on Windows every trace has one more, at its end.

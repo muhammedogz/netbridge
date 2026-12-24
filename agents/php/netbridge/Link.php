@@ -23,6 +23,8 @@ final class Link
     private const RETRY = 10.0;
     /** Bytes that may wait for a slow collector: past it messages go without their bodies, past twice that not at all. */
     private const MAX_UNSENT = 8 << 20;
+    /** Bytes that may come before the first list of rules has. Another server at that port may send no end of them. */
+    private const MAX_ANSWER = 8 << 20;
 
     /** Closes the connection when PHP destroys it, see Agent::atEnd(). */
     public static ?AtLast $last = null;
@@ -37,6 +39,8 @@ final class Link
     private static float $retryAt = 0;
     private static string $unsent = '';
     private static string $received = '';
+    /** How many bytes have come in. */
+    private static int $count = 0;
     private static array $rules = [];
     private static bool $hasAnnounced = false;
 
@@ -128,6 +132,7 @@ final class Link
         self::$waitUntil = self::now() + self::LONG_PATIENCE;
         self::$isKnown = false;
         self::$received = '';
+        self::$count = 0;
         $head = [
             'POST /ingest HTTP/1.1',
             "host: 127.0.0.1:$port",
@@ -207,15 +212,18 @@ final class Link
                 }
                 break;
             }
+            $isWrong = self::$count === 0 && \strncmp($data, 'HTTP/1.1 200', \min(12, \strlen($data))) !== 0;
+            self::$count += \strlen($data);
+            if ($isWrong || (!self::$isKnown && !$found && self::$count > \min(self::MAX_ANSWER, Agent::room()))) {
+                self::forget(); // that is not the collector
+                return false;
+            }
             $lines = \explode("\n", self::$received . $data);
             self::$received = \array_pop($lines);
             foreach ($lines as $line) {
                 if (\str_starts_with($line, '[')) {
                     self::$rules = \json_decode($line, true, 512, \JSON_THROW_ON_ERROR);
                     $found = true;
-                } elseif (\str_starts_with($line, 'HTTP/') && !\str_contains($line, ' 200 ')) {
-                    self::forget(); // that is not the collector
-                    return false;
                 }
             }
         }

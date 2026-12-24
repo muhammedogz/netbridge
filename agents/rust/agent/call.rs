@@ -173,7 +173,7 @@ impl Outgoing {
     }
 
     /// The call goes out, or a rule says what becomes of it.
-    pub fn start(self) -> Call {
+    pub fn start(mut self) -> Call {
         let rule = if self.grpc.is_some() {
             None
         } else {
@@ -188,7 +188,7 @@ impl Outgoing {
         quiet("start", (), || {
             let (id, rule) = (call.0.id.clone(), call.0.rule.clone());
             let cost = self.url.len() + self.headers.iter().map(|(name, value)| name.len() + value.len() + 8).sum::<usize>();
-            let stack = self.stack.map(Pending::new);
+            let stack = self.stack.take().map(Pending::new);
             send(cost + if stack.is_some() { 4096 } else { 0 }, move || {
                 let mut message = first(&id, self.at, &self.method, &self.url, &self.headers);
                 if let Some(parent) = &self.parent {

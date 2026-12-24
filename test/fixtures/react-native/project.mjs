@@ -44,5 +44,5 @@ if (isExpo) {
   write('metro.config.js', "module.exports = require('@react-native/metro-config').getDefaultConfig(__dirname);\n");
   write('babel.config.js', "module.exports = { presets: ['module:@react-native/babel-preset'] };\n");
   run('npm', 'install', `react-native@${version}`, `@react-native/metro-config@${version}`, `@react-native/babel-preset@${version}`,
-    `@react-native-community/cli@${CLI[version] ?? 'latest'}`, '@babel/core', '@babel/runtime', ...LIBRARIES);
+    `@react-native/community-cli-plugin@${version}`, `@react-native-community/cli@${CLI[version] ?? 'latest'}`, '@babel/core', '@babel/runtime', ...LIBRARIES);
 }

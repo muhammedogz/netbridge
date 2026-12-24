@@ -154,7 +154,8 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         'GET /nowhere > 404 Not Found',
         'GET /big > 200 OK b cancelled',
       ],
-      excon_refused: [process.platform === 'win32' ? 'GET / > Excon::Error::Timeout: connect_write timeout reached' : 'GET / > refused'],
+      // These two wait for a socket that can be written to, and on Windows one that was refused isn't.
+      excon_refused: [windows ? 'GET / > Excon::Error::Timeout: connect_write timeout reached' : 'GET / > refused'],
       excon_unix: [/^GET .*\/s:\/info > 200 OK hi$/],
       http_rb: [JSON_, echo('{"a":"ü"}'), echo('a=%C3%BC'), echo('from a stream'), 'HEAD /json > 200 OK', 'GET /big > 200 OK b', GZIP],
       http_rb_upload: [/^POST \/echo x+ > 200 OK {"echoed":"x+$/],
@@ -179,7 +180,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         plain(JSON_), ...['{"a":"ü"}', 'a=%C3%BC', 'from a stream'].map((body) => plain(echo(body))),
         'HEAD /json > 200', plain(GZIP), plain(GZIP), 'GET /big > 200 b',
       ],
-      httpx_refused: ['GET / > refused'],
+      httpx_refused: [windows ? 'GET / > HTTPX::ConnectTimeoutError: timed out while waiting on select' : 'GET / > refused'],
       httpx_fails: [
         ...Array(3).fill('GET /boom > EOFError: descriptor closed'),
         /^POST \/slow > (200 )?HTTPX::ReadTimeoutError: Timed out after 0.05 seconds$/,
@@ -423,9 +424,9 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     assert.deepEqual(lines, clients.map((client) => `${client} answers {"echoed":"sent"}`));
     // Some strike before the agent has told of the call, and others once it is over.
     const struck = calls.filter((call) => queryOf(call).includes('struck='));
-    const ends = Object.groupBy(struck, (call) => call.error ?? 'none');
+    const ends = new Set(struck.map((call) => call.error ?? 'none'));
     // With async-http it can also strike the one who waits for the call, which has it stopped.
-    assert.deepEqual(Object.keys(ends).filter((end) => !/^(none|Strike: struck|Async::\w+(: .*)?)$/.test(end)), []);
+    assert.deepEqual([...ends].filter((end) => !/^(none|Strike: struck|Async::\w+(: .*)?)$/.test(end)), []);
     for (const client of clients) {
       const cut = struck.filter((call) => call.error && queryOf(call).startsWith(`by=${client}&`));
       assert.ok(cut.length > 20, `${client}: ${cut.length}`);
@@ -638,7 +639,7 @@ end
       const home = path.join(dir, name);
       // Not by cpSync(): on Windows that of Node 22 gives the folder another name.
       for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
-      const file = write('english.rb', `
+      const file = write(`english-${name.length}.rb`, `
 require 'English'
 require 'net/http'
 system(RbConfig.ruby, '-e', 'exit 3')

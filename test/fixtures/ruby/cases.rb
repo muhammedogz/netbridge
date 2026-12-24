@@ -307,7 +307,7 @@ a_case 'httpx', def httpx_fails(url)
 end
 
 a_case 'httpx', def httpx_refused(_)
-  HTTPX.get("#{NOBODY}?case=httpx_refused").then { |response| [response.error.class, response.error.message] }
+  HTTPX.with(timeout: { connect_timeout: 1 }).get("#{NOBODY}?case=httpx_refused").then { |response| [response.error.class, response.error.message] }
 end
 
 a_case 'httpx', def httpx_http2(url)

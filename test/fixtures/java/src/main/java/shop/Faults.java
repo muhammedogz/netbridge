@@ -21,7 +21,7 @@ import java.util.concurrent.TimeoutException;
  */
 public final class Faults {
     /** The app's own way leads through these. All that they do is to catch what goes wrong in the others. */
-    private static final String[] IN_THE_WAY = {"Hooks.before(", "Hooks.after(", "Hooks.failed(", "Hooks.runs(", "Hooks.isResult(", "Hooks.resultOf(", "Quiet.", "StandIn.invoke(", "StandIn.pass(", "JdkHttp$Tell.accept(", "Context$Inherited.childValue("};
+    private static final String[] IN_THE_WAY = {"Hooks.before(", "Hooks.after(", "Hooks.failed(", "Hooks.runs(", "Hooks.isResult(", "Hooks.resultOf(", "Quiet.", "StandIn.invoke(", "StandIn.pass(", "JdkHttp$Tell.accept(", "Context$Inherited.childValue(", "ReactorNetty$Signed.apply(", "ReactorNetty$Watching.invoke("};
 
     /** The cases to try with each method. With FAULTS in the environment it is all of them. */
     private static final int MOST = 5;

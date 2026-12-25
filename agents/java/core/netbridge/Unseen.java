@@ -20,7 +20,8 @@ final class Unseen extends Hook {
     /** What each of them goes through for a call. What is not in one of the versions is no trouble. */
     static void addTo(Weaver weaver) {
         String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client", micronaut = "the client of Micronaut";
-        add(weaver, "Reactor Netty (WebClient)", "reactor/netty/http/client/HttpClientConnect$MonoHttpConnect", "subscribe");
+        // From 1.0 on ReactorNetty has them, and this class is gone.
+        add(weaver, "Reactor Netty 0.9 (WebClient)", "reactor/netty/http/client/HttpClientConfiguration", "getAndClean");
         add(weaver, "the client of Vert.x", "io/vertx/core/http/impl/HttpClientImpl", "request");
         // Up to 4.4 it has the first two, then the last one, which 5 has in the second class.
         add(weaver, micronaut, "io/micronaut/http/client/netty/DefaultHttpClient", "sendRequestThroughChannel", "streamRequestThroughChannel", "sendRawRequest");

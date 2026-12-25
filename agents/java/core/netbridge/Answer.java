@@ -25,9 +25,7 @@ final class Answer {
         try {
             socket.connect(new InetSocketAddress(Link.host(), Link.PORT), Link.LONG_PATIENCE);
             socket.setSoTimeout(timeout);
-            String path = rule.url().substring(rule.url().indexOf("/__mock/"));
-            // In 1.0 a body ends when the connection does. There it has no other form.
-            socket.getOutputStream().write(Link.bytes((method.equals("HEAD") ? method : "GET") + " " + path + " HTTP/1.0\r\nhost: 127.0.0.1:" + Link.PORT + "\r\n\r\n"));
+            socket.getOutputStream().write(rule.request(method));
             InputStream in = new BufferedInputStream(socket.getInputStream());
             Answer answer = new Answer();
             String[] first = line(in).split(" ", 3);

@@ -104,12 +104,12 @@ final class Context {
     private static final Object NOBODY = new Object();
 
     /** Returns what goBack() needs to have the one from before again. */
-    private static Object during(Call inbound) {
+    static Object during(Call inbound) {
         Call before = enter(inbound);
         return before == null ? NOBODY : before;
     }
 
-    private static void goBack(Object state) {
+    static void goBack(Object state) {
         if (state != null) enter(state == NOBODY ? null : (Call) state);
     }
 
@@ -119,6 +119,25 @@ final class Context {
         Object before(Object self, Object[] args) {
             enter(null);
             return null;
+        }
+    };
+
+    /** `safeExecute(task)` of an event loop. What that does between two tasks belongs to no request, unless Netty knows better. */
+    private static final Hook TASK = new Hook() {
+        @Override
+        Object before(Object self, Object[] args) {
+            return during(JOBS.remove(args[0]));
+        }
+
+        @Override
+        Object after(Object state, Object self, Object[] args, Object result) {
+            goBack(state);
+            return result;
+        }
+
+        @Override
+        void failed(Object state, Object self, Object[] args, Throwable error) {
+            goBack(state);
         }
     };
 
@@ -220,6 +239,11 @@ final class Context {
                 }
             });
         for (String method : new String[] {"execute", "submit", "invoke"}) weaver.add(concurrent + "ForkJoinPool", method, "", PASSED_ON);
+        String netty = "io/netty/";
+        weaver.add(netty + "util/concurrent/SingleThreadEventExecutor", "execute", "(Ljava/lang/Runnable;", PASSED_ON)
+            .add(netty + "util/concurrent/AbstractScheduledEventExecutor", "schedule", "(Lio/netty/util/concurrent/ScheduledFutureTask;", PASSED_ON)
+            .add(netty + "util/concurrent/AbstractEventExecutor", "safeExecute", "", TASK);
+        for (String loop : new String[] {"nio/NioEventLoop", "epoll/EpollEventLoop", "kqueue/KQueueEventLoop", "DefaultEventLoop", "SingleThreadIoEventLoop"}) weaver.add(netty + "channel/" + loop, "run", "()", FOR_ALL);
         // What is to happen after something else.
         for (String method : new String[] {"push", "unipush"}) weaver.add(concurrent + "CompletableFuture", method, "", PASSED_ON);
         for (String method : new String[] {"bipush", "orpush"}) {

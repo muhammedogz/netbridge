@@ -35,8 +35,12 @@ public final class Mocks {
         clients.put("ok-async", Mocks::okAsync);
         clients.put("hc4", Mocks::hc4);
         clients.put("hc5", Mocks::hc5);
-        if (!System.getProperty("java.version").startsWith("1.")) {
-            for (String name : new String[] {"jdk", "jdk-async"}) clients.put(name, (Client) Class.forName("shop.JdkMocks").getMethod(name.replace("-a", "A")).invoke(null));
+        for (String[] other : new String[][] {{"jdk", "Jdk", "jdk"}, {"jdk-async", "Jdk", "jdkAsync"}, {"web", "Web", "web"}, {"reactor", "Web", "reactor"}}) {
+            try {
+                clients.put(other[0], (Client) Class.forName("shop." + other[1] + "Mocks").getMethod(other[2]).invoke(null));
+            } catch (ClassNotFoundException | UnsupportedClassVersionError missing) {
+                // Another app has them, or Java is too old for that.
+            }
         }
         for (String name : names.length > 0 ? names : clients.keySet().toArray(new String[0])) {
             // The first call takes longer than the others.

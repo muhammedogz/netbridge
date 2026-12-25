@@ -87,7 +87,7 @@ final class Servers {
         }
     }
 
-    private static Call begin(String method, String url, Headers headers, boolean isHttp2) {
+    static Call begin(String method, String url, Headers headers, boolean isHttp2) {
         return new Call(method, url, headers, null, new Message().add("source", "inbound").add("http2", isHttp2));
     }
 

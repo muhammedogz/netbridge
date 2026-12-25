@@ -45,6 +45,8 @@ public final class Agent {
         Apache.addTo(weaver);
         Servers.addTo(weaver);
         Grpc.addTo(weaver);
+        Netty.addTo(weaver);
+        ReactorNetty.addTo(weaver);
         Unseen.addTo(weaver);
         instrumentation.addTransformer(weaver, true);
         List<Class<?>> loaded = new ArrayList<Class<?>>();

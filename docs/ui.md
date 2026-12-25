@@ -37,6 +37,8 @@ netbridge stops when your command does. An open tab keeps what it has, so you ca
 
 ## A call
 
+![A call that got a 401. Sent says that its token had expired 14 minutes before, and lists its three query parameters. Received has the JSON that came back](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/call.png)
+
 The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. The query parameters of the url are a table under Sent, decoded and in the order they were sent. More than a handful, or long ones, are folded, as are those of a GraphQL call. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
 
 The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Incoming. There a grey bar marks the call you came from, and it is still open in Outgoing when you go back.
@@ -77,6 +79,8 @@ netbridge knows which request your server was handling when it made a call. The 
 500   GET    103 ms   /orders  its calls were fine    1 call
 ```
 
+![A request to /products/42 and the six calls it made, drawn as a waterfall in three steps. netbridge says that the steps waited for each other, 644 ms in all, and that one call went out twice](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/incoming.png)
+
 Click a row and the pane draws a waterfall of everything the request called. Each of those rows opens its call, and `Esc`, `✕` or `‹ GET /products/42` lead back to the request as you left it. Bars are grey unless the call failed; the solid part is the wait for the headers, the lighter part the body. The number in front is the step a call ran in. Above the rows stands what is worth a look, and a click explains it:
 
 - **3 in sequence.** Calls that overlap in time form one step. Five calls in five steps waited for each other, five in one step ran in parallel. The explanation adds up the waits and says about how long the calls would take if none had to wait. netbridge can't know which calls need the answer of another one.
@@ -95,7 +99,7 @@ Work right after the response, such as a background task, Next's `after()` or a 
 
 ## Which line made the call
 
-![The list of calls. The last column has the file and line each came from, such as app/cart/page.js:6](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
+![The list of calls. The last column has the file and line each came from, such as shop/app/cart/page.js:6 or orders/app.py:12](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
 
 The **Code** column has the file and line in your code that made the call. If every call goes through one helper, that line would be the same on each row, so the list shows the one that called the helper. Click it in the detail pane for the way there, up to five lines, with the innermost first:
 

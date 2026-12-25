@@ -889,7 +889,8 @@ fgets(STDIN);
         const plain = await alone(args);
         const queue = names.slice();
         const harmed = [];
-        await Promise.all(Array.from({ length: 3 }, async () => {
+        // Windows takes two seconds to say that a connection was refused.
+        await Promise.all(Array.from({ length: windows ? 8 : 3 }, async () => {
           for (let next = queue.shift(); next; next = queue.shift()) {
             const run = await alone(args, { env: { ...envForAgent(collector.port, agent), FAULT: next } });
             const lines = run.stdout.split('\n');

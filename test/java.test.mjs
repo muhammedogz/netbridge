@@ -229,6 +229,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
     // Tomcat goes another way to its handler if the next request is there already.
     for (const one of [plain, run]) one.stderr = one.stderr.replace(/^\tat org\.apache\.coyote\.AbstractProcessorLight\..*\n/gm, '');
+    // Reactor Netty handles a request from its queue if the one before it isn't over yet, and right away otherwise.
+    for (const one of [plain, run]) one.stderr = one.stderr.replace(/^\t+at (io\.netty\.|reactor\.netty\.http\.server\.HttpTrafficHandler\.).*\n/gm, '');
     // Spring names the connection in its log.
     for (const one of [plain, run]) one.stderr = one.stderr.replace(/^(SEVERE: |ERROR .*)\[[\da-f]{8}-\d+\]/gm, '$1[…]');
     // On Windows Java's own client doesn't always take the drop of a connection well, with netbridge or without.

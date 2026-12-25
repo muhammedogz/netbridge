@@ -3,11 +3,11 @@
 netbridge shows the HTTP calls that your Dart server or script makes, with headers, bodies, timing and the line of your code. Nothing in your project changes.
 
 ```sh
-netbridge dart run bin/server.dart
-netbridge dart run
-netbridge dart run bin/import.dart
-netbridge --mocks netbridge.mocks.json dart run bin/server.dart
-netbridge dart_frog dev
+npx netbridge dart run bin/server.dart
+npx netbridge dart run
+npx netbridge dart run bin/import.dart
+npx netbridge --mocks netbridge.mocks.json dart run bin/server.dart
+npx netbridge dart_frog dev
 ```
 
 It needs Dart 2.19 or newer. For apps on a phone see [Flutter](flutter.md).
@@ -24,8 +24,8 @@ It needs Dart 2.19 or newer. For apps on a phone see [Flutter](flutter.md).
 
 | Framework | Command |
 |---|---|
-| shelf | `netbridge dart run bin/server.dart` |
-| Dart Frog | `netbridge dart_frog dev` |
+| shelf | `npx netbridge dart run bin/server.dart` |
+| Dart Frog | `npx netbridge dart_frog dev` |
 
 Dart Frog starts the server by itself. netbridge finds it there on macOS and Linux, but not on Windows. Hot reload works, and the lines are right after it.
 

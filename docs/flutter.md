@@ -5,10 +5,10 @@ There are two sides to look at when you work on a mobile app: the calls that the
 ## The calls of the app
 
 ```sh
-netbridge flutter run
-netbridge flutter run -d emulator-5554
-netbridge flutter run -t lib/main_dev.dart --flavor dev
-netbridge fvm flutter run
+npx netbridge flutter run
+npx netbridge flutter run -d emulator-5554
+npx netbridge flutter run -t lib/main_dev.dart --flavor dev
+npx netbridge fvm flutter run
 ```
 
 Open the address that netbridge prints on your computer, not on the phone. The app needs no change, and the phone needs no proxy and no certificate.
@@ -46,9 +46,9 @@ Flutter starts a small file that netbridge makes in a temporary folder. It loads
 Start your backend with netbridge, in any [language it supports](../README.md). Each request from the phone is in the list, with the calls that your backend made for it below.
 
 ```sh
-netbridge dart run bin/server.dart
-netbridge pnpm dev
-netbridge python manage.py runserver 0.0.0.0:8000
+npx netbridge dart run bin/server.dart
+npx netbridge pnpm dev
+npx netbridge python manage.py runserver 0.0.0.0:8000
 ```
 
 A request that made no call is not in the list.

@@ -1,9 +1,9 @@
 # .NET
 
 ```bash
-netbridge dotnet watch
-netbridge dotnet run --project src/Shop.Api
-netbridge --keep-open dotnet test
+npx netbridge dotnet watch
+npx netbridge dotnet run --project src/Shop.Api
+npx netbridge --keep-open dotnet test
 ```
 
 This works from .NET 6 on, and you don't add a package to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
@@ -16,9 +16,9 @@ It groups the calls of an ASP.NET Core server under the request they were made f
 
 | Framework | Command |
 | --- | --- |
-| ASP.NET Core, minimal API or MVC | `netbridge dotnet watch` or `netbridge dotnet run` |
-| Blazor Server | `netbridge dotnet watch` |
-| Worker service | `netbridge dotnet run` |
+| ASP.NET Core, minimal API or MVC | `npx netbridge dotnet watch` or `npx netbridge dotnet run` |
+| Blazor Server | `npx netbridge dotnet watch` |
+| Worker service | `npx netbridge dotnet run` |
 
 - `IHttpClientFactory` works with named and typed clients.
 - Worker service: it gets no requests, so each call stands on its own.

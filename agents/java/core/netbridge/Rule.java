@@ -87,6 +87,11 @@ final class Rule {
         }
     }
 
+    /** What to ask the collector for its answer with. In 1.0 a body ends when the connection does. There it has no other form. */
+    byte[] request(String method) {
+        return Link.bytes((method.equals("HEAD") ? method : "GET") + " " + url().substring(url().indexOf("/__mock/")) + " HTTP/1.0\r\nhost: 127.0.0.1:" + Link.PORT + "\r\n\r\n");
+    }
+
     /** What a call fails with if the rule says so. */
     ConnectException refused() {
         return new ConnectException("Connection refused (" + fail + ")");

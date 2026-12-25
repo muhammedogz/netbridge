@@ -8,7 +8,7 @@ import java.net.Socket;
 import java.security.MessageDigest;
 import java.util.Base64;
 
-/** A server for WebSockets, which says each short text back. */
+/** A server for WebSockets, which says each short text back. Whoever asks for something else never gets an answer. */
 final class Talker {
     private static ServerSocket server;
 
@@ -34,6 +34,7 @@ final class Talker {
             DataInputStream in = new DataInputStream(socket.getInputStream());
             String key = null;
             for (String line; !(line = in.readLine()).isEmpty(); ) if (line.toLowerCase().startsWith("sec-websocket-key:")) key = line.split(": ")[1];
+            if (key == null) while (in.read() >= 0) continue;
             byte[] hash = MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes("US-ASCII"));
             socket.getOutputStream().write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + Base64.getEncoder().encodeToString(hash) + "\r\n\r\n").getBytes("US-ASCII"));
             for (int kind; (kind = in.read()) >= 0; ) {

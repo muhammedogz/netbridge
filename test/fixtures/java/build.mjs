@@ -52,6 +52,27 @@ const GRPC = [
   'io.perfmark:perfmark-api:0.27.0',
 ];
 
+const netty = (version, ...more) =>
+  jars('io.netty', version, 'netty-buffer', 'netty-codec-dns', 'netty-codec-http', 'netty-codec-http2', 'netty-codec-socks', 'netty-common', 'netty-handler', 'netty-handler-proxy', 'netty-resolver', 'netty-resolver-dns', 'netty-transport', 'netty-transport-native-unix-common', ...more);
+/** The oldest that Reactor Netty has these classes in is from 2020, and still what Spring Boot 2 comes with. */
+const WEBFLUX_5 = [
+  ...jars('org.springframework', '5.3.39', 'spring-beans', 'spring-context', 'spring-core', 'spring-jcl', 'spring-web', 'spring-webflux'),
+  ...jars('io.projectreactor.netty', '1.0.48', 'reactor-netty-core', 'reactor-netty-http'),
+  ...netty('4.1.112.Final', 'netty-codec'),
+  'io.projectreactor:reactor-core:3.4.41',
+  'org.reactivestreams:reactive-streams:1.0.4',
+];
+const WEBFLUX_7 = [
+  ...jars('org.springframework', '7.1.1', 'spring-beans', 'spring-context', 'spring-core', 'spring-web', 'spring-webflux'),
+  ...jars('io.projectreactor.netty', '1.4.1', 'reactor-netty-core', 'reactor-netty-http'),
+  ...netty('4.2.22.Final', 'netty-codec-base', 'netty-codec-compression'),
+  ...jars('io.micrometer', '1.18.1', 'micrometer-commons', 'micrometer-observation'),
+  'io.projectreactor:reactor-core:3.9.1',
+  'org.reactivestreams:reactive-streams:1.0.4',
+  'org.jspecify:jspecify:1.0.1',
+  'commons-logging:commons-logging:1.3.5',
+];
+
 /** Several apps, since only one version of a library can be in each: what they have, and which of the classes. */
 const APPS = {
   javax: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9], classes: ['main', 'java11', 'javax'] },
@@ -59,6 +80,9 @@ const APPS = {
   jakarta: { jars: [...OKHTTP_5, ...COROUTINES_10, ...APACHE_5, ...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], classes: ['main', 'java11', 'jakarta'] },
   okhttp3: { jars: OKHTTP_3, classes: ['main'] },
   grpc: { jars: [...OKHTTP_4, ...GRPC], classes: ['main', 'grpc'] },
+  webflux5: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...WEBFLUX_5], classes: ['main', 'webflux5'] },
+  // From Java 17 on.
+  webflux7: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...WEBFLUX_7], classes: ['main', 'webflux7'] },
 };
 
 const MAVEN = 'https://repo.maven.apache.org/maven2';
@@ -136,6 +160,8 @@ export async function build() {
     compile('javax', 8, [source('javax')], APPS.javax.jars, 'main'),
     compile('jakarta', 17, [source('jakarta'), jakarta], [...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], 'main'),
     compile('grpc', 8, [source('grpc'), generated], GRPC, 'main'),
+    compile('webflux5', 8, [source('webflux')], WEBFLUX_5, 'main'),
+    compile('webflux7', 17, [source('webflux')], WEBFLUX_7, 'main'),
   ]);
   const weaver = ['-cp', [classes('faults'), CORE].join(path.delimiter), 'shop.FaultWeaver', CORE];
   const apps = Object.entries(APPS).map(([name, app]) => [name, [`-Dshop.keys=${keys}`, '-cp', [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]]);

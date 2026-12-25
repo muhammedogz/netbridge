@@ -50,6 +50,8 @@ const same = (text) =>
     .replace(/^Picked up JAVA_TOOL_OPTIONS: .*\n/gm, '')
     // Lines of a log begin with the time, and objects have their address.
     .replace(/^\w{3} \d\d?, \d{4} \d.*? [AP]M /gm, '')
+    // Java 24 and later say this of a Netty that was there before them.
+    .replace(/^WARNING: .*(sun\.misc\.Unsafe|io\.netty\.).*\n/gm, '')
     .replace(/@[0-9a-f]{5,8}\b/g, '');
 
 describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
@@ -192,6 +194,23 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       TooSlow: undefined,
       WebSocket: ['GET /socket > 101'],
     },
+    // Spring's WebClient, and Reactor Netty itself.
+    web: {
+      AtTheSameTime: Array(5).fill(JSON_),
+      Cancelled: ['GET /silent > CancellationException: the app has cancelled it'],
+      ClosedByTheServer: ['GET /boom > PrematureCloseException: Connection prematurely closed BEFORE response'],
+      Elsewhere: [JSON_, 'GET /terse > 200 {"route":"terse"}'],
+      Filters: [JSON_, JSON_, JSON_],
+      Http2: Array(2).fill('POST /Echo hello > 201 Created hello{"route":"terse"}'),
+      JustEnough: undefined,
+      Reactor: [JSON_],
+      ReactorBaseUrl: [echo('one two')],
+      ReactorDeferred: [JSON_],
+      Redirect: ['GET /moved > 302 Found it is somewhere else', JSON_],
+      Retrieve: [JSON_],
+      TooSlow: ['GET /slow > 200 OK ReadTimeoutException'],
+      WebSocket: ['GET /socket > 101 Switching Protocols'],
+    },
     secure: Object.fromEntries(['Url', 'OkHttp', 'Apache4', 'Apache5'].flatMap((name) => [[name, [HERE]], [`${name}Proxied`, [HERE]], ...(name === 'Apache5' ? [] : [[`${name}Untrusted`, [UNTRUSTED]]])])),
   };
   /** All cases of these clients, with their calls. */
@@ -209,6 +228,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
     // Tomcat goes another way to its handler if the next request is there already.
     for (const one of [plain, run]) one.stderr = one.stderr.replace(/^\tat org\.apache\.coyote\.AbstractProcessorLight\..*\n/gm, '');
+    // Spring names the connection in its log.
+    for (const one of [plain, run]) one.stderr = one.stderr.replace(/^(SEVERE: |ERROR .*)\[[\da-f]{8}-\d+\]/gm, '$1[…]');
     // On Windows Java's own client doesn't always take the drop of a connection well, with netbridge or without.
     if (process.platform === 'win32' && [plain, run].some((one) => /^urlDropped SocketException/m.test(one.stdout))) {
       for (const one of [plain, run]) one.stdout = one.stdout.replace(/^urlDropped .*\n/m, '');
@@ -303,10 +324,31 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     assertCalls(expected('ok'), calls, Object.keys(seen));
   });
 
+  /** Spring 5 with the first Reactor Netty that netbridge knows, and from Java 17 on Spring 7 with the latest. */
+  const WEBFLUX = ['webflux5', ...(version >= 17 ? ['webflux7'] : [])];
+  for (const app of WEBFLUX) {
+    it(`is captured with WebClient, in ${app}`, async () => {
+      const { calls, seen } = await compared(app, ['web*']);
+      const names = Object.keys(seen);
+      assertCalls(expected('web'), calls, names);
+      assert.ok(names.length >= 26, String(names));
+      assert.equal(assertParents(calls).length, 2);
+      for (const call of calls.filter((one) => one.source !== 'inbound' && caseOf(one).startsWith('web'))) {
+        // Something subscribes to this one after a while, and nobody has asked Spring for it.
+        if (caseOf(call) !== 'webReactorDeferred') assert.equal(call.stack[0].name, `WebClients.${caseOf(call)}`, call.url);
+        assert.equal(call.http2 ?? false, caseOf(call) === 'webHttp2', call.url);
+      }
+      const { 'user-agent': agent, ...others } = calls.find((call) => caseOf(call) === 'webGet').reqHeaders;
+      assert.match(agent, /^ReactorNetty\//);
+      assert.deepEqual(others, { 'x-of': 'the app', host: new URL(origin.url).host, accept: '*/*' });
+      assert.equal(calls.find((call) => caseOf(call) === 'webFilters').reqHeaders['x-token'], '«redacted»');
+    });
+  }
+
   // Those of Java 17 and later, and those that came before.
-  const SERVERS = { javax: ['tomcat9', 'jetty9', 'httpServers'], ...(version >= 17 && { jakarta: ['tomcat11', 'jetty12', 'undertow2'] }) };
+  const SERVERS = { javax: ['tomcat9', 'jetty9', 'httpServers'], ...Object.fromEntries(WEBFLUX.map((app) => [app, ['onNetty']])), ...(version >= 17 && { jakarta: ['tomcat11', 'jetty12', 'undertow2'] }) };
   for (const [app, servers] of Object.entries(SERVERS)) {
-    it(`has the calls of its server under the requests they were made for, with ${servers.join(', ')}`, async () => {
+    it(`has the calls of its server under the requests they were made for, with ${servers.join(', ')} in ${app}`, async () => {
       const { calls, seen } = await compared(app, servers.map((server) => `${server}*`));
       const names = Object.keys(seen);
       assert.ok(names.length >= 17 * servers.length);
@@ -429,6 +471,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         ['javax', ...of('url', 'ok'), 'okEnqueue', 'okWebSocket', 'secureUrl', 'secureOkHttp'],
         ['javax', ...of('hc4', 'hc5'), 'unseenApache5', 'secureApache4', 'secureApache5', 'httpServersPool', 'httpServersFails'],
         ['grpc', 'grpcUnary', 'grpcStreams', 'grpcRefused', 'grpcCancelled'],
+        ['webflux5', ...of('web'), 'webBig', 'webElsewhere', 'webHttp2', 'webReactor', 'webCancelled', 'onNettyClient', 'onNettyDelayed', 'onNettyRefused', 'onNettyFails', 'onNettyPool'],
         ['javax', 'tomcat9Pool', 'tomcat9Async', 'tomcat9Fails', 'tomcat9Timer', 'tomcat9Chain', 'jetty9Dispatch', 'jetty9Fork', ...(version >= 11 ? ['jdkAsync', 'jdkWebSocket', 'jdkSecure', 'jdkBadRequests', ...of('jdk')] : [])],
       ];
       for (const { stdout, ended } of await Promise.all(runs.map(([app, ...cases]) => under(['Faults', names, '0', '1', ...cases], { app, options, cli, env: { NETBRIDGE_DEBUG: '' }, timeoutMs: 170_000 })))) {
@@ -470,7 +513,11 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     }));
   });
 
-  it('gets the answers that mock rules have', async () => {
+  const MOCKED = {
+    javax: ['url', 'ok', 'ok-async', 'hc4', 'hc5', ...(version >= 11 ? ['jdk', 'jdk-async'] : [])],
+    ...Object.fromEntries(WEBFLUX.map((app) => [app, ['web', 'reactor']])),
+  };
+  for (const [app, clients] of Object.entries(MOCKED)) it(`gets the answers that mock rules have, with ${clients.join(', ')} in ${app}`, async () => {
     const file = writeRules('mocks.json', [
       { id: 'answer', url: '*/answer*', response: { status: 418, headers: { 'x-mock': 'yes' }, body: { mocked: true } } },
       { id: 'nowhere', url: 'https://nowhere.test/*', response: { status: 200, headers: { 'content-type': 'text/plain' }, body: 'here' } },
@@ -479,11 +526,11 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       { id: 'late', url: '*?late*', delayMs: 1500 },
       { id: 'moved', url: '*/gone*', response: { status: 302, headers: { location: '/json?after' }, body: '' } },
     ]);
-    const { stdout, stderr, ended, calls } = await under(['Mocks'], { options: ['--mocks', file] });
+    const { stdout, stderr, ended, calls } = await under(['Mocks', ...clients], { app, options: ['--mocks', file] });
     assert.deepEqual([stderr.replace(/^SLF4J.*\n/gm, ''), ended], ['', 'exit code 0']);
     const lines = stdout.trim().split('\n');
     const names = [...new Set(lines.map((line) => line.split(' ')[0]))];
-    assert.deepEqual(names, ['url', 'ok', 'ok-async', 'hc4', 'hc5', ...(version >= 11 ? ['jdk', 'jdk-async'] : [])]);
+    assert.deepEqual(names, clients);
     for (const name of names) {
       const isJdk = name.startsWith('jdk');
       const found = lines.filter((line) => line.startsWith(`${name} `)).map((line) => line.slice(name.length + 1));
@@ -494,10 +541,11 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const moved = {
         hc4: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
         hc5: seen(200, NONE, `${HOST}/gone?by=${name}`, '{"route":"json","ok":true}'),
+        web: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
       }[name] ?? seen(200, NONE, `${HOST}/json?after`, '{"route":"json","ok":true}');
       const refused = found.filter((line) => line.startsWith('refuse'));
-      for (const line of refused) assert.match(line, /^refuse(-late late| in time) \w*Exception: .*\(ECONNREFUSED\)/, name);
-      assert.match(found[5], /^too-late in time (SocketTimeoutException: |HttpTimeoutException: request timed out)/, name);
+      for (const line of refused) assert.match(line, /^refuse(-late late| in time) [\w$]*Exception: .*\(ECONNREFUSED\)/, name);
+      assert.match(found[5], /^too-late in time (SocketTimeoutException: |HttpTimeoutException: request timed out|(WebClientRequestException: .* < )?ReadTimeoutException: )/, name);
       assert.deepEqual(found.filter((line) => !refused.includes(line) && !line.startsWith('too-late')), [
         `answer in time ${seen(418, 'yes', `${HOST}/answer?by=${name}`, '{"mocked":true}')}`,
         `nowhere in time ${seen(200, NONE, `https://nowhere.test/items?by=${name}`, 'here')}`,

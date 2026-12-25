@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { callSteps, startedAt, statusName } from '../../../src/protocol';
-import { statusClassOf } from '../filter';
+import { hasFailed, statusClassOf } from '../filter';
 import { fmtWaited, fullStatus, pathOf, stackText, timingTitle } from '../lib';
 import { type Tree, placesOfAll } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -80,10 +80,7 @@ export function Waterfall({
   const pct = (ms: number) => `${Math.max(0, Math.min(100, (ms / span) * 100))}%`;
 
   const repeated = calls.filter((c) => tree.repeats.has(c.id)).length;
-  const failed = calls.filter((c) => {
-    const cls = statusClassOf(c);
-    return cls === 'error' || cls === '5xx' || cls === '4xx';
-  }).length;
+  const failed = calls.filter(hasFailed).length;
   const cached = calls.filter((c) => c.cache).length;
   const steps = callSteps(calls);
   const stepOf = steps > 1 ? stepNumbers(calls) : null;

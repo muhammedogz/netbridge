@@ -268,6 +268,11 @@ export function statusClassOf(r: CapturedRequest): StatusClass | null {
   return null;
 }
 
+/** Whether a call went wrong: it errored, answered 4xx or 5xx, or a GraphQL operation in it failed. */
+export function hasFailed(r: CapturedRequest): boolean {
+  return ['error', '4xx', '5xx'].includes(statusClassOf(r) ?? '') || !!r.gqlErrors?.length;
+}
+
 export function matchesStructured(r: CapturedRequest, f: StructuredFilter): boolean {
   if (f.methods.size > 0 && !f.methods.has(r.method.toUpperCase())) return false;
   if (f.statuses.size > 0) {

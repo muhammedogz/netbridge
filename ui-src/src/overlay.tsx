@@ -12,7 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { startedAt } from '../../src/protocol';
 import type { EntrySummary, Health } from '../../src/protocol';
 import { Waterfall } from './components/Waterfall';
-import { statusClassOf } from './filter';
+import { hasFailed } from './filter';
 import { pathOf } from './lib';
 import { buildTree } from './tree';
 import type { CapturedRequest } from './types';
@@ -120,7 +120,7 @@ function Overlay() {
   // is one page load that can last all day.
   const from = Math.max(0, inbound.map(isPage).lastIndexOf(true));
   const calls = inbound.slice(from).flatMap((e) => tree.children.get(e.id) ?? []);
-  const failed = calls.filter((c) => ['error', '4xx', '5xx'].includes(statusClassOf(c) ?? '')).length;
+  const failed = calls.filter(hasFailed).length;
   const repeated = calls.filter((c) => tree.repeats.has(c.id)).length;
   const cached = calls.filter((c) => c.cache).length;
   const tone = offline ? 'off' : failed ? 'bad' : repeated ? 'warn' : 'ok';

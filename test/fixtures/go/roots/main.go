@@ -31,7 +31,7 @@ func main() {
 		io.Copy(io.Discard, response.Body)
 		response.Body.Close()
 	}
-	fmt.Println(err, runtime.Version(), runtime.GOROOT(), os.Getenv("GOROOT"), strings.Split(os.Getenv("PATH"), ":")[0])
+	fmt.Println(err, runtime.Version(), runtime.GOROOT(), os.Getenv("GOROOT"), strings.Contains(os.Getenv("PATH"), "/netbridge/go/toolchains/"))
 	sort.Slice([]int{2, 1}, func(int, int) bool {
 		stack()
 		return false

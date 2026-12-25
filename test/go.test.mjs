@@ -447,9 +447,11 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
       fs.writeFileSync(path.join(cwd, 'debug.go'), 'package debug\n\nconst Name = "mine"\n');
       fs.writeFileSync(path.join(cwd, 'cmd', 'main.go'), 'package main\n\nimport (\n\t"debug"\n\t"net/http"\n\t"os"\n)\n\nfunc main() {\n\t_, err := http.Get(os.Getenv("ORIGIN") + "/json?case=debug")\n\tprintln(debug.Name, err == nil)\n}\n');
       const [plain, { calls, ...seen }] = [await run(real, ['run', './cmd'], { cwd }), await under(['go', 'run', './cmd'], { cwd })];
-      assert.deepEqual(plain, { stdout: '', stderr: 'mine true\n', ended: 'exit code 0' });
       assert.deepEqual(seen, plain);
-      assert.deepEqual(urls({ calls }), ['debug']);
+      // Go 1.22 takes no module of that name at all.
+      const isAllowed = go.minor > 22;
+      assert.equal(plain.stderr === 'mine true\n', isAllowed, plain.stderr);
+      assert.deepEqual(urls({ calls }), isAllowed ? ['debug'] : []);
     });
 
     describe('for the first time', () => {

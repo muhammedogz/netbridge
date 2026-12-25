@@ -73,8 +73,8 @@ const (
 	waitForFew = 20 * time.Millisecond
 )
 
-// Bytes of each body that are passed on. Of the rest only their number is.
-var bodyLimit = func() int {
+// BodyLimit is how many bytes of each body are passed on. Of the rest only their number is.
+var BodyLimit = func() int {
 	if limit, err := strconv.Atoi(os.Getenv("NETBRIDGE_BODY_LIMIT")); err == nil && limit >= 0 {
 		return limit
 	}
@@ -123,8 +123,8 @@ type Call struct {
 func Begin(start Start) *Call {
 	notForCache()
 	call := &Call{ID: prefix + strconv.FormatInt(counter.Add(1), 10), expected: -1}
-	call.sent = side{phase: "request", room: bodyLimit}
-	call.received = side{phase: "body", room: bodyLimit}
+	call.sent = side{phase: "request", room: BodyLimit}
+	call.received = side{phase: "body", room: BodyLimit}
 	first := &message{
 		PID: pid, Source: start.Source, Method: start.Method, URL: start.URL, Headers: listOf(start.Headers), HTTP2: start.HTTP2,
 		RequestStream: start.RequestStream, ResponseStream: start.ResponseStream,
@@ -167,11 +167,11 @@ func (c *Call) Request(url string, headers []Header) {
 	c.tell("request", &message{URL: url, Headers: listOf(headers)})
 }
 
-// RequestBody has the next piece of the body.
-func (c *Call) RequestBody(data []byte) {
+// RequestBody has the next piece of the body, which has `size` bytes. `data` may end at BodyLimit.
+func (c *Call) RequestBody(data []byte, size int) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
-	c.piece(&c.sent, data, len(data))
+	c.piece(&c.sent, data, size)
 }
 
 // Response has the status and the headers. `expected` is the length of the body, or -1. `hasMore`: there may be trailers behind it.

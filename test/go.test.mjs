@@ -159,6 +159,14 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
       too_slow: [/^GET \/slow > (200 OK x* ?)?.*context deadline exceeded/],
       context_over: [/^GET \/slow > (200 OK x* ?)?context deadline exceeded$/],
       cancel_request: ['GET / > net/http: request canceled'],
+      cancel_body: ['GET / > 200 OK x net/http: request canceled'],
+      large_up: [/^POST \/ u+ > 200 OK 33554432$/],
+      trailers_up: ['POST / then > 200 OK thenmap[X-Sum:[4]]'],
+      continue: ['POST / may I > 200 OK may I', 'POST / may I > 417 Expectation Failed'],
+      again: Array(2).fill('PUT / twice > 200 OK ok'),
+      body_moves: ['POST /from still here > 307 Temporary Redirect', 'POST /to still here > 200 OK still here'],
+      never_closed: Array(2).fill(/^GET \/json > 200 OK/),
+      in_init: [`GET /json ${JSON_}`],
       same_request: ['GET /json > 200 OK cancelled'],
       wrapped: [`GET /json ${JSON_}`],
       traced: [`GET /json ${JSON_}`],
@@ -254,6 +262,7 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         `slow for the client | Post "ORIGIN/echo?slow": context deadline exceeded (Client.Timeout exceeded while awaiting headers) false ${isDeadline} true 1`,
         `slow for the transport | Post "ORIGIN/echo?slow": net/http: timeout awaiting response headers false ${isDeadline} true 1`,
         'slow answer | 200 OK  late <nil> http://shop.test/slow true 3',
+        `slow for the user | Post "ORIGIN/echo?slow": ${go.minor < 23 ? 'context canceled' : 'the user left'} false false false 1`,
         'not mocked | 200 OK  {"echoed":"x"} <nil> ORIGIN/echo?real true 0',
         'own true <nil>',
       ]);
@@ -263,14 +272,14 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         [
           'response 201 two shoes', 'response 201 two shoes', 'response 303', 'response 200',
           'fail x dial tcp: connect: connection refused (no shoes today)', 'delay 200 x',
-          'delay x context deadline exceeded', 'delay x net/http: timeout awaiting response headers', 'response 200', '200 x',
+          'delay x context deadline exceeded', 'delay x net/http: timeout awaiting response headers', 'response 200', `delay x ${go.minor < 23 ? 'context canceled' : 'the user left'}`, '200 x',
         ]
       );
     });
   });
 
   describe('at its end', { concurrency: 2 }, () => {
-    for (const how of ['returns', 'exit', 'fatal', 'panics', 'in_a_goroutine', 'killed']) {
+    for (const how of ['returns', 'exit', 'fatal', 'panics', 'in_a_goroutine', 'killed', 'at_once', 'first']) {
       it(`has told all: ${how}`, async () => {
         const app = await both('ends', './ends');
         const [plain, { calls, ...seen }] = [await run(app.plain, [how]), await under([app.ours, how])];
@@ -330,6 +339,25 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
       slow.pause();
       const { stdout, ended } = await running;
       assert.deepEqual([stdout, ended], ['end\n', 'exit code 0']);
+      slow.close();
+    });
+
+    // Go gives a SIGPIPE to an app that asks for all signals. It comes with a write, so this is in the middle of a response.
+    it('that goes away while the app listens for signals', async () => {
+      const gone = await startSlowCollector({ after: 1 });
+      const running = run(await program(), ['signals'], at(gone.port));
+      await waitFor(() => gone.told.filter(({ phase }) => phase === 'body').length > 1, { intervalMs: 5 });
+      gone.close();
+      const { stdout, ended } = await running;
+      assert.deepEqual([stdout, ended], ['end\n', 'exit code 0']);
+    });
+
+    it('that never answers, and two goroutines that end the app', async () => {
+      const slow = await startSlowCollector();
+      for (const [how, code] of [['at_once', 0], ['first', 3]]) {
+        const { stdout, stderr, ended } = await run(await program(), [how], at(slow.port));
+        assert.deepEqual([stdout, stderr, ended], ['', '', `exit code ${code}`], how);
+      }
       slow.close();
     });
 

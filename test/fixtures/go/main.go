@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -168,7 +169,7 @@ var cases = []struct {
 		return strings.ReplaceAll(show(http.Post(at(name, "/boom"), "text/plain", strings.NewReader("x"))), "", "")
 	}},
 	{"too_slow", func(name string) string {
-		client := &http.Client{Timeout: 300 * time.Millisecond}
+		client := &http.Client{Timeout: 350 * time.Millisecond}
 		return show(client.Get(at(name, "/slow")))
 	}},
 	{"context_over", func(name string) string {
@@ -191,6 +192,118 @@ var cases = []struct {
 		_, err := transport.RoundTrip(request)
 		return said(err)
 	}},
+	{"cancel_body", func(name string) string {
+		over := make(chan bool)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, "x")
+			w.(http.Flusher).Flush()
+			<-over
+		}))
+		defer server.Close()
+		defer close(over)
+		transport := &http.Transport{}
+		request, _ := http.NewRequest("GET", server.URL+"/?case="+name, nil)
+		response, err := transport.RoundTrip(request)
+		if err != nil {
+			return said(err)
+		}
+		defer response.Body.Close()
+		time.AfterFunc(100*time.Millisecond, func() { transport.CancelRequest(request) })
+		stuck := time.AfterFunc(5*time.Second, func() { over <- true })
+		defer stuck.Stop()
+		body, err := io.ReadAll(response.Body)
+		if err == nil {
+			return "read to the end"
+		}
+		return fmt.Sprint(string(body), " ", said(err))
+	}},
+	{"large_up", func(name string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n, _ := io.Copy(io.Discard, r.Body)
+			fmt.Fprint(w, n)
+		}))
+		defer server.Close()
+		data := bytes.Repeat([]byte("u"), 32<<20)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		answer := show(http.Post(server.URL+"/?case="+name, "text/plain", bytes.NewReader(data)))
+		runtime.ReadMemStats(&after)
+		return fmt.Sprint(strings.ReplaceAll(answer, server.URL, ""), " copied=", after.TotalAlloc-before.TotalAlloc > 16<<20)
+	}},
+	{"trailers_up", func(name string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			fmt.Fprint(w, string(body), r.Trailer)
+		}))
+		defer server.Close()
+		request, _ := http.NewRequest("POST", server.URL+"/?case="+name, io.MultiReader(strings.NewReader("then")))
+		request.Trailer = http.Header{"X-Sum": {"4"}}
+		return strings.ReplaceAll(show(http.DefaultClient.Do(request)), server.URL, "")
+	}},
+	{"continue", func(name string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("no") != "" {
+				w.WriteHeader(417)
+				return
+			}
+			io.Copy(w, r.Body)
+		}))
+		defer server.Close()
+		answers := ""
+		for _, query := range []string{"", "&no=1"} {
+			request, _ := http.NewRequest("POST", server.URL+"/?case="+name+query, strings.NewReader("may I"))
+			request.Header.Set("Expect", "100-continue")
+			answers += show((&http.Client{Transport: &http.Transport{ExpectContinueTimeout: 10 * time.Second}}).Do(request))
+		}
+		return strings.ReplaceAll(answers, server.URL, "")
+	}},
+	{"again", func(name string) string {
+		// The second one gets a connection that the server closes, and is made once more on another.
+		listener, _ := net.Listen("tcp", "127.0.0.1:0")
+		defer listener.Close()
+		go func() {
+			for count := 0; ; count++ {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				buffer := bufio.NewReader(conn)
+				for i := 0; i < 2-count; i++ {
+					request, err := http.ReadRequest(buffer)
+					if err != nil {
+						break
+					}
+					io.Copy(io.Discard, request.Body)
+					if count == 0 && i == 1 {
+						break
+					}
+					io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+				}
+				conn.Close()
+			}
+		}()
+		client := &http.Client{Transport: &http.Transport{}}
+		answers := ""
+		for i := 0; i < 2; i++ {
+			request, _ := http.NewRequest("PUT", "http://"+listener.Addr().String()+"/?case="+name, strings.NewReader("twice"))
+			request.Header["Idempotency-Key"] = []string{"1"}
+			answers += show(client.Do(request))
+		}
+		return strings.ReplaceAll(answers, listener.Addr().String(), "")
+	}},
+	{"body_moves", func(name string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/from" {
+				w.Header().Set("Location", "/to?"+r.URL.RawQuery)
+				w.WriteHeader(307)
+				return
+			}
+			io.Copy(w, r.Body)
+		}))
+		defer server.Close()
+		return strings.ReplaceAll(show(http.Post(server.URL+"/from?case="+name, "text/plain", strings.NewReader("still here"))), server.URL, "")
+	}},
+	{"in_init", func(string) string { return fromInit }},
 	{"no_url", func(name string) string {
 		_, err := http.DefaultTransport.RoundTrip(&http.Request{Header: http.Header{}})
 		_, other := http.Get("ftp://nowhere/")
@@ -332,6 +445,17 @@ var cases = []struct {
 		}
 		return fmt.Sprint(runtime.NumGoroutine())
 	}},
+	{"never_closed", func(name string) string {
+		transport := &http.Transport{}
+		for i := 0; i < 2; i++ {
+			response, err := (&http.Client{Transport: transport}).Get(at(name, "/json"))
+			if err != nil {
+				return said(err)
+			}
+			response.Body.Read(make([]byte, 1))
+		}
+		return "left"
+	}},
 }
 
 type endless struct{}
@@ -393,6 +517,15 @@ func serve(name string) string {
 	}
 	call(context.Background(), "nobody")
 	return strings.Join(answers, ", ")
+}
+
+// A call before main() has begun.
+var fromInit string
+
+func init() {
+	if len(os.Args) == 1 {
+		fromInit = show(http.Get(at("in_init", "/json")))
+	}
 }
 
 func main() {

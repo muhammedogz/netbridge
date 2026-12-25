@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -93,6 +94,11 @@ func show(message proto.Message, err error) string {
 }
 
 func main() {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, module := range info.Deps {
+			fmt.Println(module.Path, module.Version, module.Sum, module.Replace)
+		}
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
@@ -136,7 +142,12 @@ func main() {
 	cancel()
 	for err = nil; err == nil; _, err = down.Recv() {
 	}
+	// One that is still open as its connection closes.
+	left, _ := client.StreamingInputCall(ctx)
+	left.Send(&pb.StreamingInputCallRequest{Payload: payload("f")})
 	conn.Close()
+	_, err = left.CloseAndRecv()
+	fmt.Println("left open", show(nil, err))
 	rpcs.Stop()
 
 	nobody, _ := grpc.NewClient("127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))

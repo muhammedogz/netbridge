@@ -4,7 +4,7 @@
  *   node go-overlay.js <the real go> run -race .
  *
  * It prints the arguments with an -overlay among them, each with a zero byte
- * behind it. The overlay is a file that names others: those of our agent, which
+ * behind it, and GOROOT=<folder> in front if it takes the `go` in there. The overlay is a file that names others: those of our agent, which
  * are new in net/http and runtime, and copies of a few files of the standard
  * library with calls to the agent put in. Go keeps what it builds by what is in
  * the files, so a run without netbridge never gets any of this.
@@ -13,7 +13,7 @@
  * ever. The first time for a version of Go the files are compiled here, so that
  * a mistake in them can't become an error in the build of the user.
  */
-import { execFileSync, spawnSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -95,21 +95,22 @@ function ownFolder(): string {
 class Overlay {
   constructor(
     readonly folder: string,
+    readonly home: string,
     readonly replace: Replace = {}
   ) {}
 
   /** Have the go command find that text in a file. */
   put(file: string, text: string): void {
     const own = path.join(this.folder, `${nameFor(text)}-${path.basename(file)}`);
-    if (!fs.existsSync(own) || fs.statSync(own).size !== Buffer.byteLength(text)) write(own, text);
+    write(own, text);
     this.replace[file] = own;
   }
 
   /** Files of the agent that are new in a package. */
   add(folder: string, ...names: string[]): void {
     for (const name of names) {
-      const text = fs.readFileSync(path.join(AGENT, name), 'utf8').replace('"net/http/netbridge"', `netbridge "${HOME}"`);
-      this.put(path.join(folder, name.startsWith('netbridge/') ? path.basename(name) : `netbridge_${name.replace('/', '_')}`), text);
+      const text = fs.readFileSync(path.join(AGENT, name), 'utf8').replace('"net/http/netbridge"', `netbridge "${this.home}"`);
+      this.put(path.join(folder, name.startsWith('netbridge/') ? path.basename(name) : `netbridge_${name.replace(/\//g, '_')}`), text);
     }
   }
 
@@ -124,42 +125,104 @@ class Overlay {
   save(): string {
     const text = JSON.stringify({ Replace: this.replace });
     const file = path.join(this.folder, `${nameFor(text)}.json`);
-    if (!fs.existsSync(file)) write(file, text);
+    write(file, text);
     return file;
   }
 }
 
 /** Several of these can run at the same time: none may find half a file. */
 function write(file: string, text: string): void {
+  if (has(file) && fs.readFileSync(file, 'utf8') === text) return;
+  replace(file, (draft) => fs.writeFileSync(draft, text, { mode: 0o600 }));
+}
+
+function replace(file: string, make: (draft: string) => void): void {
   const draft = `${file}.${process.pid}`;
-  fs.writeFileSync(draft, text, { mode: 0o600 });
-  fs.renameSync(draft, file);
+  try {
+    make(draft);
+    fs.renameSync(draft, file);
+  } catch (error) {
+    fs.rmSync(draft, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 const has = (file: string) => fs.existsSync(file);
 
 /**
  * Our package can't have a folder of its own: `go vet`, which `go test` runs,
- * starts in it, and older versions of Go look for it too. `debug` has been there
- * forever, with nothing but other packages in it.
+ * starts in it, and older versions of Go look for it too. These have been there
+ * forever, with nothing but other packages in them. One is a package of its own
+ * then, which it can't be if a module of the user has that name.
  */
-const HOME = 'debug';
+function homeFor({ GOMOD, GOWORK }: GoEnv, run: (...args: string[]) => string, modfile?: string): string {
+  const files = [GOMOD, GOWORK, modfile].filter((file): file is string => !!file && file !== '/dev/null' && has(file));
+  let text = files.map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+  if (files.includes(GOWORK)) text += run('list', '-m');
+  const names = new Set(text.split(/[\s"`]+/));
+  const home = ['debug', 'index', 'container'].find((name) => !names.has(name));
+  if (!home) throw new NotThis('the modules have all the names that would do');
+  return home;
+}
+
+const quote = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
+
+/**
+ * A GOROOT for a toolchain that Go has downloaded, since go.mod asks for a newer
+ * one. That is in the module cache, where Go lets nobody replace a file. So this
+ * is a folder outside of it, with links to all that is in there. Only the linker
+ * is a script: it is told of the real folder, which a program has in its traces
+ * and in runtime.GOROOT().
+ */
+function linkedRoot(folder: string, { GOROOT, GOOS, GOARCH }: GoEnv): string {
+  const root = path.join(folder, 'toolchains', nameFor(GOROOT));
+  if (has(root)) return root;
+  const tools = path.join('pkg', 'tool', `${GOOS}_${GOARCH}`);
+  const linker = path.join(tools, 'link');
+  fs.mkdirSync(path.dirname(root), { recursive: true });
+  try {
+    replace(root, (draft) => {
+      const link = (inside: string) => {
+        fs.mkdirSync(path.join(draft, inside));
+        for (const name of fs.readdirSync(path.join(GOROOT, inside))) {
+          const one = path.join(inside, name);
+          if (one === linker) continue;
+          if (`${tools}/`.startsWith(`${one}/`)) link(one);
+          else fs.symlinkSync(path.join(GOROOT, one), path.join(draft, one));
+        }
+      };
+      link('');
+      const script = `#!/bin/sh\nif [ "$GOROOT" = ${quote(root)} ]; then export GOROOT=${quote(GOROOT)}; fi\nexec ${quote(path.join(GOROOT, linker))} "$@"\n`;
+      fs.writeFileSync(path.join(draft, linker), script, { mode: 0o700 });
+      // A disk may allow no programs.
+      execFileSync(path.join(draft, linker), ['-V=full'], { stdio: 'ignore' });
+    });
+  } catch (error) {
+    if (!has(root)) throw error; // or another one of these was faster
+  }
+  return root;
+}
 
 /** The standard library: the agent itself, net/http that calls it, and goroutines that inherit what they work for. */
-function standardLibrary(overlay: Overlay, env: GoEnv): void {
-  const src = path.join(env.GOROOT, 'src');
-  if (fs.readdirSync(path.join(src, HOME)).some((name) => name.endsWith('.go'))) throw new NotThis(`there is something in ${HOME}`);
+function standardLibrary(overlay: Overlay, env: GoEnv, root: string): void {
+  const src = path.join(root, 'src');
+  if (fs.readdirSync(path.join(src, overlay.home)).some((name) => name.endsWith('.go'))) throw new NotThis(`there is something in ${overlay.home}`);
   const http = path.join(src, 'net', 'http');
   const runtime = path.join(src, 'runtime');
 
   // All edits stay on their line: those in a trace of the app are the same as ever.
   overlay.change(path.join(runtime, 'runtime2.go'), [/^(\tlabels +unsafe\.Pointer)( \/\/.*)$/, '$1; netbridge unsafe.Pointer$2']);
+  // The function itself, as the hooks of the runtime can't be used: in Go 1.22 the app crashes if two goroutines end it at the same time.
+  const exits = ['proc.go', 'exithook.go'].map((name) => path.join(runtime, name)).find((file) => has(file) && /^func runExitHooks\(/m.test(fs.readFileSync(file, 'utf8')));
+  if (!exits) throw new NotThis('no runExitHooks');
+  const ending: [RegExp, string] = [/^(func runExitHooks\(\w+ int\) \{)$/, '$1 netbridgeEnds(); defer netbridgeEnded();'];
   overlay.change(
     path.join(runtime, 'proc.go'),
     [/^(\tgp\.labels = nil)$/, '$1; gp.netbridge = nil'],
-    [/^(\t\t\tnewg\.labels = mp\.curg\.labels)$/, '$1; newg.netbridge = mp.curg.netbridge']
+    [/^(\t\t\tnewg\.labels = mp\.curg\.labels)$/, '$1; newg.netbridge = mp.curg.netbridge'],
+    ...(exits.endsWith('proc.go') ? [ending] : [])
   );
-  const hooks = has(path.join(src, 'internal', 'runtime', 'exithook'));
+  if (!exits.endsWith('proc.go')) overlay.change(exits, ending);
   const g = fs.readFileSync(path.join(runtime, 'runtime2.go'), 'utf8');
   const bubble = /^\t(bubble|syncGroup) +\*/m.exec(g)?.[1];
   overlay.add(runtime, 'runtime/netbridge.go');
@@ -167,17 +230,37 @@ function standardLibrary(overlay: Overlay, env: GoEnv): void {
     path.join(runtime, 'netbridge_version.go'),
     `package runtime
 
-${hooks ? 'import "internal/runtime/exithook"\n' : ''}
-// NetbridgeAtExit has something run when the process ends, also by os.Exit.
-func NetbridgeAtExit(run func()) { ${hooks ? 'exithook.Add(exithook.Hook{F: run, RunOnFailure: true})' : 'addExitHook(run, true)'} }
-
 // NetbridgeInBubble says whether this goroutine is one of testing/synctest.
 func NetbridgeInBubble() bool { return ${bubble ? `getg().${bubble} != nil` : 'false'} }
 `
   );
 
-  const agent = path.join(src, HOME);
-  overlay.add(agent, ...['start', 'link', 'call', 'rules', 'lines'].map((name) => `netbridge/${name}.go`));
+  if (root !== env.GOROOT) {
+    // The go command gives its variables to the program that it runs.
+    overlay.change(path.join(runtime, 'runtime1.go'), [/^(\t\tenvs\[i\] = )(gostring\(argv_index\(argv, argc\+1\+i\)\))$/, '$1netbridgeVariable($2)']);
+    const [ours, real] = [root, env.GOROOT].map((one) => JSON.stringify(one));
+    overlay.put(
+      path.join(runtime, 'netbridge_root.go'),
+      `package runtime
+
+func netbridgeVariable(one string) string {
+	if one == "GOROOT="+${ours} {
+		return "GOROOT=" + ${real}
+	}
+	if start := "PATH=" + ${ours} + "/bin"; hasPrefix(one, start) {
+		return "PATH=" + ${real} + "/bin" + one[len(start):]
+	}
+	return one
+}
+`
+    );
+  }
+
+  overlay.add(path.join(runtime, 'debug'), 'runtime/debug/modules.go');
+  overlay.change(path.join(runtime, 'debug', 'mod.go'), [/^\tdata := modinfo\(\)$/, '\tdata := netbridgeModules(modinfo())']);
+
+  const agent = path.join(src, overlay.home);
+  overlay.add(agent, ...['start', 'link', 'conn', 'call', 'rules', 'lines'].map((name) => `netbridge/${name}.go`));
   overlay.put(
     path.join(agent, 'paths.go'),
     `package netbridge
@@ -195,7 +278,11 @@ const (
     /^\treturn t\.roundTrip\(req\)$/,
     '\tif nbCall := nbBegin(t, req); nbCall != nil { if nbCall.IsDiverted() { return nbCall.Divert() }; return nbCall.Answered(t.roundTrip(nbCall.Out())) }; return t.roundTrip(req)',
   ]);
-  overlay.change(path.join(http, 'transport.go'), [/^(func \(t \*Transport\) CancelRequest\(req \*Request\) \{)$/, '$1 req = nbSent(req)']);
+  const transport = path.join(http, 'transport.go');
+  overlay.change(transport, [/^(\torigReq := )req$/, '$1nbOriginal(req)']);
+  // Go 1.22 has no other error for the app than that of the context.
+  const cause = /context\.Cause\(/.test(fs.readFileSync(transport, 'utf8')) ? 'context.Cause(ctx)' : 'ctx.Err()';
+  overlay.put(path.join(http, 'netbridge_version.go'), `package http\n\nimport "context"\n\n// nbOver is why a context is over, as a Transport says it.\nfunc nbOver(ctx context.Context) error { return ${cause} }\n`);
   overlay.change(
     path.join(http, 'server.go'),
     [/^(func \(sh serverHandler\) ServeHTTP\(rw ResponseWriter, req \*Request\) \{)$/, '$1 nbServed := NetbridgeServe(rw, req); defer nbServed.End()'],
@@ -221,6 +308,25 @@ interface Module {
   Path: string;
   Version?: string;
   Dir?: string;
+  Sum?: string;
+  Replace?: Module;
+}
+
+/** Modules, as `go list -m -json` prints them one after the other. */
+const parsed = (text: string): Module[] => text.split(/^(?=\{)/m).filter((one) => one.trim()).map((one) => JSON.parse(one));
+
+/**
+ * What the build info of a program has behind the path and the version of a
+ * module, if that comes from the cache as ever. It is in the name of our folder
+ * for it, from where agents/go/runtime/debug/modules.go puts it back.
+ */
+function behind(module: Module, sums: string): string {
+  const sum = ({ Path, Version, Sum }: Module) => Sum ?? sums.split('\n').find((line) => line.startsWith(`${Path} ${Version} `))?.split(' ')[2].trim() ?? '';
+  const by = module.Replace;
+  const text = by ? `\n=>\t${by.Path}\t${by.Version}\t${sum(by)}` : `\t${sum(module)}`;
+  const name = text.replace(/\//g, '!').replace(/\t/g, '$').replace(/\n/g, '&');
+  // As long as a name may be. Not in there, it shows our folder.
+  return name.length > 255 ? 'long' : name;
 }
 
 /**
@@ -247,28 +353,23 @@ function modules(overlay: Overlay, env: GoEnv, run: (...args: string[]) => strin
     const named = main === GOWORK ? wanted : wanted.filter((name) => text.includes(name));
     if (!named.length) return [];
     // Those that aren't there, or not downloaded, have no folder.
-    const list = run('list', '-e', '-m', '-f', '{{.Path}}\t{{.Version}}\t{{.Dir}}', ...named);
-    found = list.trim().split('\n').map((line) => {
-      const [Path, Version, Dir] = line.split('\t');
-      return { Path, Version, Dir };
-    });
+    found = parsed(run('list', '-e', '-m', '-json', ...named));
   }
+  // Older versions of Go don't say the sum.
+  const sums = [GOMOD.replace(/mod$/, 'sum'), `${main}.sum`].filter(has).map((file) => fs.readFileSync(file, 'utf8')).join('\n');
 
   const packages: string[] = [];
   const replaced: string[] = [];
-  for (const { Path, Version, Dir } of found) {
+  for (const module of found) {
+    const { Path, Version, Dir } = module;
     const { inside, change } = MODULES[Path];
     if (!Dir || !has(path.join(Dir, inside, 'server.go'))) continue;
     let folder = Dir;
     if (Dir.startsWith(env.GOMODCACHE + path.sep)) {
       // `go work edit` would take an @ in the name for the start of a version.
-      folder = path.join(overlay.folder, 'modules', nameFor(Dir), path.basename(Dir).split('@')[0]);
+      folder = path.join(overlay.folder, 'modules', nameFor(Dir), behind(module, sums), path.basename(Dir).split('@')[0]);
       fs.mkdirSync(path.dirname(folder), { recursive: true });
-      if (!has(folder)) {
-        const draft = `${folder}.${process.pid}`;
-        fs.symlinkSync(Dir, draft);
-        fs.renameSync(draft, folder);
-      }
+      if (!has(folder)) replace(folder, (draft) => fs.symlinkSync(Dir, draft));
       replaced.push(`${Path}@${Version}=${folder}`);
     }
     const before = { ...overlay.replace };
@@ -335,7 +436,6 @@ function given(file: string, cwd: string): Replace {
   return Object.fromEntries(Object.entries(replace).map(([from, to]) => [path.resolve(cwd, from), to && path.resolve(cwd, to)]));
 }
 
-/** What to start the go command with. */
 /** Whether a pattern is about packages of the user alone. */
 function isOwn(pattern: string, { GOMOD }: GoEnv): boolean {
   if (/^\.\.?(\/|$)/.test(pattern)) return true;
@@ -343,22 +443,20 @@ function isOwn(pattern: string, { GOMOD }: GoEnv): boolean {
   return !!module && (pattern === module || pattern.startsWith(`${module}/`));
 }
 
-function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
+/** What to start the go command with. */
+async function argumentsFor(go: string, [command, ...rest]: string[]): Promise<string[]> {
   // -C has to be the first one, and says where all paths start.
   const inFront = /^--?C$/.test(rest[0] ?? '') ? 2 : /^--?C=/.test(rest[0] ?? '') ? 1 : 0;
   const folder = rest.slice(0, inFront);
   const others = rest.slice(inFront);
   const flags = flagsOf(command, others);
   const cwd = path.resolve(inFront ? (folder[1] ?? folder[0].replace(/^--?C=/, '')) : '.');
-  const start = (args: string[]) => ({ command: args, options: { cwd, encoding: 'utf8' as const, maxBuffer: MAX_OUTPUT, stdio: ['ignore', 'pipe', 'ignore'] as any } });
-  const run = (...args: string[]) => {
-    const { command: list, options } = start(args);
-    return execFileSync(go, list, options);
-  };
+  const run = (...args: string[]) => execFileSync(go, args, { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, stdio: ['ignore', 'pipe', 'ignore'] });
   const env: GoEnv = JSON.parse(run('env', '-json', ...NAMES));
 
   const minor = Number(/^go1\.(\d+)/.exec(env.GOVERSION)?.[1]);
   if (!(minor >= 22)) throw new NotThis(`${env.GOVERSION} is older than Go 1.22`);
+  if (!['linux', 'darwin'].includes(env.GOOS)) throw new NotThis(`${env.GOOS} was never tried`);
   // That is not for this machine, so nobody is going to run it here.
   if (env.GOOS !== env.GOHOSTOS || env.GOARCH !== env.GOHOSTARCH) throw new NotThis(`it is built for ${env.GOOS}/${env.GOARCH}`);
   if (cwd === env.GOROOT || cwd.startsWith(env.GOROOT + path.sep)) throw new NotThis('that is Go itself');
@@ -375,10 +473,17 @@ function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   if (command === 'test' && minor < 24 && flag('vet') !== 'off') throw new NotThis('go test needs Go 1.24, or -vet=off');
   const own = flag('overlay');
 
-  const overlay = new Overlay(ownFolder(), own ? given(own, cwd) : {});
+  const folderOfOurs = ownFolder();
+  const overlay = new Overlay(folderOfOurs, homeFor(env, run, flag('modfile') && path.resolve(cwd, flag('modfile')!)), own ? given(own, cwd) : {});
   const before = Object.keys(overlay.replace);
   if (before.some((file) => file.startsWith(env.GOROOT + path.sep) || /go\.(mod|work)$/.test(file))) throw new NotThis('the overlay of the user is about the same files');
-  standardLibrary(overlay, env);
+  const isDownloaded = env.GOROOT.startsWith(env.GOMODCACHE + path.sep);
+  const root = isDownloaded ? linkedRoot(folderOfOurs, env) : env.GOROOT;
+  if (isDownloaded) {
+    go = path.join(root, 'bin', 'go');
+    process.env.GOROOT = root;
+  }
+  standardLibrary(overlay, env, root);
   const withoutModules = { ...overlay.replace };
 
   const more: string[] = [];
@@ -391,16 +496,16 @@ function argumentsFor(go: string, [command, ...rest]: string[]): string[] {
   let file: string | undefined;
   try {
     const packages = modules(overlay, env, run, flags);
-    if (packages.length) file = tried(go, cwd, env, overlay, more, packages);
+    if (packages.length) file = await tried(go, cwd, env, overlay, more, packages);
   } catch (error) {
     debug((error as Error).message);
   }
-  file ??= tried(go, cwd, env, new Overlay(overlay.folder, withoutModules), more, ['net/http']);
+  file ??= await tried(go, cwd, env, new Overlay(overlay.folder, overlay.home, withoutModules), more, ['net/http']);
   if (!file) throw new NotThis('the files of netbridge could not be compiled');
 
   // The last one counts, and that is the user's own.
   const kept = own && flagIn(flags, 'overlay') ? withoutOverlay(others, flags.length) : others;
-  return [command, ...folder, `-overlay=${file}`, ...kept];
+  return [...(isDownloaded ? [`GOROOT=${root}`] : []), command, ...folder, `-overlay=${file}`, ...kept];
 }
 
 function withoutOverlay(args: string[], end: number): string[] {
@@ -408,30 +513,61 @@ function withoutOverlay(args: string[], end: number): string[] {
 }
 
 /** The file for -overlay, once it was seen to compile. Go keeps the result, so the build of the user goes on from there. */
-function tried(go: string, cwd: string, env: GoEnv, overlay: Overlay, more: string[], packages: string[]): string | undefined {
+async function tried(go: string, cwd: string, env: GoEnv, overlay: Overlay, more: string[], packages: string[]): Promise<string | undefined> {
   const file = overlay.save();
-  const how = nameFor(JSON.stringify([file, env.GOVERSION, env.GOEXPERIMENT, packages]));
+  const how = nameFor(JSON.stringify([file, env.GOROOT, env.GOVERSION, env.GOEXPERIMENT, packages]));
   const works = path.join(overlay.folder, `${how}.works`);
   const fails = path.join(overlay.folder, `${how}.fails`);
   if (has(works)) return file;
-  if (has(fails)) return undefined;
+  // Not for good, as the reason may have been another one after all.
+  if (has(fails) && Date.now() - fs.statSync(fails).mtimeMs < RETRY_MS) return undefined;
   if (process.stderr.isTTY && process.env.NETBRIDGE_QUIET !== '1') process.stderr.write(`[netbridge] preparing ${env.GOVERSION}, which takes a while the first time\n`);
-  const { status, stderr } = spawnSync(go, ['build', `-overlay=${file}`, ...more, ...packages], { cwd, encoding: 'utf8', maxBuffer: MAX_OUTPUT, stdio: ['ignore', 'ignore', 'pipe'] });
+  const { status, stderr } = await compile(go, ['build', `-overlay=${file}`, ...more, ...packages], cwd);
   if (status === 0) {
     write(works, '');
     return file;
   }
   debug(stderr);
-  // Only what the compiler says is about our files. A full disk, or a package that can't be downloaded, is over some time.
-  if (stderr?.includes('netbridge') || /^# (net\/http|runtime|google|golang)/m.test(stderr ?? '')) write(fails, stderr);
+  if (isAboutCode(stderr)) {
+    fs.rmSync(fails, { force: true });
+    write(fails, stderr);
+  }
   return undefined;
+}
+
+const RETRY_MS = 3_600_000;
+
+/** Whether the compiler didn't take a line of code. A full disk, or a package that can't be downloaded, is over some time. */
+function isAboutCode(stderr: string): boolean {
+  return /^# .+\n(?:.*\n)*?.*\.go:\d+:\d+: /m.test(stderr) && !/no space left|signal: |cannot allocate|too many open files|input\/output error/.test(stderr);
+}
+
+/** Runs the go command. If this process is told to end, all that it has started ends too. */
+function compile(go: string, args: string[], cwd: string): Promise<{ status: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    // With a group of its own, that has the compilers in it.
+    const child = spawn(go, args, { cwd, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+      process.once(signal, () => {
+        try {
+          process.kill(-child.pid!, 'SIGTERM');
+        } catch {}
+        process.exit(1);
+      });
+    }
+    let stderr = '';
+    child.stderr!.setEncoding('utf8').on('data', (text: string) => {
+      if (stderr.length < MAX_OUTPUT) stderr += text;
+    });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stderr }));
+  });
 }
 
 if (require.main === module) {
   const [go, ...args] = process.argv.slice(2);
-  try {
-    process.stdout.write([...argumentsFor(go, args), 'netbridge'].map((arg) => `${arg}\0`).join(''));
-  } catch (error) {
-    debug((error as Error).message);
-  }
+  argumentsFor(go, args).then(
+    (all) => process.stdout.write([...all, 'netbridge'].map((arg) => `${arg}\0`).join('')),
+    (error: Error) => debug(error.message)
+  );
 }

@@ -44,6 +44,9 @@ func main() {
 	show("slow for the client", &http.Client{Timeout: 100 * time.Millisecond}, post(os.Getenv("ORIGIN")+"/echo?slow", strings.NewReader("x")))
 	show("slow for the transport", &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 100 * time.Millisecond}}, post(os.Getenv("ORIGIN")+"/echo?slow", strings.NewReader("x")))
 	show("slow answer", plain, post("http://shop.test/slow", nil))
+	ctx, cancel := context.WithCancelCause(context.Background())
+	time.AfterFunc(100*time.Millisecond, func() { cancel(errors.New("the user left")) })
+	show("slow for the user", plain, post(os.Getenv("ORIGIN")+"/echo?slow", strings.NewReader("x")).WithContext(ctx))
 	show("not mocked", plain, post(os.Getenv("ORIGIN")+"/echo?real", strings.NewReader("x")))
 	// The API of netbridge, which is neither shown nor mocked.
 	response, err := http.Get("http://127.0.0.1:" + os.Getenv("NETBRIDGE_PORT") + "/api/requests")

@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// nbInside is in the context of a call that is being told of: a Transport can hand it on to another one.
+// nbInside is in the context of a call that is being told of, with the *NetbridgeCall: a Transport can hand it on to another one.
 type nbInside struct{}
 
 func nbHeaders(headers Header) []netbridge.Header {
@@ -52,12 +52,11 @@ type NetbridgeCall struct {
 	told int64
 }
 
-// The requests of the app that are out as another one, for CancelRequest.
-var nbOut sync.Map
-
-func nbSent(request *Request) *Request {
-	if call, ok := nbOut.Load(request); ok {
-		return call.(*NetbridgeCall).request
+// nbOriginal is the request of the app for one that goes out in its place. The
+// Transport keeps it for CancelRequest, for as long as it can be cancelled.
+func nbOriginal(request *Request) *Request {
+	if call, _ := request.Context().Value(nbInside{}).(*NetbridgeCall); call != nil && call.request == request {
+		return call.original
 	}
 	return request
 }
@@ -90,7 +89,7 @@ func NetbridgeBegin(request *Request, timeout time.Duration) (begun *NetbridgeCa
 	call.Call = netbridge.Begin(netbridge.Start{
 		Method: method, URL: address, Headers: nbHeaders(request.Header), Stack: netbridge.Here(), Parent: netbridge.InboundIn(ctx), Rule: call.rule,
 	})
-	ctx = context.WithValue(ctx, nbInside{}, true)
+	ctx = context.WithValue(ctx, nbInside{}, call)
 	if !call.IsDiverted() {
 		// This tells of the headers that the client adds by itself.
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
@@ -101,7 +100,6 @@ func NetbridgeBegin(request *Request, timeout time.Duration) (begun *NetbridgeCa
 	}
 	call.request = request.WithContext(ctx)
 	call.watchBody()
-	nbOut.Store(request, call)
 	return call
 }
 
@@ -136,12 +134,11 @@ func (c *NetbridgeCall) wroteHeaders() {
 	}
 }
 
-// nbInMemory has the bytes of a body that is there already, without reading it.
-func nbInMemory(body io.Reader) ([]byte, bool) {
-	var length int
+// nbInMemory has the length of a body that is there already, and the bytes of it that are passed on, without reading it.
+func nbInMemory(body io.Reader) (data []byte, length int, ok bool) {
 	switch of := body.(type) {
 	case *bytes.Buffer:
-		return of.Bytes(), true
+		return of.Bytes(), of.Len(), true
 	case *bytes.Reader:
 		length = of.Len()
 		copied := *of
@@ -154,11 +151,11 @@ func nbInMemory(body io.Reader) ([]byte, bool) {
 		if inner, ok := unwrapNopCloser(body); ok {
 			return nbInMemory(inner)
 		}
-		return nil, false
+		return nil, 0, false
 	}
-	data := make([]byte, length)
+	data = make([]byte, min(length, netbridge.BodyLimit))
 	n, _ := io.ReadFull(body, data)
-	return data[:n], true
+	return data[:n], length, true
 }
 
 func (c *NetbridgeCall) watchBody() {
@@ -166,8 +163,8 @@ func (c *NetbridgeCall) watchBody() {
 	if body == nil || body == NoBody {
 		return
 	}
-	if data, ok := nbInMemory(body); ok {
-		c.RequestBody(data)
+	if data, length, ok := nbInMemory(body); ok {
+		c.RequestBody(data, length)
 		return
 	}
 	c.request.Body = &nbRequestBody{ReadCloser: body, call: c}
@@ -201,14 +198,14 @@ func (b *nbRequestBody) told(p []byte, n int) {
 	start := b.at
 	b.at += int64(n)
 	if b.at > b.call.told {
-		b.call.RequestBody(p[max(0, b.call.told-start):n])
+		piece := p[max(0, b.call.told-start):n]
+		b.call.RequestBody(piece, len(piece))
 		b.call.told = b.at
 	}
 }
 
 // Answered has what came of the call, and returns what the app gets.
 func (c *NetbridgeCall) Answered(response *Response, err error) (*Response, error) {
-	nbOut.Delete(c.original)
 	if response != nil && response.Request == c.request {
 		response.Request = c.original
 	}
@@ -306,7 +303,7 @@ func (c *NetbridgeCall) hold() error {
 	select {
 	case <-timer.C:
 	case <-c.original.Context().Done():
-		return c.original.Context().Err()
+		return nbOver(c.original.Context())
 	case <-c.original.Cancel:
 		return errRequestCanceled
 	}
@@ -343,7 +340,7 @@ func (c *NetbridgeCall) Divert() (*Response, error) {
 	}
 	request.Header.Set("X-Netbridge-Token", netbridge.Token())
 	// Not that of the app, which may have a proxy or connections of its own. And none is kept, nor the goroutines of it.
-	transport := &Transport{DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: c.timeout}
+	transport := &Transport{DialContext: netbridge.Dial, DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: c.timeout}
 	response, err := transport.roundTrip(request)
 	if response != nil {
 		response.Request = c.original

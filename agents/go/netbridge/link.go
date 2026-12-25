@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"strconv"
 	"sync"
@@ -53,8 +52,7 @@ type connection struct {
 	// Bytes in the queue and in unsent.
 	waiting atomic.Int64
 
-	conn   *net.TCPConn
-	raw    syscall.RawConn
+	conn   *quietConn
 	unsent []byte
 	// Whether the first list of rules has come. Only the collector sends one,
 	// and nobody else is told anything. This and the next two are read
@@ -225,8 +223,8 @@ func (l *connection) wrote(count int) {
 func (l *connection) writeSome() error {
 	var n int
 	var err error
-	if rawErr := l.raw.Write(func(fd uintptr) bool {
-		n, err = syscall.Write(int(fd), l.unsent)
+	if rawErr := l.conn.raw.Write(func(fd uintptr) bool {
+		n, err = sendQuietly(fd, l.unsent)
 		return true
 	}); rawErr != nil {
 		return rawErr
@@ -265,24 +263,20 @@ func (l *connection) connect() bool {
 	if l.over || time.Now().Before(l.retryAt) {
 		return false
 	}
-	conn, err := net.DialTimeout("tcp", ownHosts[0], shortPatience)
+	conn, err := dial(shortPatience)
 	if err != nil {
 		l.disconnect()
 		return false
 	}
-	tcp, _ := conn.(*net.TCPConn)
-	raw, err := tcp.SyscallConn()
-	if err == nil {
-		conn.SetWriteDeadline(time.Now().Add(shortPatience))
-		_, err = conn.Write(head)
-		conn.SetWriteDeadline(time.Time{})
-	}
+	conn.SetWriteDeadline(time.Now().Add(shortPatience))
+	_, err = conn.Write(head)
+	conn.SetWriteDeadline(time.Time{})
 	if err != nil {
 		conn.Close()
 		l.disconnect()
 		return false
 	}
-	l.conn, l.raw = tcp, raw
+	l.conn = conn
 	l.received = nil
 	l.waitUntil.Store(time.Now().Add(longPatience).UnixNano())
 	l.connected.Store(true)
@@ -304,7 +298,7 @@ func (l *connection) disconnect() {
 	if l.conn != nil {
 		l.conn.Close()
 	}
-	l.conn, l.raw = nil, nil
+	l.conn = nil
 	l.gone.Add(1)
 	l.connected.Store(false)
 	// Nobody is there who could answer for them.
@@ -363,7 +357,7 @@ func (l *connection) drain() error {
 	for {
 		var n int
 		var err error
-		if rawErr := l.raw.Read(func(fd uintptr) bool {
+		if rawErr := l.conn.raw.Read(func(fd uintptr) bool {
 			n, err = syscall.Read(int(fd), buf)
 			return true
 		}); rawErr != nil {
@@ -471,6 +465,27 @@ func (l *connection) sendFiles(names []string, write func(name string) []byte) {
 	}
 }
 
+// closeAtOnce is for when the system takes all there is to tell. What it has
+// gets to the collector also after the process, unless something came in that
+// nobody has read. The other goroutines of the app still run, so each
+// microsecond in here is one that they don't have without us.
+func (l *connection) closeAtOnce() bool {
+	if !l.known.Load() || l.drain() != nil {
+		return false
+	}
+	if l.take() && (l.writeSome() != nil || len(l.unsent) > 0) {
+		return false
+	}
+	n, err := 0, error(nil)
+	rawErr := l.conn.raw.Write(func(fd uintptr) bool {
+		n, err = sendQuietly(fd, lastChunk)
+		return true
+	})
+	return rawErr == nil && err == nil && n == len(lastChunk)
+}
+
+var lastChunk = []byte("0\r\n\r\n")
+
 // close is run when the process ends: write what is left, and close without cutting anything off.
 func (l *connection) close() {
 	defer func() {
@@ -488,12 +503,15 @@ func (l *connection) close() {
 		return
 	}
 	defer l.disconnect()
+	if l.closeAtOnce() {
+		return
+	}
 	l.waitUntil.Store(until.UnixNano())
 	if l.meet(l.patience()) != nil || l.writeAll(until) != nil {
 		return
 	}
 	l.conn.SetDeadline(until)
-	if _, err := l.conn.Write([]byte("0\r\n\r\n")); err != nil {
+	if _, err := l.conn.Write(lastChunk); err != nil {
 		return
 	}
 	buf := make([]byte, 4096)

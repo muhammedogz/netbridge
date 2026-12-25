@@ -21,15 +21,26 @@ fi
 nb_script=${0%/agents/go/bin/*}/go-overlay.js
 if [[ $NETBRIDGE_PORT && $NETBRIDGE_NODE && $1 =~ ^(run|build|test)$ && -f $nb_script ]]; then
   nb_args=()
+  nb_pid=
+  # A signal for this process is one for all that it has started. Then it ends by that signal, as `go` does.
+  for nb_signal in HUP INT TERM; do
+    trap "trap - $nb_signal; [[ \$nb_pid ]] && kill -TERM \$nb_pid 2>/dev/null; kill -$nb_signal \$\$" $nb_signal
+  done
   # The variables that load netbridge into Node are for the programs of the user.
   while IFS= read -r -d '' nb_arg; do
-    nb_args+=("$nb_arg")
-  done < <(NODE_OPTIONS= BUN_INSPECT_PRELOAD= "$NETBRIDGE_NODE" "$nb_script" "$nb_go" "$@" </dev/null)
+    if [[ $nb_pid ]]; then nb_args+=("$nb_arg"); else nb_pid=$nb_arg; fi
+  done < <(NODE_OPTIONS= BUN_INSPECT_PRELOAD= exec /bin/sh -c 'printf "%s\0" $$; exec "$@"' sh "$NETBRIDGE_NODE" "$nb_script" "$nb_go" "$@" </dev/null)
+  trap - HUP INT TERM
   # The last one says that all of them are there.
   nb_last=$((${#nb_args[@]} - 1))
   if [[ $nb_last -gt 0 && ${nb_args[nb_last]} == netbridge ]]; then
     unset "nb_args[nb_last]"
     set -- "${nb_args[@]}"
+    if [[ $1 == GOROOT=* ]]; then
+      export "$1"
+      nb_go=$GOROOT/bin/go
+      shift
+    fi
   fi
 fi
 exec "$nb_go" "$@"

@@ -1,14 +1,14 @@
 # The UI
 
-The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
+The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up or have a call open.
 
-Click a row to read headers and bodies. JSON is coloured and folds, and every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following, `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
+Click a row to read headers and bodies. JSON is coloured and folds, and every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following. A call that failed opens on its Response tab, any other on the tab you used last. `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
 
 **Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The chips below the box narrow the list by method, status and source, the `time` boxes by duration. [Filtering](#filtering) has the whole syntax.
 
 **Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt, and a gRPC call as `grpcurl`. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
 
-**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only the rows shown.
+**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only the calls that match.
 
 **Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to filter the list to it. Replays don't count, nor do calls that a mock rule or a cache answered.
 
@@ -30,11 +30,11 @@ netbridge knows which request your server was handling when it made a call. The 
 Click the header row and its **Calls** tab draws a waterfall of everything the request called, with the step each call ran in. It counts two things:
 
 - **Sequential steps.** Calls that overlap in time form one step. Five calls in five steps waited for each other, the classic Server Component waterfall. Five calls in one step ran in parallel.
-- **Repeated calls**, marked `×2`. The same method, url and body went out more than once for one request, usually because a `cache()` is missing. The tab names the lines that made them. The body counts, so different GraphQL queries to one endpoint are not repeats.
+- **Repeated calls**, marked `×2`. The same method, url and body went out more than once for one request, usually because two parts of the code each fetch the same thing. The tab names the lines that made them. The body counts, so different GraphQL queries to one endpoint are not repeats.
 
 With Next.js the header row also says what the request was: `page` for a full page load, `nav` for a client-side navigation, `prefetch`, `action` for a server action, `api` for a route under `/api/`. A server action shows the function it ran, `saveOrder` rather than `POST /`, with its file in the tooltip. netbridge looks that up in the manifest the dev server writes under `.next`.
 
-The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's detail pane leads back to its request. If you'd rather have one row per call in the order they came, pick **flat list** in the settings menu. The flat list hides inbound requests unless the `inbound` chip is on.
+The `▸` caret folds a request's calls away. The header row counts them, and says in red how many failed: `1 failed` is a call that errored, answered 4xx or 5xx, or reported GraphQL errors. "for GET /dashboard" in a call's detail pane leads back to its request. If you'd rather have one row per call in the order they came, pick **flat list** in the settings menu. The flat list hides inbound requests unless the `inbound` chip is on.
 
 You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
@@ -80,6 +80,8 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 | `kind:action` | inbound requests of that kind: `page`, `navigation`, `prefetch`, `action` or `api` |
 
 A term with an unknown key is plain text, so you can type `localhost:4318` as it is. With a filter on, the counter next to the box reads `shown/total`, and its tooltip says how many requests are hidden.
+
+In the grouped list, a call that matches brings the request it was made for along. If that request doesn't match itself, its row is dimmed, and neither the counter nor the export has it. A folded request stays folded and says `1 match` when there is one inside.
 
 The chips below the box add to it. Within a group any of them may match, so `4xx` and `5xx` together leave only the failures. The `time` boxes take `500`, `500ms`, `1s` or `1.5s`: max `1s` alone shows everything up to a second, min `500ms` alone only the slow calls.
 

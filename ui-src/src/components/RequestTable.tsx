@@ -198,6 +198,9 @@ interface RowProps {
   depth: 0 | 1;
   selected: boolean;
   collapsed: boolean;
+  /** See Row. */
+  context?: boolean;
+  inside?: number;
   /** How many calls an inbound request made, how many of them a cache answered, and how many failed. */
   calls?: number;
   cached: number;
@@ -220,6 +223,8 @@ const RequestRow = memo(function RequestRow({
   depth,
   selected,
   collapsed,
+  context,
+  inside,
   calls,
   cached,
   failed,
@@ -232,7 +237,7 @@ const RequestRow = memo(function RequestRow({
   onToggleCollapsed,
 }: RowProps) {
   const inbound = r.source === 'inbound';
-  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : '', r.cache ? 'cached' : '']
+  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : '', r.cache ? 'cached' : '', context ? 'context' : '']
     .filter(Boolean)
     .join(' ');
   const via = `${r.source || ''}${r.pid ? ` #${r.pid}` : ''}`;
@@ -240,7 +245,7 @@ const RequestRow = memo(function RequestRow({
     <tr className={cls} onClick={() => onSelect(r.id)}>
       <td className="seq c-seq">{r.seq}</td>
       <td className={`method c-method ${r.method}`}>{r.method}</td>
-      <td className="url" title={r.url}>
+      <td className="url" title={context ? `${r.url}\nnot a match itself: here for its calls that are` : r.url}>
         {inbound && (
           <button
             type="button"
@@ -281,6 +286,11 @@ const RequestRow = memo(function RequestRow({
         {failed > 0 && (
           <span className="tag failed" title="calls that errored, answered 4xx or 5xx, or reported GraphQL errors">
             {failed} failed
+          </span>
+        )}
+        {inside != null && (
+          <span className="tag inside" title="calls folded away here that match the filter: ▸ shows them">
+            {inside} match{inside === 1 ? '' : 'es'}
           </span>
         )}
         {r.hops && (
@@ -476,7 +486,7 @@ export function RequestTable({
         </thead>
         <tbody>
           {start > 0 && <Spacer height={start * ROW_HEIGHT} />}
-          {drawn.map(({ r, depth }) => {
+          {drawn.map(({ r, depth, context, inside }) => {
             const span = spanOf(r);
             const calls = r.source === 'inbound' ? tree.children.get(r.id) : undefined;
             return (
@@ -487,6 +497,8 @@ export function RequestTable({
                 depth={depth}
                 selected={r.id === selectedId}
                 collapsed={collapsed.has(r.id)}
+                context={context}
+                inside={inside}
                 calls={calls?.length}
                 cached={calls?.filter((c) => c.cache).length ?? 0}
                 failed={calls?.filter(hasFailed).length ?? 0}

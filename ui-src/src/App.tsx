@@ -106,7 +106,7 @@ export function App({ config }: { config: ViewConfig }) {
   }, [listed, terms, methods, statuses, sources, minMs, maxMs, anyStructured]);
   const hidden = listed.length - filtered.length;
   const tree = useMemo(() => buildTree(requests), [requests]);
-  const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
+  const rows = useMemo(() => toRows(listed, filtered, tree, grouped, collapsed), [listed, filtered, tree, grouped, collapsed]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
   // Stops at the first inbound request, so a long scan happens only in a short list.
   const answered = useMemo(() => requests.length >= 50 || requests.some((r) => r.source === 'inbound'), [requests]);

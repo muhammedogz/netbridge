@@ -65,7 +65,7 @@ The collector sends it and returns the settled entry (`source: "replay"`, `repla
 
 ## Waterfalls and repeated calls
 
-Each outbound call made while the server handled an inbound request carries that request's id in `parentId`. The correlation follows `await`s, timers and promise chains via `AsyncLocalStorage`, with no app setup. In Python it follows `await`s and threads, in Ruby threads and fibers.
+Each outbound call made while the server handled an inbound request carries that request's id in `parentId`. The correlation needs no app setup. On Node, Bun and Deno it follows `await`s, timers and promise chains, in Python and .NET `await`s and threads, in Ruby threads and fibers, on the JVM thread pools and coroutines, in Go goroutines, in Rust the tasks of tokio. Calls of C and C++ servers have no parent.
 
 ```bash
 curl -s "$B/api/requests?summary=1&source=inbound" | jq '.[] | {id, method, url, status, durationMs}'
@@ -73,8 +73,8 @@ curl -s "$B/api/requests?summary=1&parent=<inbound id>" | jq '.[] | {url, source
 ```
 
 - An entry's `ts` is when it last changed: its end time once settled. It started at `ts - durationMs`.
-- Calls whose start/end ranges don't overlap waited on each other. Many sequential steps in one page render is the classic Server Component waterfall; a candidate for `Promise.all` or a parallel fetch.
-- Summaries carry `key`: method + url + a hash of the request body (for one that was cut, of the kept part and its size) + a hash of the headers that say who asks, such as `authorization`, `cookie` or `x-tenant-id`. A JWT counts by its claims; other hidden values can't be told apart. Two calls with the same `key` under one parent are a repeated call. For reads that is the usual sign of a missing `cache()` or dedupe; a `POST`, `PUT`, `PATCH` or `DELETE` may be sent twice on purpose, so find out before you merge two. Their `stack` says which places ask for the same thing. Leave out those with `source: "cache"`, which didn't go out again. Different GraphQL queries to one endpoint have different keys.
+- Calls whose start/end ranges don't overlap waited on each other. Many sequential steps in one request are worth a look: calls that don't need each other's answer can start together, with `Promise.all`, `asyncio.gather`, `Task.WhenAll`, goroutines or whatever the language has for it.
+- Summaries carry `key`: method + url + a hash of the request body (for one that was cut, of the kept part and its size) + a hash of the headers that say who asks, such as `authorization`, `cookie` or `x-tenant-id`. A JWT counts by its claims; other hidden values can't be told apart. Two calls with the same `key` under one parent are a repeated call. For reads that usually means that two parts of the code each fetch the same thing and could share the answer (in React Server Components, with `cache()`); a `POST`, `PUT`, `PATCH` or `DELETE` may be sent twice on purpose, so find out before you merge two. Their `stack` says which places ask for the same thing. Leave out those with `source: "cache"`, which didn't go out again. Different GraphQL queries to one endpoint have different keys.
 - Work right after the response (Next's `after()`, a log flush) still counts toward the request. A call that starts more than 2 s after the response and the request's last call is left unparented.
 
 The MCP tool `get_call_tree` computes all of this for you: the timeline, repeats and the number of sequential steps.

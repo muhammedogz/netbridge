@@ -16,9 +16,10 @@ A right click on a row copies it, resends it, answers its url with a 500 from no
 | `m` | opens the menu of what is open: at its row, or on top of the pane when the row isn't in view |
 | `/` | goes to the filter box |
 | `Esc` | leaves the filter box or closes a menu. From a call that you opened from its request it goes back to the request, and then closes that |
+| `p` | pauses the list, or resumes it |
 | `?` | shows the keys and the filter syntax |
 
-**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
+**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The `×` in the box empties it. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
 The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#settings), the keys and the version:
 
@@ -28,13 +29,17 @@ The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#
 
 **Mock rules** and **Connect an AI agent** have pages of their own: [Mocking backends](mocks.md) and [For AI agents](ai-agents.md). While a mock rule is on, the top bar says so.
 
-**Clear** empties the list. On a phone-sized screen it is in the ⋯ menu too, as is Filters.
+**Pause** keeps new rows out while you look at something. Calls that are in the list already still finish. netbridge goes on capturing, and agents and the HTTP API see everything. The button then says how much came in meanwhile, `Resume, 12 new`, and a click shows it. Until then, **Hosts** and the exports go by what is in the list. What you ask for shows all the same: the replay of a call that you resend, or an entry that a link leads to, with its request and the other calls of that. Entries that leave netbridge's buffer stay in the paused list and go when you resume. A restart of netbridge or a reload of the page ends the pause.
+
+**Clear** empties the list, which stays paused if it was. On a phone-sized screen Pause and Clear are in the ⋯ menu too, as is Filters.
 
 netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. Resending and mocking need a running netbridge. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
 
 ## A call
 
-The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
+![A call that got a 401. Sent says that its token had expired 14 minutes before, and lists its three query parameters. Received has the JSON that came back](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/call.png)
+
+The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. The query parameters of the url are a table under Sent, decoded and in the order they were sent. More than a handful, or long ones, are folded, as are those of a GraphQL call. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
 
 The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Incoming. There a grey bar marks the call you came from, and it is still open in Outgoing when you go back.
 
@@ -74,6 +79,8 @@ netbridge knows which request your server was handling when it made a call. The 
 500   GET    103 ms   /orders  its calls were fine    1 call
 ```
 
+![A request to /products/42 and the six calls it made, drawn as a waterfall in three steps. netbridge says that the steps waited for each other, 644 ms in all, and that one call went out twice](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/incoming.png)
+
 Click a row and the pane draws a waterfall of everything the request called. Each of those rows opens its call, and `Esc`, `✕` or `‹ GET /products/42` lead back to the request as you left it. Bars are grey unless the call failed; the solid part is the wait for the headers, the lighter part the body. The number in front is the step a call ran in. Above the rows stands what is worth a look, and a click explains it:
 
 - **3 in sequence.** Calls that overlap in time form one step. Five calls in five steps waited for each other, five in one step ran in parallel. The explanation adds up the waits and says about how long the calls would take if none had to wait. netbridge can't know which calls need the answer of another one.
@@ -86,13 +93,13 @@ With Next.js the row also says what the request was, unless it was a plain page 
 
 To have both in one list, turn on **Group calls** in the [settings](#settings). Outgoing then shows each request as a row with its calls below it, and `▸` folds them away. The Incoming tab stays as it is.
 
-You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
+You don't set anything up for this, and it works in every language but C and C++. On Node, Bun and Deno netbridge follows each request through `await`s, timers and promise chains, for servers on `http`, `https` and `http2`, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. In other languages it follows the threads, tasks, coroutines or goroutines. [The page of each language](../README.md#pick-your-language) names the servers and what doesn't work. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
-Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
+Work right after the response, such as a background task, Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
 
 ## Which line made the call
 
-![The list of calls. The last column has the file and line each came from, such as app/cart/page.js:6](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
+![The list of calls. The last column has the file and line each came from, such as shop/app/cart/page.js:6 or orders/app.py:12](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
 
 The **Code** column has the file and line in your code that made the call. If every call goes through one helper, that line would be the same on each row, so the list shows the one that called the helper. Click it in the detail pane for the way there, up to five lines, with the innermost first:
 
@@ -102,9 +109,11 @@ lib/user.ts:7     getUser
 app/page.tsx:12   Page
 ```
 
+In a Django app that would be `shop/api.py:6`, `shop/users.py:7` and `shop/views.py:12`.
+
 Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function. The full path that your editor copies works too, and finds that one file only.
 
-netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers `next dev` from Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig. Code that was compiled without a map shows its line in the compiled file.
+**TypeScript and bundlers.** netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers `next dev` from Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig. Code that was compiled without a map shows its line in the compiled file.
 
 Under `next start` a call has its line if the build made source maps for your server code. Next.js 16 makes them with Turbopack, its default bundler. For a webpack build, the default in older versions, set `experimental: { serverSourceMaps: true }` in `next.config.js`.
 
@@ -192,7 +201,7 @@ A replay goes out over HTTP/2 if the original did. What can differ:
 
 ## The bubble (`--overlay`)
 
-`npx netbridge --overlay next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It shows how many server calls the page made and whether any failed or repeated. Click it for the waterfall of each request since the page loaded: the page itself, then the API routes and server actions it called. **open in netbridge** leads from there to the full detail.
+`npx netbridge --overlay next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It works for pages that a Node server sends, not yet for those of servers in other languages. It shows how many server calls the page made and whether any failed or repeated. Click it for the waterfall of each request since the page loaded: the page itself, then the API routes and server actions it called. **open in netbridge** leads from there to the full detail.
 
 The count starts over when you go to another page, once that page makes a call. With the app open in several tabs, the API calls and navigations of the others count too, since a request doesn't say which tab sent it.
 

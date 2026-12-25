@@ -17,8 +17,8 @@ const BASE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 const SOURCE_TITLE: Record<string, string> = {
   fetch: 'calls made with fetch',
-  http: 'calls made with node:http and the clients on it (axios, got, …)',
-  http2: 'calls made with node:http2',
+  http: 'calls made with node:http and the clients on it (axios, got, …), and every HTTP call of an app in another language',
+  http2: 'calls made with node:http2 directly',
   grpc: 'gRPC calls',
   undici: 'calls made with undici directly',
   cache: 'calls Next.js answered without a request: from its cache, or with the response to an equal call',

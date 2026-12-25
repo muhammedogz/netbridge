@@ -1,6 +1,6 @@
 {
   "name": "netbridge",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "The network tab your server never had. Run npx netbridge and see the HTTP and gRPC calls your backend makes, with bodies, timing and line of code. No proxy, no code changes. Node.js, Next.js, Bun, Deno, Python, Ruby, .NET, Java, Kotlin, PHP, Go, Rust, Dart, C/C++, shell scripts, React Native, Expo and Flutter.",
   "keywords": [
     "debug",

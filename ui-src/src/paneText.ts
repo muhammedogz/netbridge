@@ -72,6 +72,29 @@ export function headersLabel(headers: Record<string, string> | undefined, word =
   return n ? counted(n, word) : '';
 }
 
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text.replaceAll('+', ' '));
+  } catch {
+    return text;
+  }
+};
+
+/** The query parameters of a call, decoded and in the order they were sent. What can't be decoded stays as it is. */
+export function queryParams({ url, source, grpc }: Pick<CapturedRequest, 'url' | 'source' | 'grpc'>): [name: string, value: string][] {
+  const query = source === 'grpc' || grpc ? undefined : url.split('#', 1)[0].match(/\?(.*)$/s)?.[1];
+  return (query ?? '')
+    .split('&')
+    .filter(Boolean)
+    .map((pair) => {
+      const at = pair.indexOf('=');
+      return at < 0 ? [decoded(pair), ''] : [decoded(pair.slice(0, at)), decoded(pair.slice(at + 1))];
+    });
+}
+
+/** Whether they are few and short enough to be read without asking for them. */
+export const isHandful = (params: readonly (readonly [string, string])[]) => params.length <= 8 && params.flat().join('').length <= 600;
+
 /** What stands where a body would. */
 export function noBodyText(r: CapturedRequest, side: 'request' | 'response'): string {
   if (side === 'response') {

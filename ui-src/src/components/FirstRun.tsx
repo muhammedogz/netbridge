@@ -8,7 +8,7 @@ export function FirstRun({ connection, grouped, onHelp }: { connection: Connecti
       <div id="empty" role="status">
         <p className="empty-lead">Not connected to netbridge</p>
         <p>
-          Start your app through it, such as <code>npx netbridge next dev</code>, and this page picks it up.
+          Start your app through it, with <code>npx netbridge &lt;your dev command&gt;</code>, and this page picks it up.
         </p>
       </div>
     );

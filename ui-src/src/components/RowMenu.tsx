@@ -121,7 +121,7 @@ interface Options {
   onUnhide: (term: string) => void;
   onOnlyHost: (r: CapturedRequest) => void;
   /** A resend starts: what it returns leads to the replay, unless the user went elsewhere in the meantime. */
-  onSend: () => (id: string) => void;
+  onSend: (of: string) => (id: string) => void;
 }
 
 /** The menu of the rows, with the dialogs it opens and a line that says what became of an action. */
@@ -167,7 +167,7 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
   };
 
   const resend = async (id: string) => {
-    const onSent = onSend();
+    const onSent = onSend(id);
     onSent((await resendRequest({ id })).id);
   };
 

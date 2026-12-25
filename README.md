@@ -22,14 +22,18 @@ npx netbridge
 ```
   running: npm run dev  (from package.json)
 
-  netbridge v0.10.0  UI  →  http://localhost:4499
+  netbridge v0.11.0  UI  →  http://localhost:4499
 ```
 
-It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev`.
+It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev` or `npx netbridge python manage.py runserver`.
 
-![A product page and the six backend calls it made, in three steps that waited for each other. One call was made twice](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
+![The calls of a shop in Node and of its order service in Python, in one list. Each has its status, time, the request it was made for and its line of code, such as orders/app.py:12. Two failed, one of them because its token had expired](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
 
-Open the URL. Each call is in the list as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. There is no proxy, no certificate and no code to change. It works for servers, scripts and tests in most languages, and for mobile apps.
+Open the URL. **Outgoing** lists each call as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. **Incoming** has those requests, each with its calls:
+
+![A request to /products/42 and the six calls it made, drawn as a waterfall in three steps. netbridge says that the steps waited for each other, 644 ms in all, and that one call went out twice](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/incoming.png)
+
+There is no proxy, no certificate and no code to change. It works for servers, scripts and tests in most languages, and for mobile apps.
 
 ## Pick your language
 
@@ -57,11 +61,14 @@ With a mobile app you see the calls that the app makes on the phone or in the em
 
 It follows every process that the command starts. If one command runs your Next.js app and the Rails API behind it, the calls of both are in one list.
 
-netbridge itself runs on Node 18 or later. To keep it in a project, run `npm install -D netbridge` and `npx netbridge init`, which adds a `dev:netbridge` script.
+netbridge itself needs Node 18 or later, whatever your app is written in. In a project with a `package.json` you can keep it: run `npm install -D netbridge` and `npx netbridge init`, which adds a `dev:netbridge` script.
 
 ## What you can do with a call
 
+![A call that got a 401. Sent says that its token had expired 14 minutes before, and lists its three query parameters. Received has the JSON that came back](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/call.png)
+
 - Search and filter, by url, status, time, header, body or line of code.
+- Pause the list while you read. netbridge goes on capturing and says how many came in.
 - See which calls of a page waited for each other, and which went out twice.
 - Copy it as cURL, `fetch`, Python, a test double or a prompt. Export the session as HAR.
 - Send it again, with changes if you like.
@@ -75,10 +82,10 @@ Options go before the command:
 
 ```bash
 npx netbridge --open next dev                     # open the UI in the browser
-npx netbridge --port 5000 next dev                # another port for the UI
+npx netbridge --port 5000 bin/rails server        # another port for the UI
 npx netbridge --hide localhost:4318 pnpm dev      # hide noise, such as OpenTelemetry exports
-npx netbridge --mocks api.mocks.json pnpm dev     # load and save mock rules
-npx netbridge --overlay next dev                  # a bubble on your pages with their server calls
+npx netbridge --mocks api.mocks.json go run .     # load and save mock rules
+npx netbridge --overlay next dev                  # a bubble on your pages with their server calls (Node only)
 ```
 
 [Configuration](https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md) lists the environment variables.

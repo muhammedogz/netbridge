@@ -1,0 +1,8 @@
+{
+  "require": {
+    "guzzlehttp/guzzle": "^7.4 || ^8.0",
+    "slim/psr7": "^1.6",
+    "slim/slim": "^4.12"
+  },
+  "config": { "allow-plugins": false }
+}

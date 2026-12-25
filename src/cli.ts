@@ -35,6 +35,7 @@ import type { Choice } from './project';
 import { DartApps, dartAgent, newFolder } from './dart';
 import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
+import { isPhpClosed, phpCommand, phpEnv, removePhpCache, withoutPhp } from './php';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
 import { packageVersion } from './version';
@@ -158,7 +159,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. And what `curl` in its scripts needs. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java or PHP, into every process the command starts. And what `curl` in its scripts needs. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const given = withLocalBins(process.env);
@@ -196,6 +197,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     BUN_INSPECT_PRELOAD: preload,
     PYTHONPATH: pythonPath(pythonAgent(__dirname), process.env.PYTHONPATH),
     ...rubyEnv(__dirname, process.env),
+    ...phpEnv(__dirname, process.env),
     DOTNET_STARTUP_HOOKS: dotnetHooks(dotnetAgent(__dirname), process.env.DOTNET_STARTUP_HOOKS),
     JAVA_TOOL_OPTIONS: javaOptions(javaAgent(__dirname), process.env.JAVA_TOOL_OPTIONS),
   };
@@ -259,6 +261,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   mocks.watch();
+  process.on('exit', removePhpCache);
   const collector = await startCollector(options.port, {
     exclude: options.hide,
     token,
@@ -273,6 +276,9 @@ async function main(): Promise<void> {
   const { preload, env } = captureEnv(options, collector.port, token);
   // For a command that is a script and sets NODE_OPTIONS in there, and for one that runs such scripts.
   keepInChildren(preload);
+  const isClosed = isPhpClosed(command, __dirname);
+  const php = isClosed ? { command, env: withoutPhp(process.env) } : phpCommand(command, __dirname);
+  Object.assign(env, php.env);
   if (env.PATH) env.PATH = pathForCommand(command, env.PATH);
   if (env.PATH && env.NETBRIDGE_CURL_LIBRARY) env.PATH = withCurl(env.PATH);
   // A program in C or C++ gets the library from here, but nothing that it starts.
@@ -283,7 +289,7 @@ async function main(): Promise<void> {
 
   // Dart takes no variable for that, but options.
   let dart: DartApps | undefined;
-  let toRun = command;
+  let toRun = php.command;
   if (runsDart(command)) {
     const folder = newFolder();
     env.NETBRIDGE_DART = folder;
@@ -296,6 +302,7 @@ async function main(): Promise<void> {
   // On stderr: what the command prints may be piped into something else.
   if (said) say(`\n  running: ${said}`);
   say(`\n  netbridge v${packageVersion()}  UI  →  ${url}\n`);
+  if (isClosed) say('  PHP may only open files in the folders of its setting open_basedir, so calls made in PHP will not show up.\n');
   if (options.open) openInBrowser(url);
   const rules = mocks.list();
   if (rules.length) {

@@ -118,8 +118,9 @@ a_case def too_slow(url)
   session(read_timeout: 0.03) { |http| http.post(url['/slow?times=100'].request_uri, '') }
 end
 
+# Long enough for a slow machine to send the request. One that never goes out may not be in the list.
 a_case def out_of_time(url)
-  Timeout.timeout(0.05) { Net::HTTP.post(url['/slow?times=100'], '') }
+  Timeout.timeout(0.3) { Net::HTTP.post(url['/slow?times=100'], '') }
 end
 
 a_case def no_such_file(_)
@@ -182,7 +183,7 @@ a_case 'excon', def excon_fails(url)
     error_of { Excon.get(url['/boom'].to_s) },
     error_of { Excon.get(url['/boom'].to_s, idempotent: true, retry_limit: 2) },
     error_of { Excon.get(url['/slow?times=100'].to_s, timeout: 0.05) },
-    error_of { Timeout.timeout(0.05) { Excon.post(url['/slow?times=100'].to_s) } },
+    error_of { Timeout.timeout(0.3) { Excon.post(url['/slow?times=100'].to_s) } },
     error_of { Excon.get(url['/nowhere'].to_s, expects: 200) }[0],
     error_of { Excon.get(url['/big?kb=2000'].to_s, response_block: ->(*) { raise 'a bug of the app' }) },
   ]
@@ -231,7 +232,7 @@ a_case 'http', def http_rb_fails(url)
     error_of { HTTP.get(url['/boom']) },
     error_of { HTTP.timeout(connect: 5, read: 0.03).post(url['/slow?times=100']).to_s },
     error_of { HTTP.timeout(0.2).get(url['/slow?times=100']).to_s }[0],
-    error_of { Timeout.timeout(0.05) { HTTP.post(url['/slow?times=100']).to_s } },
+    error_of { Timeout.timeout(0.3) { HTTP.post(url['/slow?times=100']).to_s } },
     HTTP::Client.new.then { |http| [http.get(url['/big?kb=2000']).body.readpartial[0], http.close] },
   ]
 end
@@ -263,7 +264,7 @@ a_case 'httpclient', def httpclient_fails(url)
   [
     error_of { HTTPClient.post(url['/boom']) }[0],
     error_of { hasty.post(url['/slow?times=100']) },
-    error_of { Timeout.timeout(0.05) { HTTPClient.post(url['/slow?times=100']) } },
+    error_of { Timeout.timeout(0.3) { HTTPClient.post(url['/slow?times=100']) } },
     error_of { HTTPClient.get_content(url['/big?kb=2000']) { raise 'a bug of the app' } },
     test.get(url['/json']).body,
   ]
@@ -300,7 +301,7 @@ a_case 'httpx', def httpx_fails(url)
     seen[HTTPX.get(url['/boom'])],
     seen[HTTPX.plugin(:retries).get(url['/boom'], max_retries: 1)],
     seen[HTTPX.with(timeout: { read_timeout: 0.05 }).post(url['/slow?times=100'])],
-    error_of { Timeout.timeout(0.05) { HTTPX.post(url['/slow?times=100']) } },
+    error_of { Timeout.timeout(0.3) { HTTPX.post(url['/slow?times=100']) } },
     error_of { HTTPX.get(url['/nowhere']).raise_for_status }[0],
     error_of { HTTPX.plugin(:stream).get(url['/big?kb=2000'], stream: true).each { raise 'a bug of the app' } },
   ]
@@ -407,7 +408,7 @@ a_case 'typhoeus', def typhoeus_fails(url)
   [
     seen[Typhoeus.get(url['/boom'], fresh)],
     seen[Typhoeus.post(url['/slow?times=100'], timeout_ms: 50)],
-    error_of { Timeout.timeout(0.05) { Typhoeus.post(url['/slow?times=100']) } },
+    error_of { Timeout.timeout(0.3) { Typhoeus.post(url['/slow?times=100']) } },
     Typhoeus.get(url['/nowhere']).then { |response| [response.code, response.success?] },
     error_of { buggy.run },
     seen[enough.run],
@@ -458,7 +459,7 @@ a_case 'curb', def curb_fails(url)
     error_of { Curl::Easy.new(url['/boom'].to_s).perform },
     error_of { Curl::Easy.new(slow).tap { |curl| curl.timeout_ms = 50 }.http_post }[0],
     # Up to 1.2 it doesn't end after that, and neither does the process.
-    Curl::CURB_VERSION >= '1.3' && error_of { Timeout.timeout(0.05) { Curl::Easy.new(slow).http_post } },
+    Curl::CURB_VERSION >= '1.3' && error_of { Timeout.timeout(0.3) { Curl::Easy.new(slow).http_post } },
     error_of { Curl::Easy.new(url['/nowhere'].to_s).tap { |curl| tell.each { |name| curl.__send__(name) { told << name } } }.perform },
     told,
     error_of { Curl::Easy.perform(url['/big?kb=2000'].to_s) { |curl| curl.on_body { 0 } } }[0],

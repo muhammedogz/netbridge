@@ -2,7 +2,7 @@ import { AlignLeft, Download } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { prettyJson } from '../../../src/json';
 import { readableBody, startedAt } from '../../../src/protocol';
-import { contentType, cutNote, downloadBody, fmtBytes, fmtWaited, messageOf, numbersNote } from '../lib';
+import { contentType, cutNote, downloadBody, fmtBytes, fmtWaited, headersText, messageOf, numbersNote } from '../lib';
 import type { Message } from '../lib';
 import { counted } from '../names';
 import { failureText, headersLabel, noBodyText, piecesText, timingText, tokenTitle } from '../paneText';
@@ -12,7 +12,7 @@ import { CopyIcon } from './CopyButton';
 import { Fold, Pairs } from './Fold';
 import { GraphqlErrors, Operations, useOperations } from './Graphql';
 import { JsonView } from './JsonView';
-import { PiecesStrip, SseBody } from './Stream';
+import { PiecesStrip, SseBody, parseSse } from './Stream';
 import { TokenFolds, fromHeaders, tokensInBody } from './Tokens';
 
 type Kind = 'request' | 'response';
@@ -40,7 +40,7 @@ function bodyOf(m: Message, kind: Kind): Body {
   const view: View =
     type.startsWith('image/') && !m.truncated
       ? 'image'
-      : kind === 'response' && readable !== undefined && type === 'text/event-stream'
+      : kind === 'response' && readable !== undefined && type === 'text/event-stream' && parseSse(readable).length > 0
         ? 'events'
         : pretty !== null && pretty.length <= TREE_CHARS
           ? 'tree'
@@ -161,7 +161,7 @@ function SideHead({
 function HeaderFold({ headers, word, keep }: { headers?: Record<string, string>; word?: string; keep: string }) {
   const label = headersLabel(headers, word);
   return label ? (
-    <Fold label={label} keep={keep}>
+    <Fold label={label} keep={keep} action={<CopyIcon text={headersText(headers)} name={`copy the ${word ?? 'header'}s`} />}>
       <Pairs of={Object.entries(headers ?? {})} />
     </Fold>
   ) : null;
@@ -186,6 +186,7 @@ export function Sent({ r }: { r: CapturedRequest }) {
   const bad = tokens.filter((t) => tokenTitle(t, at).bad);
   const operations = useOperations(r);
   const gql = operations.length > 0;
+  const isQuery = contentType(r.reqHeaders) === 'application/graphql';
   return (
     <section className={`side sent${b.body || tokens.length > 0 || gql ? '' : ' thin'}`}>
       <SideHead r={r} kind="request" b={b} asText={asText} onAsText={() => setAsText(!asText)} />
@@ -195,7 +196,7 @@ export function Sent({ r }: { r: CapturedRequest }) {
       {gql && !asText && <Operations of={operations} />}
       {!b.body ? (
         gql ? null : <p className="none">{noBodyText(r, 'request')}</p>
-      ) : gql && !asText ? (
+      ) : gql && !asText && !isQuery ? (
         <Fold label="JSON as sent">
           <BodyView b={b} view={b.view} />
         </Fold>

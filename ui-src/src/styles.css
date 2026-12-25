@@ -232,6 +232,8 @@ header .tabs button[aria-pressed='true'] { background: var(--selected); color: v
 .toast { position: fixed; right: 14px; bottom: 14px; z-index: 30; max-width: min(420px, calc(100vw - 28px)); padding: 8px 12px; border-radius: 6px; background: var(--fg); color: var(--bg); font-family: var(--sans); overflow-wrap: anywhere; }
 .toast.bad { background: var(--bg2); border: 1px solid var(--red); color: var(--red); }
 
+.toast button { margin-left: 12px; padding: 0; border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; }
+
 /* Tags in the waterfall of a request and in the bubble. */
 .tag { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 7px; margin-right: 6px; border: 1px solid currentColor; vertical-align: 1px; }
 .tag.mock { color: var(--purple); }
@@ -320,6 +322,7 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 .side-head small { margin-left: auto; font-size: 11px; color: var(--fg-dim); }
 .part { margin-bottom: 4px; }
 .unfold { display: flex; align-items: baseline; min-height: 26px; padding: 3px 0; border: 0; background: none; color: var(--fg-dim); font-family: inherit; line-height: 20px; text-align: left; }
+.fold-head { display: flex; align-items: center; }
 .unfold::before { content: '▸'; flex: none; width: 14px; }
 .unfold[aria-expanded='true']::before { content: '▾'; }
 .unfold:hover { color: var(--fg); }
@@ -502,10 +505,6 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
 .sse-data { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* GraphQL */
-.tag.gql { color: var(--accent); }
-.tag.gql.mutation { color: var(--green); }
-.tag.gql.subscription { color: var(--purple); }
-.tag.gqlerr { color: var(--red); }
 .gql-op h4 { font: 600 12px/26px var(--mono); overflow-wrap: anywhere; }
 .gql-errors { padding-left: 18px; color: var(--red); overflow-wrap: anywhere; }
 

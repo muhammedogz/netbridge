@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { losslessJson, prettyJson } from '../../../src/json';
 import { graphqlLabel } from '../../../src/protocol';
+import { contentType } from '../lib';
 import type { CapturedRequest } from '../types';
 import { CopyIcon } from './CopyButton';
 import { JsonView } from './JsonView';
@@ -26,6 +27,8 @@ function operations(r: CapturedRequest): Operation[] {
         },
       ];
     }
+    // The body is the query then, and shown as such.
+    if (contentType(r.reqHeaders) === 'application/graphql') return [{ label: r.gql?.[0] ?? 'operation' }];
     const body = r.reqBody ?? '';
     const exact = losslessJson(body) !== undefined;
     const parsed = JSON.parse(body) as unknown;
@@ -41,7 +44,7 @@ function operations(r: CapturedRequest): Operation[] {
   }
 }
 
-/** Empty for a call that isn't GraphQL, or that sent the bare query as its body. */
+/** Empty for a call that isn't GraphQL. */
 export function useOperations(r: CapturedRequest): Operation[] {
   // biome-ignore lint/correctness/useExhaustiveDependencies: an entry is updated in place; these are what is read of it
   return useMemo(() => (r.gql ? operations(r) : []), [r.id, r.gql, r.reqBody]);

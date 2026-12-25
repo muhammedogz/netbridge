@@ -25,6 +25,7 @@ export function Fold({
   keep,
   open: atFirst = false,
   bad = false,
+  action,
   children,
 }: {
   label: ReactNode;
@@ -32,22 +33,27 @@ export function Fold({
   keep?: string;
   open?: boolean;
   bad?: boolean;
+  /** What can be done with what is in it, next to the line while it is open. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(() => (keep ? wasOpen(keep) : atFirst));
   return (
     <div className="part">
-      <button
-        type="button"
-        className={`unfold${bad ? ' bad' : ''}`}
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-          if (keep) remember(keep, !open);
-        }}
-      >
-        {label}
-      </button>
+      <div className="fold-head">
+        <button
+          type="button"
+          className={`unfold${bad ? ' bad' : ''}`}
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+            if (keep) remember(keep, !open);
+          }}
+        >
+          {label}
+        </button>
+        {open && action}
+      </div>
       {open && children}
     </div>
   );

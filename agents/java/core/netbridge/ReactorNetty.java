@@ -13,7 +13,8 @@ import java.util.function.Supplier;
 
 /**
  * The client of Reactor Netty, from 1.0 on, and with it Spring's WebClient. It asks for a connection for each request that
- * goes out, also for a redirect, and puts the request together once it has one. The rest is up to Netty.
+ * goes out, also for a redirect, and puts the request together once it has one. The rest is up to Netty. And its server,
+ * where that has requests wait for each other.
  */
 final class ReactorNetty {
     /** Where the app has asked for a call. It is made whenever something subscribes to that, often far from there. */
@@ -34,6 +35,8 @@ final class ReactorNetty {
     private static final Attached<Origin> ORIGINS = new Attached<Origin>();
     /** By that too, and by where the client reports how it goes. */
     private static final Attached<Netty.Exchange> BY_HANDLER = new Attached<Netty.Exchange>(), BY_SINK = new Attached<Netty.Exchange>();
+    /** By what the server has for each request. */
+    private static final Attached<Call> BY_OPERATIONS = new Attached<Call>();
 
     private ReactorNetty() {
     }
@@ -46,7 +49,8 @@ final class ReactorNetty {
             .add(CONNECT + "MonoHttpConnect$ClientTransportSubscriber", "onError", "", new Told(0))
             .add(CONNECT + "HttpObserver", "onUncaughtException", "", new Told(1))
             .add("reactor/netty/channel/ChannelOperations", "onInboundError", "", FAILED)
-            .add(CLIENT + "HttpClientOperations", "onInboundCancel", "", CANCELLED);
+            .add(CLIENT + "HttpClientOperations", "onInboundCancel", "", CANCELLED)
+            .add("reactor/netty/http/server/HttpServerOperations", "onInboundNext", "", SERVED);
     }
 
     /** `exchange()` of a WebClient, which returns a Mono. */
@@ -108,7 +112,7 @@ final class ReactorNetty {
             Object sink = Its.get(Array.get(Its.get(args[1], "observers"), 0), "sink");
             BY_SINK.put(sink, exchange);
             Class<?> disposable = type(sink, "reactor.core.Disposable");
-            Its.call(sink, "onDispose", Proxy.newProxyInstance(disposable.getClassLoader(), new Class<?>[] {disposable}, new Watching(exchange.call)));
+            Its.call(sink, "onDispose", Proxy.newProxyInstance(disposable.getClassLoader(), new Class<?>[] {disposable}, new Watching(exchange)));
             if (rule == null || !rule.isDiverted()) return exchange;
             if (rule.action.equals("fail")) return new Result(late(self, rule, handler, error(self, rule.refused())));
             args[0] = plain(args[0]);
@@ -130,10 +134,10 @@ final class ReactorNetty {
 
     /** A Disposable that goes with the sink, which is over once the app has a response, or doesn't want one anymore. */
     private static final class Watching implements InvocationHandler {
-        private final Call call;
+        private final Netty.Exchange exchange;
 
-        Watching(Call call) {
-            this.call = call;
+        Watching(Netty.Exchange exchange) {
+            this.exchange = exchange;
         }
 
         @Override
@@ -152,7 +156,7 @@ final class ReactorNetty {
         }
 
         private void dispose() {
-            if (!call.isAnswered()) call.fail("CancellationException: the app has cancelled it", null);
+            if (!exchange.call.isAnswered()) exchange.drop();
         }
     }
 
@@ -195,7 +199,7 @@ final class ReactorNetty {
     };
 
     /** The client hears how it goes, and the app with it. */
-    private static final class Told extends Hook {
+    private static final class Told extends Netty.Passing {
         /** Where there is an error among the arguments, or -1. */
         private final int error;
 
@@ -210,18 +214,21 @@ final class ReactorNetty {
             if (error >= 0) exchange.call.fail((Throwable) args[error]);
             return Context.during(exchange.parent);
         }
-
-        @Override
-        Object after(Object state, Object self, Object[] args, Object result) {
-            Context.goBack(state);
-            return result;
-        }
-
-        @Override
-        void failed(Object state, Object self, Object[] args, Throwable error) {
-            Context.goBack(state);
-        }
     }
+
+    /**
+     * `onInboundNext(ctx, message)` of the server hands a request to the app. One that has come in while the server was
+     * still busy with the request before waits, and its turn is in the middle of what is done for that one.
+     */
+    private static final Hook SERVED = new Netty.Passing() {
+        @Override
+        Object before(Object self, Object[] args) {
+            Call request = Netty.requestIn(args[1]);
+            if (request != null) BY_OPERATIONS.put(self, request);
+            else request = BY_OPERATIONS.get(self);
+            return request == null ? null : Context.during(request);
+        }
+    };
 
     /** `onInboundError(error)`, while there is a response already. */
     private static final Hook FAILED = new Hook() {
@@ -238,7 +245,7 @@ final class ReactorNetty {
         @Override
         Object before(Object self, Object[] args) throws Throwable {
             Netty.Exchange exchange = Netty.exchangeOn(Its.call(self, "channel"));
-            if (exchange != null && exchange.call.isAnswered()) exchange.call.end(true, null, null);
+            if (exchange != null && exchange.call.isAnswered()) exchange.drop();
             return null;
         }
     };

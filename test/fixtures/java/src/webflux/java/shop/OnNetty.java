@@ -1,6 +1,8 @@
 package shop;
 
 import java.time.Duration;
+import java.util.EnumMap;
+import java.util.Map;
 import org.springframework.http.server.reactive.HttpHandler;
 import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -17,8 +19,8 @@ import reactor.netty.http.server.HttpServer;
 /** A reactive app on Netty, which has a few threads for all requests. */
 final class OnNetty extends Site {
     private static final WebClient CLIENT = WebClients.CLIENT;
-    /** Asked for once, when the app starts. */
-    private static int http2;
+    /** Those that other cases ask for. */
+    private static final Map<HttpProtocol, Integer> PORTS = new EnumMap<>(HttpProtocol.class);
 
     @Override
     String[] own() {
@@ -30,9 +32,8 @@ final class OnNetty extends Site {
         return start(HttpProtocol.HTTP11);
     }
 
-    static synchronized int http2() {
-        if (http2 == 0) http2 = start(HttpProtocol.H2C);
-        return http2;
+    static synchronized int port(HttpProtocol protocol) {
+        return PORTS.computeIfAbsent(protocol, OnNetty::start);
     }
 
     private static int start(HttpProtocol protocol) {

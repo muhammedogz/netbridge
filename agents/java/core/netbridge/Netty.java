@@ -23,6 +23,12 @@ final class Netty {
             this.rule = rule;
         }
 
+        /** The app doesn't want the rest of it. */
+        void drop() {
+            if (call.isAnswered()) call.end(true, null, null);
+            else call.fail("CancellationException: the app has cancelled it", null);
+        }
+
         boolean isDiverted() {
             return rule != null && rule.isDiverted();
         }
@@ -37,6 +43,8 @@ final class Netty {
     }
 
     private static final Attached<Line> LINES = new Attached<Line>();
+    /** By the message that a request has come in as. */
+    private static final Attached<Call> REQUESTS = new Attached<Call>();
     private static final String HTTP = "io/netty/handler/codec/http/", CONTEXT = "(Lio/netty/channel/ChannelHandlerContext;";
     private static final String STREAMS = "io/netty/handler/codec/http2/Http2StreamFrameToHttpObjectCodec";
     /** Whether a handler with this class reads HTTP/1.1. */
@@ -72,6 +80,11 @@ final class Netty {
     static Exchange exchangeOn(Object channel) {
         Line line = LINES.get(channel);
         return line == null ? null : line.exchange;
+    }
+
+    /** The request that has come in as this message, for the first one to ask. */
+    static Call requestIn(Object message) {
+        return REQUESTS.remove(message);
     }
 
     private static Line lineOf(Object channel) {
@@ -187,7 +200,9 @@ final class Netty {
             if (line.scheme == null) line.scheme = isSecure(isHttp2 ? Its.call(channel, "parent") : channel) ? "https" : "http";
             String host = headers.get("host"), uri = (String) Its.call(message, "uri");
             if (host == null) host = "localhost" + (here == null ? "" : ":" + here.getPort());
-            line.requests.add(Servers.begin(Its.call(message, "method").toString(), uri.startsWith("/") ? line.scheme + "://" + host + uri : uri, headers, isHttp2));
+            Call request = Servers.begin(Its.call(message, "method").toString(), uri.startsWith("/") ? line.scheme + "://" + host + uri : uri, headers, isHttp2);
+            line.requests.add(request);
+            REQUESTS.put(message, request);
             return;
         }
         Exchange exchange = exchangeOn(channel);
@@ -242,8 +257,8 @@ final class Netty {
         return Context.during(line.exchange != null ? line.exchange.parent : line.requests.peekLast());
     }
 
-    /** Around what passes on to the app what has come in. */
-    private abstract static class Passing extends Hook {
+    /** Around what passes on to the app what has come in. What `before` returns is from Context.during(). */
+    abstract static class Passing extends Hook {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
             Context.goBack(state);
@@ -280,7 +295,7 @@ final class Netty {
             if (state == null) return result;
             Line line = LINES.remove(Its.call(args[0], "channel"));
             // The client would have said so by now if this were an error.
-            if (line.exchange != null) line.exchange.call.end(true, null, null);
+            if (line.exchange != null) line.exchange.drop();
             for (Call call : line.requests) call.end(true, null, null);
             return result;
         }

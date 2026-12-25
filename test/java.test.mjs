@@ -203,6 +203,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       Filters: [JSON_, JSON_, JSON_],
       Http2: Array(2).fill('POST /Echo hello > 201 Created hello{"route":"terse"}'),
       JustEnough: undefined,
+      Pipelined: [],
       Reactor: [JSON_],
       ReactorBaseUrl: [echo('one two')],
       ReactorDeferred: [JSON_],
@@ -332,7 +333,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const names = Object.keys(seen);
       assertCalls(expected('web'), calls, names);
       assert.ok(names.length >= 26, String(names));
-      assert.equal(assertParents(calls).length, 2);
+      assert.deepEqual(assertParents(calls).map(caseOf).sort(), ['in-webHttp2', 'in-webHttp2', 'in-webPipelinedOne', 'in-webPipelinedOne', 'in-webPipelinedTwo']);
       for (const call of calls.filter((one) => one.source !== 'inbound' && caseOf(one).startsWith('web'))) {
         // Something subscribes to this one after a while, and nobody has asked Spring for it.
         if (caseOf(call) !== 'webReactorDeferred') assert.equal(call.stack[0].name, `WebClients.${caseOf(call)}`, call.url);

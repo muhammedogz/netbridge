@@ -7,6 +7,7 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.resolver.DefaultAddressResolverGroup;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -166,9 +167,22 @@ final class WebClients {
 
     /** Over HTTP/2, to a server of the app. */
     static Object webHttp2() throws Exception {
-        String url = "http://127.0.0.1:" + OnNetty.http2() + "/Echo?case=webHttp2";
+        String url = "http://127.0.0.1:" + OnNetty.port(HttpProtocol.H2C) + "/Echo?case=webHttp2";
         WebClient client = over(HTTP.protocol(HttpProtocol.H2C));
         return Flux.range(0, 2).flatMap(i -> client.post().uri(url).header("X-Case", "webHttp2").bodyValue("hello").exchangeToMono(WebClients::seen)).collectList().block();
+    }
+
+    /** Two requests at once, on one connection. The server has the second one wait until it is done with the first. */
+    static Object webPipelined() throws IOException {
+        try (Socket socket = new Socket("127.0.0.1", OnNetty.port(HttpProtocol.HTTP11))) {
+            socket.setSoTimeout(10_000);
+            String first = "GET /Delayed HTTP/1.1\r\nhost: shop\r\nx-case: webPipelinedOne\r\n\r\n", second = "GET /Here HTTP/1.1\r\nhost: shop\r\nx-case: webPipelinedTwo\r\n\r\n";
+            socket.getOutputStream().write((first + second).getBytes(StandardCharsets.US_ASCII));
+            StringBuilder all = new StringBuilder();
+            // Three calls of the server have this in their response, and it passes them on.
+            for (int next; all.toString().split("terse").length < 4 && (next = socket.getInputStream().read()) >= 0; ) all.append((char) next);
+            return all.toString().split("HTTP/1.1 201 Created").length - 1;
+        }
     }
 
     static Object webWebSocket() throws IOException {

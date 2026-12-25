@@ -4,7 +4,7 @@
  * netbridge and once with it.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import net from 'net';
@@ -70,13 +70,15 @@ async function answerOf(url) {
   const text = await res.text();
   const [, attributes, shown] = /<pre id="shop"([^>]*)>(.*?)<\/pre>/s.exec(text) ?? [];
   const headers = Object.fromEntries([...res.headers].filter(([name]) => !(shown === undefined ? EACH_TIME : OF_A_PAGE).test(name)));
+  // What is in a cookie may be random.
+  if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].replace(/=[^;]*/, '=');
   const body = shown?.replace(/&quot;|&#34;/g, '"') ?? text;
   // Not every framework lets a page set a header.
   return { status: res.status, headers, body, app: headers['x-app'] ?? /data-app="(\w+)"/.exec(attributes)?.[1] };
 }
 
 /** The app is up once it answers well. A dev server can turn a request down that comes while it starts. */
-async function firstAnswer(url, of) {
+export async function firstAnswer(url, of) {
   let last;
   try {
     await waitFor(
@@ -101,14 +103,15 @@ function lineOf(file, name) {
   return index + 1;
 }
 
-async function endedAll(port, mark, output) {
+/** Fails if something of it is still there after a while. */
+export async function endedAll(port, mark, output) {
   await waitFor(async () => !(await isTaken(port)) && processesOf(mark).length === 0, { timeoutMs: 10_000, label: 'the end of it all' }).catch(
     async () => assert.fail(`left behind: port taken: ${await isTaken(port)}, processes: ${processesOf(mark).join('\n')}\n${output}`)
   );
 }
 
 /** Start it without netbridge, and resolve with what `work` does. */
-async function alone({ command, cwd, env }, port, work) {
+async function alone({ command, cwd, env, endsBy }, port, work) {
   const mark = randomUUID();
   const child = spawn(command[0], command.slice(1), {
     cwd,
@@ -130,7 +133,7 @@ async function alone({ command, cwd, env }, port, work) {
         /* it has ended by itself */
       }
     };
-    send('SIGINT');
+    send(endsBy === 'key' ? 'SIGKILL' : 'SIGINT');
     const timer = setTimeout(send, 15_000, 'SIGKILL');
     await exited;
     clearTimeout(timer);
@@ -145,10 +148,16 @@ async function alone({ command, cwd, env }, port, work) {
  * @param app.file     where it makes them, in lines that end with `// first` and `// second`. It names itself 'shop', in the header x-app or in the page
  * @param app.reloads  whether the command takes in a file that was changed
  * @param app.isLate   whether it looks for changes only some seconds after the app is up, and doesn't say when
+ * @param app.sees     what netbridge has of it: 'all' unless there are limits, 'calls' if those stand on their own, or 'nothing'
+ * @param app.hasLines  whether the calls have lines of the app. Without, they have the library that makes them
+ * @param app.compile  a command that has to run after a change, where another program such as an editor does that
+ * @param app.isLineOff  whether a call has the line from before the reload, a limit of hot reload in .NET
+ * @param app.endsBy   what a Ctrl+C has to be: a signal to netbridge 'alone', or to the 'group' of all its processes, as it is from a terminal.
+ *   With 'key' it has to come from a terminal, and nothing is tested here
  */
-export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false }) {
+export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false, sees = 'all', compile, isLineOff = false, hasLines = true, endsBy = 'alone' }) {
   const port = await freePort();
-  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) } };
+  const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) }, endsBy };
   // Some listen at ::1 only, if that is what localhost is, and others at 127.0.0.1 only.
   const url = `http://localhost:${port}${route}`;
   const source = path.join(cwd, file);
@@ -156,10 +165,16 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
   assert.equal(expected.app, 'shop', expected.body);
 
   const mark = randomUUID();
-  const nb = await runCli({ command: run.command, cwd, env: { ...run.env, NB_TEST_MARK: mark } });
+  const nb = await runCli({ command: run.command, cwd, env: { ...run.env, NB_TEST_MARK: mark }, detached: endsBy !== 'alone' });
   const seen = new Set();
   /** The inbound request that is new, and what it called. */
   const latest = async () => {
+    if (sees === 'calls') {
+      const isNew = (e) => !seen.has(e.id) && settled(e);
+      const calls = (await nb.waitForRequests((all) => all.filter(isNew).length === 2, `two calls\n${nb.output}`)).filter(isNew);
+      for (const { id } of calls) seen.add(id);
+      return { calls: calls.sort((a, b) => a.url.localeCompare(b.url)) };
+    }
     const list = await nb.waitForRequests((all) => {
       const [entry] = all.filter((e) => e.source === 'inbound' && !seen.has(e.id));
       return entry && settled(entry) && all.filter((e) => e.parentId === entry.id && settled(e)).length === 2;
@@ -176,22 +191,34 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
       assert.deepEqual(await firstAnswer(url, nb), expected);
     });
 
-    await t.test('has both calls under one request', async () => {
+    if (sees === 'nothing') {
+      await t.test('has nothing in the list', async () => {
+        await answerOf(url);
+        await sleep(1000);
+        assert.deepEqual(await nb.requests(), []);
+      });
+    } else await t.test(sees === 'calls' ? 'has both calls' : 'has both calls under one request', async () => {
       // While it starts there may have been more than one.
-      const start = await nb.waitForRequests((all) => all.some((e) => e.source === 'inbound'), `an inbound request\n${nb.output}`);
+      const start = await nb.waitForRequests((all) => all.some((e) => sees === 'calls' || e.source === 'inbound') && all.every(settled), `a request\n${nb.output}`);
       for (const { id } of start) seen.add(id);
       await answerOf(url);
       const { entry, calls } = await latest();
-      assert.equal(new URL(entry.url).pathname, route);
-      assert.deepEqual([entry.method, entry.status], ['GET', 200]);
+      if (entry) {
+        assert.equal(new URL(entry.url).pathname, route);
+        assert.deepEqual([entry.method, entry.status], ['GET', 200]);
+      } else assert.deepEqual(calls.map((call) => call.parentId ?? null), [null, null]);
       assert.deepEqual(calls.map((call) => new URL(call.url).search), ['?call=first', '?call=second']);
       assert.deepEqual(calls.map(({ resBody }) => JSON.parse(resBody).route), ['json', 'json']);
       lines = linesOf(calls);
     });
 
-    await t.test('has their lines', () => assert.deepEqual(lines, wantedLines()));
+    const isOfLibrary = (line) => /\.jar:undefined$/.test(line);
+    if (sees !== 'nothing') await t.test(hasLines ? 'has their lines' : 'has the library that makes them', () => {
+      if (hasLines) assert.deepEqual(lines, wantedLines());
+      else assert.ok(lines.every(isOfLibrary), lines.join('\n'));
+    });
 
-    await t.test('lets a mock rule answer', async () => {
+    if (sees !== 'nothing') await t.test('lets a mock rule answer', async () => {
       const headers = { 'content-type': 'application/json' };
       const rule = { id: 'rule', url: 'call=second', response: { status: 200, body: { route: 'mocked' } } };
       await fetch(`${nb.base}/api/mocks`, { method: 'POST', headers, body: JSON.stringify(rule) });
@@ -210,10 +237,15 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
     if (reloads) {
       await t.test('stays in the list after a reload', async () => {
         const comment = /\.(py|rb)$/.test(file) ? '#' : '//';
-        const lines = fs.readFileSync(source, 'utf8').replace(/(['"])shop\1/, "'changed'").split('\n');
+        const lines = fs.readFileSync(source, 'utf8').replace(/(['"])shop\1/, '$1changed$1').split('\n');
         const at = lineOf(source, 'first') - 1;
+        const before = wantedLines();
         lines.splice(at, 0, ...['one', 'two'].map((text) => `${/^\s*/.exec(lines[at])[0]}${comment} ${text}`));
         fs.writeFileSync(source, lines.join('\n'));
+        if (compile) {
+          const { status, stdout, stderr } = spawnSync(compile[0], compile.slice(1), { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
+          assert.equal(status, 0, `${stdout}${stderr}`);
+        }
         let savedAt = Date.now();
         const isChanged = async () => {
           if (isLate && Date.now() - savedAt > 5000) {
@@ -224,9 +256,12 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
         };
         await waitFor(isChanged, { timeoutMs: 60_000, label: `the changed app\n${nb.output}` });
         await sleep(300);
+        if (sees === 'nothing') return assert.deepEqual(await nb.requests(), []);
         for (const { id } of await nb.requests()) seen.add(id);
         await answerOf(url);
-        assert.deepEqual(linesOf((await latest()).calls), wantedLines());
+        const after = linesOf((await latest()).calls);
+        if (hasLines) assert.deepEqual(after, isLineOff ? before : wantedLines());
+        else assert.ok(after.every(isOfLibrary), after.join('\n'));
       });
     }
 
@@ -235,13 +270,15 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
       assert.deepEqual(others.map((e) => e.url), []);
     });
 
-    await t.test('ends with Ctrl+C', async () => {
+    if (endsBy !== 'key') await t.test('ends with Ctrl+C', async () => {
       const { child } = nb;
-      child.kill('SIGINT');
+      if (endsBy === 'group') process.kill(-child.pid, 'SIGINT');
+      else child.kill('SIGINT');
       await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeoutMs: 20_000, label: `the end of netbridge\n${nb.output}` });
       await endedAll(port, mark, nb.output);
     });
   } finally {
+    if (endsBy === 'key') process.kill(-nb.child.pid, 'SIGKILL');
     await nb.stop();
   }
 }

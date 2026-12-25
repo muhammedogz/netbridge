@@ -486,3 +486,49 @@ jobs:
           NETBRIDGE_TEST_FRAMEWORKS: ${{ matrix.language }}
           NETBRIDGE_TEST_PYTHON: python
         run: ${{ matrix.language == 'ruby' && 'bundle exec' || '' }} node test/run.mjs frameworks
+
+  # Apps on the frameworks of Java, Kotlin and .NET, started as people do while
+  # they develop. The test has more than it does here, such as Quarkus and
+  # Micronaut: they take too long.
+  frameworks-jvm:
+    name: frameworks on the JVM and .NET
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      # Virtual threads need Java 21. Maven and Gradle are on the machine.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Keep what Maven and Gradle get
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gradle/caches
+          key: frameworks-jvm-${{ hashFiles('test/fixtures/frameworks/java/*/*', 'test/fixtures/frameworks/kotlin/*/*') }}
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on frameworks
+        env:
+          NETBRIDGE_TEST_FRAMEWORKS: java kotlin dotnet
+          NETBRIDGE_TEST_ONLY: Spring Boot|Ktor on netty with okhttp|a minimal API|a typed client|worker
+          # There can be several of these at a time.
+          GRADLE_OPTS: -Xmx512m
+          MAVEN_OPTS: -Xmx512m
+        run: node test/run.mjs frameworks-jvm

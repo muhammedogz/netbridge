@@ -151,6 +151,29 @@ final class Context {
     };
     private static final String DELEGATE = "getDelegate$kotlinx_coroutines_core";
 
+    /**
+     * `resume(task, delegate, …)` goes on with a coroutine right here, on whatever thread that is. That is how it is
+     * without a dispatcher, as in the suspending handlers of Spring.
+     */
+    private static final Hook UNDISPATCHED = new Hook() {
+        @Override
+        Object before(Object self, Object[] args) {
+            Call inbound = JOBS.get(args[1]);
+            return inbound == null ? null : during(inbound);
+        }
+
+        @Override
+        Object after(Object state, Object self, Object[] args, Object result) {
+            goBack(state);
+            return result;
+        }
+
+        @Override
+        void failed(Object state, Object self, Object[] args, Throwable error) {
+            goBack(state);
+        }
+    };
+
     private static Object jobIn(Object task) throws IllegalAccessException {
         for (String name : new String[] {"runnable", "callable"}) {
             try {
@@ -174,6 +197,7 @@ final class Context {
             .add("kotlinx/coroutines/scheduling/CoroutineScheduler$Worker", "run", "()", FOR_ALL)
             .add("kotlinx/coroutines/CoroutineDispatcher", "interceptContinuation", "", SUSPENDED)
             .add("kotlinx/coroutines/DispatchedTask", "run", "()", RESUMED)
+            .add("kotlinx/coroutines/DispatchedTaskKt", "resume", "Lkotlin/coroutines/Continuation;", UNDISPATCHED)
             .add(concurrent + "ForkJoinTask", "doExec", "()", RUN)
             .add(concurrent + "ForkJoinTask", "fork", "()", new Hook() {
                 @Override

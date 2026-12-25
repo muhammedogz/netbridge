@@ -207,7 +207,7 @@ tr.context .tl { opacity: 0.5; }
 @container (max-width: 600px) {
   .c-code, .c-calls, .what > .host { display: none; }
   .c-status { width: 54px; }
-  .c-method { width: 54px; }
+  .c-method { width: 60px; }
   .c-time { width: 62px; }
   tr.child .nm { padding-left: 14px; }
   /* The red status already says it, and the name needs the room. */
@@ -299,7 +299,7 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 .pane-stack .quiet { min-height: 24px; padding: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .pane-stack .quiet:hover { background: none; text-decoration: underline; }
 .pane-stack .quiet.flash { color: var(--green); }
-.pane-note { padding: 6px 16px 0; color: var(--fg-dim); }
+.pane-note { padding: 12px 16px 0; color: var(--fg-dim); }
 .pane-note.mocked { color: var(--purple); }
 .pane-note.bad { color: var(--red); }
 .pane-head .pane-note { padding: 4px 0 0; }

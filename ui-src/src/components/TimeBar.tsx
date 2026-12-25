@@ -15,13 +15,15 @@ export function TimeBar({ bars, parent, end, now }: { bars: readonly CapturedReq
   const from = startedAt(parent);
   const span = end - from || 1;
   const share = (ms: number) => Math.max(0, Math.min(100, (ms / span) * 100));
+  // The failed ones last, on top: a longer call would hide them.
+  const drawn = [...bars].sort((a, b) => Number(isFailed(a)) - Number(isFailed(b))).slice(-DRAWN);
   const own = bars.length === 1 && bars[0] !== parent ? bars[0] : undefined;
   const title = own
     ? `starts ${fmtMs(startedAt(own) - from)} into ${parent.method} ${pathOf(parent.url)}`
     : `when its ${bars.length} calls ran, in ${fmtMs(span)}`;
   return (
     <span className="tl" title={title}>
-      {bars.slice(0, DRAWN).map((r) => {
+      {drawn.map((r) => {
         const start = startedAt(r);
         const took = r.state === 'pending' ? now - start : (r.durationMs ?? 0);
         const left = share(start - from);

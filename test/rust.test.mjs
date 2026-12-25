@@ -352,6 +352,34 @@ for (const app of (given ?? 'new,old').split(',')) {
       }));
     });
 
+    it('has its calls in the list, and ends in time, when reading its debug info takes long', { skip: process.platform !== 'linux' && 'only Linux can slow that down' }, async () => {
+      // As on a busy machine that has to get the program from the disk: with this, a program takes half a minute to open its own file.
+      const library = path.join(dir, 'slow.so');
+      const source = write('slow.c', `
+        #define _GNU_SOURCE
+        #include <dlfcn.h>
+        #include <errno.h>
+        #include <fcntl.h>
+        #include <stdarg.h>
+        #include <string.h>
+        #include <unistd.h>
+        #define SLOW(open) int open(const char *file, int flags, ...) { \\
+          va_list rest; va_start(rest, flags); int mode = flags & O_CREAT ? va_arg(rest, int) : 0; va_end(rest); \\
+          const char *name = strrchr(file, '/'); \\
+          if (name && !strcmp(name + 1, "shop") && !strcmp(program_invocation_short_name, "shop")) sleep(30); \\
+          return ((int (*)(const char *, int, ...)) dlsym(RTLD_NEXT, #open))(file, flags, mode); }
+        SLOW(open)
+        SLOW(open64)
+      `);
+      assert.equal(spawnSync('cc', ['-w', '-shared', '-fPIC', '-o', library, source, '-ldl'], { encoding: 'utf8' }).stderr, '');
+      const wanted = await alone(['cases', 'rqGet', 'rqPost', 'rqForm']);
+      const since = Date.now();
+      const { calls, ...found } = await under(['cases', 'rqGet', 'rqPost', 'rqForm'], { env: { LD_PRELOAD: library } });
+      assert.ok(Date.now() - since < 20_000, `it took ${Date.now() - since} ms`);
+      assert.deepEqual(found, wanted);
+      assert.deepEqual(calls.map((call) => [pathOf(call), call.stack]), [['/json', []], ['/echo', []], ['/echo', []]]);
+    });
+
     it('ends by a signal the way it would without netbridge', async () => {
       await Promise.all([['ByASignal', 'SIGTERM'], ['ByASignal', 'SIGHUP'], ['ByASignal', 'SIGKILL'], ['AfterASignal', 'SIGINT']].map(async ([way, signal]) => {
         const collector = await startSlowCollector({ after: 1 });
@@ -578,10 +606,15 @@ for (const app of (given ?? 'new,old').split(',')) {
       assert.deepEqual(contentOf(project), content);
       const command = ['cargo', 'run', '--quiet', '--locked', '--', 'cases', 'rqGet'];
       const wanted = await alone([], { command });
-      const { calls, ...found } = await under([], { command });
-      assert.deepEqual(found, wanted);
-      assert.deepEqual(calls.map(told), [JSON_]);
-      assert.match(calls[0].stack[0].file, /cases\.rs$/);
+      // The app makes this one as it starts. If the machine has much to do, that may be before its lines can be found: see PATIENCE in stack.rs.
+      let line;
+      for (let i = 0; i < 5 && !line; i++) {
+        const { calls, ...found } = await under([], { command });
+        assert.deepEqual(found, wanted);
+        assert.deepEqual(calls.map(told), [JSON_]);
+        line = calls[0].stack[0];
+      }
+      assert.match(line.file, /cases\.rs$/);
       await alone([], { command: BUILD });
       assert.equal(hashOf(built), first);
     });

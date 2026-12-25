@@ -180,7 +180,7 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
       used_twice: [JSON_, echo('two')], copied_and_reset: [JSON_, JSON_, 'GET /terse > 200 {"route":"terse"}'], named: [JSON_], wrong: [],
       multi: ['GET /slow-ish > 200 OK ok', JSON_, 'GET /boom > Empty reply from server'], multi_without_asking: [JSON_],
       contents: [JSON_], contents_post: [echo('ü')], contents_not_found: ['GET /nowhere > 404 Not Found'], contents_ignore_errors: ['GET /nowhere > 404 Not Found'],
-      contents_redirect: [MOVED, JSON_], contents_refused: ['GET / > Connection refused'], contents_of_a_file: [],
+      contents_redirect: [MOVED, JSON_], contents_refused: [windows ? 'GET / > No connection could be made because the target machine actively refused it' : 'GET / > Connection refused'], contents_of_a_file: [],
       opened: [JSON_], opened_and_closed: ['GET /slow > 200 OK x cancelled'], lines: [JSON_], copied: ['GET /json > 200 OK'], read: ['GET /json > 200 OK'], only_headers: ['GET /json > 200 OK'],
     };
     const CASES = fixture('cases.php');
@@ -605,7 +605,7 @@ passthru(PHP_BINARY . ' -r ' . escapeshellarg("echo 'a child has ', getenv('NETB
 $env = $_ENV + array_intersect_key(getenv(), $_SERVER);
 $one = proc_open([PHP_BINARY, '-r', 'echo "another has ", getenv("NETBRIDGE_TOKEN"), PHP_EOL;'], [1 => ['pipe', 'w']], $pipes, null, $env);
 echo stream_get_contents($pipes[1]);
-$two = proc_open(PHP_OS_FAMILY === 'Windows' ? ['cmd', '/c', 'set', 'NETBRIDGE_TOKEN'] : ['env'], [1 => ['pipe', 'w']], $pipes, null, array_filter($_SERVER, 'is_string'));
+$two = proc_open(PHP_OS_FAMILY === 'Windows' ? 'set NETBRIDGE_TOKEN' : ['env'], [1 => ['pipe', 'w']], $pipes, null, array_filter($_SERVER, 'is_string'));
 echo stream_get_contents($pipes[1]);`);
     const rules = rulesIn('prints.json', [
       { id: 'five', url: '*?mock', response: { status: 500, headers: {}, body: 'made up' } }, { id: 'refuse', url: '*?refuse', fail: 'ECONNREFUSED' },

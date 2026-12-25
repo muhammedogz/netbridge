@@ -127,6 +127,22 @@ describe('RUBYOPT in the script of a shell', () => {
   });
 });
 
+describe('PHP_INI_SCAN_DIR in the script of a shell', () => {
+  const OURS = '/netbridge/dist/agents/php/ini:';
+  const inSh = (script, front = OURS) => keepInScript(script, { name: 'PHP_INI_SCAN_DIR', front }, 'sh');
+  const inCmd = (script, front = 'C:\\nb\\dist\\agents\\php\\ini;') => keepInScript(script, { name: 'PHP_INI_SCAN_DIR', front }, 'cmd');
+
+  it('gets our folder in front of its own', () => {
+    assert.equal(inSh('PHP_INI_SCAN_DIR=:conf php artisan serve'), `PHP_INI_SCAN_DIR='${OURS}':conf php artisan serve`);
+    assert.equal(inCmd('set PHP_INI_SCAN_DIR=conf&& php app.php'), 'set PHP_INI_SCAN_DIR=C:\\nb\\dist\\agents\\php\\ini;conf&& php app.php');
+  });
+
+  it('is left alone where it is emptied, read or has a netbridge in it', () => {
+    const scripts = ['PHP_INI_SCAN_DIR= php app.php', 'PHP_INI_SCAN_DIR=$PHP_INI_SCAN_DIR:conf php app.php', inSh('PHP_INI_SCAN_DIR=conf php app.php')];
+    for (const script of scripts) assert.equal(inSh(script, '/other/dist/agents/php/ini:'), script);
+  });
+});
+
 describe('DOTNET_STARTUP_HOOKS in the script of a shell', () => {
   const OURS = '/netbridge/dist/agents/dotnet/netbridge-hook.dll:';
   const inSh = (script, front = OURS) => keepInScript(script, { name: 'DOTNET_STARTUP_HOOKS', front }, 'sh');
@@ -322,7 +338,7 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].replace(${JSON.stringify(path.join(DIST, 'agents', 'go', 'bin'))}, '').includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].replace(${JSON.stringify(path.join(DIST, 'agents', 'go', 'bin'))}, '').includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS|PHP_INI_SCAN_DIR|NETBRIDGE_PHP_\\w+)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

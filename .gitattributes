@@ -1,0 +1,2 @@
+# The tests compare what is in it with what was sent.
+test/fixtures/php/upload.txt text eol=lf

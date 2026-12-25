@@ -5,6 +5,8 @@
 
 **The network tab your server never had.**
 
+[Try the UI in your browser](https://muhammedogz.github.io/netbridge/) with the recorded calls of a demo shop.
+
 Working with a coding agent? Paste this line into the chat:
 
 ```

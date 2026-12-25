@@ -1,9 +1,17 @@
 //! The lines of the app that led to a call. Taking a backtrace is cheap, but
 //! finding the names and lines for it isn't. So a call only takes one, and the
 //! thread that writes to the collector does the rest.
+//!
+//! std has one lock for both. The thread of a call must not wait long for it, so
+//! it takes no backtrace while many lines are looked up, and none for a stack that
+//! was there before. A forked process must not get that lock taken, see `forks`.
 
+use super::link;
 use std::backtrace::{Backtrace, BacktraceStatus};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError};
+use std::time::{Duration, Instant};
 
 const MAX_LINES: usize = 5;
 
@@ -14,28 +22,245 @@ const CLIENTS: &[&str] = &[
     "async-trait", "ureq", "ureq-proto", "h2", "http", "http-body", "http-body-util", "tracing", "pin-project", "pin-project-lite",
 ];
 
-#[derive(Clone)]
-pub struct Stack(Arc<Backtrace>);
+/// Without new stacks for that long, lines are looked up. That reads the debug info of the
+/// crates in a stack, and what there is of it at first: a tenth of a second for a large program.
+const GAP: Duration = Duration::from_millis(100);
+/// How long a call waits while lines are looked up, but not for the first time. Past it, it goes without.
+const PATIENCE: Duration = Duration::from_millis(5);
+/// How long a call can be in want of its lines before that happens anyway.
+const LONGEST: Duration = Duration::from_secs(1);
+/// Finding the lines takes a while. An app that has more calls to find them for goes without.
+const MAX_TAKEN: u64 = 100;
+const MAX_KNOWN: usize = 1000;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone)]
+pub struct Stack(Arc<Inner>);
+
+struct Inner {
+    taken: Mutex<Option<Taken>>,
+    at: Instant,
+    lines: OnceLock<Vec<Line>>,
+}
+
+/// A backtrace whose lines are still to be found.
+struct Taken(Backtrace);
+
+static TAKEN: AtomicU64 = AtomicU64::new(0);
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        TAKEN.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub file: String,
     pub line: u32,
     pub name: String,
 }
 
+/// The stacks there were, by the addresses in them.
+static KNOWN: Mutex<BTreeMap<Vec<usize>, Stack>> = Mutex::new(BTreeMap::new());
+
+fn with_known<T>(use_it: impl FnOnce(&mut BTreeMap<Vec<usize>, Stack>) -> T) -> Option<T> {
+    // In a forked process it may be taken for good.
+    for _ in 0..100 {
+        match KNOWN.try_lock() {
+            Ok(mut known) => return Some(use_it(&mut known)),
+            Err(TryLockError::Poisoned(known)) => return Some(use_it(&mut known.into_inner())),
+            Err(TryLockError::WouldBlock) => std::thread::yield_now(),
+        }
+    }
+    None
+}
+
 pub fn capture() -> Option<Stack> {
-    let trace = Backtrace::force_capture();
-    match trace.status() {
-        BacktraceStatus::Captured => Some(Stack(Arc::new(trace))),
-        _ => None,
+    let addresses = unwind::addresses();
+    if let Some(stack) = with_known(|known| known.get(&addresses).cloned()).flatten() {
+        return Some(stack);
+    }
+    if TAKEN.load(Ordering::Relaxed) >= MAX_TAKEN {
+        with_known(BTreeMap::clear); // some may be of calls that were never made
+        if TAKEN.load(Ordering::Relaxed) >= MAX_TAKEN {
+            return None;
+        }
+    }
+    forks::watch();
+    let trace = {
+        let _turn = Turn::to_take()?;
+        LAST.store(link::clock() as u64, Ordering::Relaxed);
+        Backtrace::force_capture()
+    };
+    if trace.status() != BacktraceStatus::Captured {
+        return None;
+    }
+    TAKEN.fetch_add(1, Ordering::Relaxed);
+    let stack = Stack(Arc::new(Inner { taken: Mutex::new(Some(Taken(trace))), at: Instant::now(), lines: OnceLock::new() }));
+    if !addresses.is_empty() {
+        with_known(|known| {
+            if known.len() >= MAX_KNOWN {
+                known.clear();
+            }
+            known.insert(addresses, stack.clone());
+        });
+    }
+    Some(stack)
+}
+
+/// When the last backtrace was taken, see link::clock().
+static LAST: AtomicU64 = AtomicU64::new(0);
+
+impl Stack {
+    /// Only for the thread that writes: this may take a while.
+    pub fn lines(&self) -> Vec<Line> {
+        if let Some(lines) = self.0.lines.get() {
+            return lines.clone();
+        }
+        // The calls of an app often come one after the other.
+        while self.0.at.elapsed() < LONGEST {
+            let since = Duration::from_millis((link::clock() as u64).saturating_sub(LAST.load(Ordering::Relaxed)));
+            if since >= GAP || link::rest(GAP - since) {
+                break;
+            }
+        }
+        // A fork has to wait for this turn, so the child has either the backtrace or the lines.
+        let Some(_turn) = Turn::to_look_up() else { return Vec::new() };
+        let Some(taken) = self.0.taken.try_lock().ok().and_then(|mut taken| taken.take()) else { return Vec::new() };
+        // Only in this form it has whole paths.
+        let lines = app_lines(&format!("{:#}", taken.0));
+        IS_WARM.store(true, Ordering::Relaxed);
+        let _ = self.0.lines.set(lines.clone());
+        lines
     }
 }
 
-impl Stack {
-    pub fn lines(&self) -> Vec<Line> {
-        // Only in this form it has whole paths.
-        app_lines(&format!("{:#}", self.0))
+/// Whether lines were looked up before.
+static IS_WARM: AtomicBool = AtomicBool::new(false);
+
+/// Reads the debug info before there is a call. A server has the time for that when it starts.
+pub fn warm_up() {
+    if !IS_WARM.load(Ordering::Relaxed) {
+        if let Some(stack) = capture() {
+            stack.lines();
+        }
+    }
+}
+
+/// Whose turn it is with the lock of std: how many take a backtrace, or -1 for who looks up lines, or forks.
+static TURN: AtomicI32 = AtomicI32::new(0);
+
+struct Turn(i32);
+
+impl Turn {
+    fn to_take() -> Option<Turn> {
+        let since = Instant::now();
+        while TURN.fetch_update(Ordering::AcqRel, Ordering::Acquire, |now| (now >= 0).then_some(now + 1)).is_err() {
+            if !IS_WARM.load(Ordering::Relaxed) || since.elapsed() > PATIENCE {
+                return None;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        Some(Turn(1))
+    }
+
+    fn to_look_up() -> Option<Turn> {
+        let since = Instant::now();
+        while TURN.compare_exchange(0, -1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            if since.elapsed() > LONGEST {
+                return None;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        Some(Turn(-1))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        TURN.fetch_sub(self.0, Ordering::AcqRel);
+    }
+}
+
+/// A forked process has the locks of its parent, but not the threads that would
+/// give them back. So a fork waits until the lines of one stack are found.
+#[cfg(unix)]
+mod forks {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        static HAS_TURN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    extern "C" {
+        fn pthread_atfork(before: extern "C" fn(), parent: extern "C" fn(), child: extern "C" fn()) -> i32;
+    }
+
+    pub fn watch() {
+        static IS_WATCHED: AtomicBool = AtomicBool::new(false);
+        if !IS_WATCHED.swap(true, Ordering::AcqRel) {
+            // Safety: a function of C that takes three like ours.
+            unsafe { pthread_atfork(before, after, after) };
+        }
+    }
+
+    extern "C" fn before() {
+        if let Some(turn) = Turn::to_look_up() {
+            std::mem::forget(turn);
+            let _ = HAS_TURN.try_with(|has| has.set(true));
+        }
+    }
+
+    extern "C" fn after() {
+        if HAS_TURN.try_with(|has| has.replace(false)).unwrap_or(false) {
+            drop(Turn(-1));
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod forks {
+    pub fn watch() {}
+}
+
+/// The addresses in the stack of this thread, from the unwinder that std has. That takes no lock of std.
+// 32-bit ARM has no function for the address of a frame.
+#[cfg(all(unix, not(target_arch = "arm")))]
+mod unwind {
+    use std::ffi::c_void;
+
+    const MAX: usize = 500;
+
+    extern "C" {
+        fn _Unwind_Backtrace(each: extern "C" fn(*mut c_void, *mut c_void) -> i32, all: *mut c_void) -> i32;
+        fn _Unwind_GetIP(frame: *mut c_void) -> usize;
+    }
+
+    extern "C" fn each(frame: *mut c_void, all: *mut c_void) -> i32 {
+        // Safety: it is what addresses() gives to the unwinder.
+        let all = unsafe { &mut *(all as *mut Vec<usize>) };
+        if all.len() >= MAX {
+            return 5; // the end of the stack
+        }
+        // Safety: the frame is from the unwinder.
+        all.push(unsafe { _Unwind_GetIP(frame) });
+        0
+    }
+
+    pub fn addresses() -> Vec<usize> {
+        let mut all: Vec<usize> = Vec::with_capacity(128);
+        // Safety: it only calls each(), and only until it returns.
+        unsafe { _Unwind_Backtrace(each, &mut all as *mut Vec<usize> as *mut c_void) };
+        all
+    }
+}
+
+#[cfg(not(all(unix, not(target_arch = "arm"))))]
+mod unwind {
+    /// None: each stack is a new one.
+    pub fn addresses() -> Vec<usize> {
+        Vec::new()
     }
 }
 

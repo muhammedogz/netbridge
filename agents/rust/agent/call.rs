@@ -137,8 +137,7 @@ impl Outgoing {
             }
             let now = context::now();
             let stack = now.as_ref().and_then(|c| c.stack.clone());
-            // Finding the lines takes a while. An app that makes more calls than that goes without.
-            let stack = stack.or_else(|| if STACKS.load(Ordering::Relaxed) < MAX_STACKS { stack::capture() } else { None });
+            let stack = stack.or_else(stack::capture);
             Some(Outgoing {
                 method: method.to_string(),
                 url,
@@ -188,7 +187,7 @@ impl Outgoing {
         quiet("start", (), || {
             let (id, rule) = (call.0.id.clone(), call.0.rule.clone());
             let cost = self.url.len() + self.headers.iter().map(|(name, value)| name.len() + value.len() + 8).sum::<usize>();
-            let stack = self.stack.take().map(Pending::new);
+            let stack = self.stack.take();
             send(cost + if stack.is_some() { 4096 } else { 0 }, move || {
                 let mut message = first(&id, self.at, &self.method, &self.url, &self.headers);
                 if let Some(parent) = &self.parent {
@@ -202,7 +201,7 @@ impl Outgoing {
                 } else if self.http2 {
                     message = message.flag("http2", true);
                 }
-                message.raw("stack", &stack.map_or("[]".to_string(), |stack| stack.json())).done()
+                message.raw("stack", &stack.map_or("[]".to_string(), |stack| lines_of(&stack))).done()
             });
         });
         call
@@ -213,32 +212,13 @@ fn first(id: &str, at: f64, method: &str, url: &str, headers: &Headers) -> Messa
     Message::new().text("id", id).text("phase", "start").number("ts", at).number("pid", std::process::id() as f64).text("method", method).text("url", url).pairs("headers", headers)
 }
 
-/// A backtrace whose lines are still to be found.
-struct Pending(Stack);
-
-static STACKS: AtomicU64 = AtomicU64::new(0);
-const MAX_STACKS: u64 = 100;
-
-impl Pending {
-    fn new(stack: Stack) -> Pending {
-        STACKS.fetch_add(1, Ordering::Relaxed);
-        Pending(stack)
-    }
-
-    fn json(&self) -> String {
-        let lines = quiet("lines", Vec::new(), || self.0.lines());
-        let lines = lines.iter().map(|line| {
-            let message = Message::new().text("file", &line.file).number("line", line.line as f64);
-            if line.name.is_empty() { message.done() } else { message.text("name", &line.name).done() }
-        });
-        format!("[{}]", lines.collect::<Vec<_>>().join(","))
-    }
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        STACKS.fetch_sub(1, Ordering::Relaxed);
-    }
+fn lines_of(stack: &Stack) -> String {
+    let lines = quiet("lines", Vec::new(), || stack.lines());
+    let lines = lines.iter().map(|line| {
+        let message = Message::new().text("file", &line.file).number("line", line.line as f64);
+        if line.name.is_empty() { message.done() } else { message.text("name", &line.name).done() }
+    });
+    format!("[{}]", lines.collect::<Vec<_>>().join(","))
 }
 
 struct Rules;

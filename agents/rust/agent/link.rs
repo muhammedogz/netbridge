@@ -10,6 +10,7 @@
 use super::json::{self, Message};
 use super::mock::Rule;
 use super::quiet;
+use super::stack;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -361,6 +362,11 @@ impl Link {
             }
             let mut state = self.lock();
             state.waiting = state.waiting.saturating_sub(size);
+            if state.queue.is_empty() && !state.is_closing {
+                drop(state);
+                quiet("warm_up", (), stack::warm_up);
+                state = self.lock();
+            }
             if is_last {
                 while !state.is_cut_off {
                     state = self.wait(state);
@@ -454,6 +460,19 @@ mod signals {
             // Safety: as above.
             unsafe { pthread_sigmask(SIG_SETMASK, before, std::ptr::null_mut()) };
         }
+    }
+}
+
+/// For the thread that writes: waits for something new, but no longer than that. True if the process ends.
+pub fn rest(time: Duration) -> bool {
+    let Some(link) = existing() else { return true };
+    let state = link.lock();
+    if state.is_closing {
+        return true;
+    }
+    match link.changed.wait_timeout(state, time) {
+        Ok((state, _)) => state.is_closing,
+        Err(_) => true,
     }
 }
 

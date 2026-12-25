@@ -66,6 +66,7 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:cli && tsc -p ui-src/tsconfig.json && vite build --config ui-src/vite.config.ts",
     "build:cli": "tsc && node build.mjs",
     "build:ui": "vite build --config ui-src/vite.config.ts",
+    "build:site": "node site/build.mjs",
     "typecheck:ui": "tsc -p ui-src/tsconfig.json",
     "dev:ui": "vite --config ui-src/vite.config.ts",
     "prepack": "npm run build",

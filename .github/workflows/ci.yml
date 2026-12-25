@@ -22,6 +22,9 @@ jobs:
         run: pnpm lint
       - name: Typecheck (cli + ui)
         run: pnpm exec tsc --noEmit && pnpm typecheck:ui
+      # It takes texts from the README and the UI, and fails if they are gone.
+      - name: Build the website
+        run: pnpm build:site
 
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})

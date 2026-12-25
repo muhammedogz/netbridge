@@ -119,9 +119,9 @@ func main() {
 	message, err = client.UnaryCall(ctx, &pb.SimpleRequest{ResponseSize: 5})
 	fmt.Println("not found", show(message, err))
 	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	message, err = client.UnaryCall(short, &pb.SimpleRequest{ResponseSize: 6})
+	_, err = client.UnaryCall(short, &pb.SimpleRequest{ResponseSize: 6})
 	cancel()
-	fmt.Println("too late", show(message, err))
+	fmt.Println("too late", status.Code(err)) // the message depends on who gives up first
 
 	down, err := client.StreamingOutputCall(ctx, &pb.StreamingOutputCallRequest{ResponseParameters: []*pb.ResponseParameters{{Size: 1}, {Size: 2}}})
 	for err == nil {
@@ -147,7 +147,7 @@ func main() {
 	left.Send(&pb.StreamingInputCallRequest{Payload: payload("f")})
 	conn.Close()
 	_, err = left.CloseAndRecv()
-	fmt.Println("left open", show(nil, err))
+	fmt.Println("left open", err != nil) // whether it is the call or the connection that ends first
 	rpcs.Stop()
 
 	nobody, _ := grpc.NewClient("127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))

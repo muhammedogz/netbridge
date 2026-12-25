@@ -1,10 +1,12 @@
-import type { ReactNode } from 'react';
+import { X } from 'lucide-react';
+import { type ReactNode, useRef } from 'react';
 import { activePicks, type Picks } from '../filter';
 import { useSettings } from '../settings';
 import type { CapturedRequest } from '../types';
 import { usePopup } from '../usePopup';
 import { FiltersPanel } from './FiltersPanel';
 import { type MenuActions, MoreMenu } from './MoreMenu';
+import { pauseLabel } from './Paused';
 
 const FILTER_HELP = [
   'space-separated terms, all must match (case-insensitive)',
@@ -39,6 +41,10 @@ interface Props {
   shown: number;
   total: number;
   mocksOn: number;
+  /** How many entries a paused list doesn't show yet; null while it isn't paused. */
+  waiting: number | null;
+  /** False once nothing can come in any more. */
+  canPause: boolean;
   version?: string;
   actions: MenuActions;
 }
@@ -59,30 +65,50 @@ export function TopBar({
   withCalls,
   shownExport,
   mocksOn,
+  waiting,
+  canPause,
   version,
   actions,
 }: Props) {
   const { mocksButton } = useSettings();
   const filters = usePopup();
   const more = usePopup();
+  const filterRef = useRef<HTMLInputElement>(null);
   const active = activePicks(picks);
 
   return (
     <header>
       <h1 title="the network tab your server never had">netbridge</h1>
       {tabs}
-      <input
-        id="filter"
-        type="text"
-        placeholder="Filter: text, status:5xx, -host:…"
-        aria-label="filter requests"
-        aria-describedby="count"
-        autoComplete="off"
-        spellCheck={false}
-        title={FILTER_HELP}
-        value={text}
-        onChange={(e) => onText(e.target.value)}
-      />
+      <div className="filter-box">
+        <input
+          id="filter"
+          ref={filterRef}
+          type="text"
+          placeholder="Filter: text, status:5xx, -host:…"
+          aria-label="filter requests"
+          aria-describedby="count"
+          autoComplete="off"
+          spellCheck={false}
+          title={FILTER_HELP}
+          value={text}
+          onChange={(e) => onText(e.target.value)}
+        />
+        {text && (
+          <button
+            type="button"
+            title="empty the filter box"
+            aria-label="empty the filter box"
+            onClick={() => {
+              // This button goes away, and would take the focus with it.
+              filterRef.current?.focus();
+              onText('');
+            }}
+          >
+            <X aria-hidden />
+          </button>
+        )}
+      </div>
       <span id="count" title={shown < total ? `${total - shown} hidden by the filter` : undefined}>
         {shown < total && `${shown} of ${total}`}
       </span>
@@ -139,6 +165,21 @@ export function TopBar({
             {mocksOn ? `${mocksOn} mock${mocksOn === 1 ? '' : 's'} on` : 'Mocks'}
           </button>
         )}
+        <button
+          type="button"
+          className={`not-narrow${waiting === null ? '' : ' paused'}`}
+          title={
+            waiting !== null
+              ? 'show what came in, and go on (p)'
+              : canPause
+                ? 'no new rows until you resume; netbridge goes on capturing (p)'
+                : "netbridge isn't running any more"
+          }
+          aria-disabled={!canPause}
+          onClick={() => canPause && actions.onPause()}
+        >
+          {pauseLabel(waiting)}
+        </button>
         <button type="button" className="not-narrow" title="clear the list" onClick={actions.onClear}>
           Clear
         </button>
@@ -159,6 +200,8 @@ export function TopBar({
             <MoreMenu
               actions={actions}
               mocksOn={mocksOn}
+              waiting={waiting}
+              canPause={canPause}
               shown={shownExport()}
               version={version}
               onFilters={() => filters.setOpen(true)}

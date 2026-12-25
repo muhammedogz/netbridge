@@ -52,8 +52,8 @@ export function failedCalls(request: CapturedRequest, tree: Tree): Finding | nul
 /** A request that failed although all of its calls went well: the cause is in the app. */
 export function failedAlone(request: CapturedRequest, tree: Tree): string {
   const calls = tree.children.get(request.id) ?? [];
-  // Of a call that left the buffer nobody knows how it went.
-  if (calls.length === 0 || request.callsDropped || !isFailed(request) || calls.some((c) => c.state === 'pending' || isFailed(c))) return '';
+  // Of a call that left the buffer nobody knows how it went, and one that waits for a paused list may have failed.
+  if (calls.length === 0 || request.callsDropped || request.callsWait || !isFailed(request) || calls.some((c) => c.state === 'pending' || isFailed(c))) return '';
   const answer = statusOf(request) === undefined ? 'Failed' : `Answered ${statusName(request)}`;
   return `${answer}, but ${calls.length === 1 ? 'its call' : `all ${calls.length} calls`} succeeded: look in your own code`;
 }

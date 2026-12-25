@@ -41,7 +41,7 @@ export function ResendDialog({
   r: CapturedRequest;
   onClose: () => void;
   /** Called as it is sent: what it returns takes the id of the replay. */
-  onSend: () => (id: string) => void;
+  onSend: (of: string) => (id: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(r));
   const [pending, setPending] = useState(false);
@@ -59,7 +59,7 @@ export function ResendDialog({
   const submit = async () => {
     setPending(true);
     setError(null);
-    const onSent = onSend();
+    const onSent = onSend(r.id);
     try {
       const entry = await resendRequest({
         id: r.id,

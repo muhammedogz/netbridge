@@ -5,7 +5,7 @@ import { readableBody, startedAt } from '../../../src/protocol';
 import { contentType, cutNote, downloadBody, fmtBytes, fmtWaited, headersText, messageOf, numbersNote } from '../lib';
 import type { Message } from '../lib';
 import { counted } from '../names';
-import { failureText, headersLabel, noBodyText, piecesText, receivedText, tokenTitle } from '../paneText';
+import { failureText, headersLabel, isHandful, noBodyText, piecesText, queryParams, receivedText, tokenTitle } from '../paneText';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
 import { CopyIcon } from './CopyButton';
@@ -178,6 +178,16 @@ export function InboundHeaders({ r }: { r: CapturedRequest }) {
   );
 }
 
+function QueryFold({ params, open }: { params: [string, string][]; open: boolean }) {
+  if (params.length === 0) return null;
+  const text = () => params.map(([name, value]) => `${name}=${value}`).join('\n');
+  return (
+    <Fold label={counted(params.length, 'query parameter')} open={open} action={<CopyIcon text={text} name="copy the query parameters" />}>
+      <Pairs of={params} />
+    </Fold>
+  );
+}
+
 export function Sent({ r }: { r: CapturedRequest }) {
   const b = useBody(r, 'request');
   const [asText, setAsText] = useState(false);
@@ -186,16 +196,20 @@ export function Sent({ r }: { r: CapturedRequest }) {
   const bad = tokens.filter((t) => tokenTitle(t, at).bad);
   const operations = useOperations(r);
   const gql = operations.length > 0;
+  const params = queryParams(r);
+  const noBody = noBodyText(r, 'request');
   const isQuery = contentType(r.reqHeaders) === 'application/graphql';
   return (
-    <section className={`side sent${b.body || tokens.length > 0 || gql ? '' : ' thin'}`}>
+    <section className={`side sent${b.body || tokens.length > 0 || params.length > 0 || gql ? '' : ' thin'}`}>
       <SideHead r={r} kind="request" b={b} asText={asText} onAsText={() => setAsText(!asText)} />
       <TokenFolds tokens={bad} at={at} />
       <HeaderFold headers={r.reqHeaders} keep="request-headers" />
       <TokenFolds tokens={tokens.filter((t) => !bad.includes(t))} at={at} />
+      {/* Of a GraphQL call, the parts of the query are below. */}
+      <QueryFold params={params} open={!gql && isHandful(params)} />
       {gql && !asText && <Operations of={operations} />}
       {!b.body ? (
-        gql ? null : <p className="none">{noBodyText(r, 'request')}</p>
+        gql || (params.length > 0 && noBody === 'No body.') ? null : <p className="none">{noBody}</p>
       ) : gql && !asText && !isQuery ? (
         <Fold label="JSON as sent">
           <BodyView b={b} view={b.view} />

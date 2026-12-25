@@ -88,6 +88,8 @@ interface Props {
   onOpenMenu: () => void;
   /** Instead of the rows, or under them. */
   children?: ReactNode;
+  /** Below the list, where it doesn't scroll. */
+  foot?: ReactNode;
 }
 
 /**
@@ -113,6 +115,7 @@ export function RequestTable({
   onMenu,
   onOpenMenu,
   children,
+  foot,
 }: Props) {
   const { rowHeight, sizeColumn, timeBar } = useSettings();
   const requests = tab === 'requests';
@@ -375,6 +378,7 @@ export function RequestTable({
           </button>
         </div>
       )}
+      {foot}
     </div>
   );
 }

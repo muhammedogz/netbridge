@@ -59,14 +59,18 @@ export function Fold({
   );
 }
 
-/** Names with their values: headers, or the claims of a token. */
+/** Not a value of its own: in another font than those. */
+const EMPTY = <span className="empty-value">empty</span>;
+
+/** Names with their values: headers, query parameters, or the claims of a token. A name can be there twice. */
 export function Pairs({ of }: { of: readonly (readonly [string, string])[] }) {
   return (
     <dl className="pairs">
-      {of.map(([name, value]) => (
-        <div key={name}>
-          <dt>{name}</dt>
-          <dd>{value}</dd>
+      {of.map(([name, value], i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the pairs of one entry never reorder
+        <div key={i}>
+          <dt>{name || EMPTY}</dt>
+          <dd>{value || EMPTY}</dd>
         </div>
       ))}
     </dl>

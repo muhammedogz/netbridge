@@ -36,7 +36,7 @@ interface Props {
   /** Go to any other entry, such as the original of a replay. */
   onSelectEntry: (id: string) => void;
   /** A resend starts: what it returns leads to the replay, unless the user went elsewhere in the meantime. */
-  onSend: () => (id: string) => void;
+  onSend: (of: string) => (id: string) => void;
 }
 
 /** A dialog that belongs to an entry; it closes when another one is opened. */
@@ -72,7 +72,7 @@ function OpenEntry(props: Props) {
 
   const resend = async () => {
     const { id } = r;
-    const onSent = onSend();
+    const onSent = onSend(id);
     setResending((all) => new Set(all).add(id));
     setFailed(null);
     try {

@@ -16,9 +16,10 @@ A right click on a row copies it, resends it, answers its url with a 500 from no
 | `m` | opens the menu of what is open: at its row, or on top of the pane when the row isn't in view |
 | `/` | goes to the filter box |
 | `Esc` | leaves the filter box or closes a menu. From a call that you opened from its request it goes back to the request, and then closes that |
+| `p` | pauses the list, or resumes it |
 | `?` | shows the keys and the filter syntax |
 
-**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
+**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The `×` in the box empties it. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
 The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#settings), the keys and the version:
 
@@ -28,13 +29,15 @@ The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#
 
 **Mock rules** and **Connect an AI agent** have pages of their own: [Mocking backends](mocks.md) and [For AI agents](ai-agents.md). While a mock rule is on, the top bar says so.
 
-**Clear** empties the list. On a phone-sized screen it is in the ⋯ menu too, as is Filters.
+**Pause** keeps new rows out while you look at something. Calls that are in the list already still finish. netbridge goes on capturing, and agents and the HTTP API see everything. The button then says how much came in meanwhile, `Resume, 12 new`, and a click shows it. Until then, **Hosts** and the exports go by what is in the list. What you ask for shows all the same: the replay of a call that you resend, or an entry that a link leads to, with its request and the other calls of that. Entries that leave netbridge's buffer stay in the paused list and go when you resume. A restart of netbridge or a reload of the page ends the pause.
+
+**Clear** empties the list, which stays paused if it was. On a phone-sized screen Pause and Clear are in the ⋯ menu too, as is Filters.
 
 netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. Resending and mocking need a running netbridge. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
 
 ## A call
 
-The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
+The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. The query parameters of the url are a table under Sent, decoded and in the order they were sent. More than a handful, or long ones, are folded, as are those of a GraphQL call. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
 
 The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Incoming. There a grey bar marks the call you came from, and it is still open in Outgoing when you go back.
 

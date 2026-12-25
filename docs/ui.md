@@ -1,24 +1,44 @@
 # The UI
 
-The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
+The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The calls are in the order they came, or [under the request that made them](#calls-per-request) if you turn that on. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up.
 
 Click a row to read headers and bodies. JSON is coloured and folds, and every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following, `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
 
-**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The chips below the box narrow the list by method, status and source, the `time` boxes by duration. [Filtering](#filtering) has the whole syntax.
+**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
 **Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt, and a gRPC call as `grpcurl`. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
+
+The rest is in the **⋯** menu, with the theme, the [settings](#settings), the keys and the version:
 
 **Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only the rows shown.
 
 **Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to filter the list to it. Replays don't count, nor do calls that a mock rule or a cache answered.
 
-**Mocks** and **AI agent** have sections of their own: [Mocking backends](mocks.md) and [For AI agents](ai-agents.md). The settings menu switches between the grouped and the flat list.
+**Mock rules** and **Connect an AI agent** have pages of their own: [Mocking backends](mocks.md) and [For AI agents](ai-agents.md). While a mock rule is on, the top bar says so.
+
+**Clear** empties the list. On a phone-sized screen it is in the ⋯ menu too, as is Filters.
 
 netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
 
+## Settings
+
+**⋯ → Settings…** changes how the UI looks. A change shows at once, and in your other netbridge tabs too. The browser remembers it.
+
+| Setting | Choices | Default |
+|---|---|---|
+| Theme | System, Light, Dark | System |
+| Row height | 28 px, 24 px | 28 px |
+| Method colours: a colour of its own for GET, POST and so on | on, off | off |
+| Group calls: each call [under the request that made it](#calls-per-request) | on, off | off |
+| Time as a bar: how long a call took, next to its time | on, off | off |
+| Size column: how big each response was | on, off | off |
+| Mocks button: when the top bar has it | While a rule is on, Always | While a rule is on |
+
+**Reset to defaults** takes back all of them.
+
 ## Calls per request
 
-netbridge knows which request your server was handling when it made a call. The list shows that request as a header row with its calls below:
+netbridge knows which request your server was handling when it made a call. Turn on **Group calls** in the [settings](#settings), and the list shows that request as a header row with its calls below:
 
 ```
 ▾ 3 calls  dashboard   localhost:3000/        200   840 ms
@@ -34,7 +54,7 @@ Click the header row and its **Calls** tab draws a waterfall of everything the r
 
 With Next.js the header row also says what the request was: `page` for a full page load, `nav` for a client-side navigation, `prefetch`, `action` for a server action, `api` for a route under `/api/`. A server action shows the function it ran, `saveOrder` rather than `POST /`, with its file in the tooltip. netbridge looks that up in the manifest the dev server writes under `.next`.
 
-The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's detail pane leads back to its request. If you'd rather have one row per call in the order they came, pick **flat list** in the settings menu. The flat list hides inbound requests unless the `inbound` chip is on.
+The `▸` caret folds a request's calls away. "for GET /dashboard" in a call's detail pane leads back to its request. Without grouping, the list has one row per call in the order they came. It leaves out inbound requests unless you ask for them: with the source `inbound` under **Filters**, or with `source:inbound` or a `kind:` in the filter box.
 
 You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
@@ -79,9 +99,9 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 | `op:GetUser` `op:mutation` | sent a GraphQL operation with that name or type. `operation:` works too |
 | `kind:action` | inbound requests of that kind: `page`, `navigation`, `prefetch`, `action` or `api` |
 
-A term with an unknown key is plain text, so you can type `localhost:4318` as it is. With a filter on, the counter next to the box reads `shown/total`, and its tooltip says how many requests are hidden.
+A term with an unknown key is plain text, so you can type `localhost:4318` as it is. With a filter on, the counter next to the box reads `3 of 24`, and its tooltip says how many requests are hidden.
 
-The chips below the box add to it. Within a group any of them may match, so `4xx` and `5xx` together leave only the failures. The `time` boxes take `500`, `500ms`, `1s` or `1.5s`: max `1s` alone shows everything up to a second, min `500ms` alone only the slow calls.
+**Filters ▾** adds to it. Within a group any choice may match, so `4xx` and `5xx` together show both. The duration boxes take `500`, `500ms`, `1s` or `1.5s`: max `1s` alone shows everything up to a second, min `500ms` alone only the slow calls.
 
 ### Hiding noise such as OpenTelemetry exports
 

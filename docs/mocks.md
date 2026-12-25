@@ -2,7 +2,7 @@
 
 A mock rule answers a call in place of the backend: with a response of your own, after a delay, or with a network failure. Use it when the backend doesn't exist yet, is down, or won't fail when you need it to. Your code stays as it is. A rule applies from the next call on, also in a dev server that is already running.
 
-The quickest way starts from a captured call. Select it and press **mock**, and the editor opens with the captured response, for exactly that url. Untick "only this exact url" to match more. **mocks** in the header lists the rules, each with a switch to turn it off.
+The quickest way starts from a captured call. Select it and press **mock**, and the editor opens with the captured response, for exactly that url. Untick "only this exact url" to match more. **Mock rules** in the ⋯ menu lists the rules, each with a switch to turn it off. While one is on, the top bar has a button for them, too.
 
 | Field | Meaning |
 |---|---|

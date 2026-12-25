@@ -18,7 +18,7 @@ A right click on a row copies it, resends it, answers its url with a 500 from no
 | `Esc` | leaves the filter box or closes a menu. From a call that you opened from its request it goes back to the request, and then closes that |
 | `?` | shows the keys and the filter syntax |
 
-**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
+**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. The `×` in the box empties it. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
 The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#settings), the keys and the version:
 

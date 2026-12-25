@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { X } from 'lucide-react';
+import { type ReactNode, useRef } from 'react';
 import { activePicks, type Picks } from '../filter';
 import { useSettings } from '../settings';
 import type { CapturedRequest } from '../types';
@@ -65,24 +66,42 @@ export function TopBar({
   const { mocksButton } = useSettings();
   const filters = usePopup();
   const more = usePopup();
+  const filterRef = useRef<HTMLInputElement>(null);
   const active = activePicks(picks);
 
   return (
     <header>
       <h1 title="the network tab your server never had">netbridge</h1>
       {tabs}
-      <input
-        id="filter"
-        type="text"
-        placeholder="Filter: text, status:5xx, -host:…"
-        aria-label="filter requests"
-        aria-describedby="count"
-        autoComplete="off"
-        spellCheck={false}
-        title={FILTER_HELP}
-        value={text}
-        onChange={(e) => onText(e.target.value)}
-      />
+      <div className="filter-box">
+        <input
+          id="filter"
+          ref={filterRef}
+          type="text"
+          placeholder="Filter: text, status:5xx, -host:…"
+          aria-label="filter requests"
+          aria-describedby="count"
+          autoComplete="off"
+          spellCheck={false}
+          title={FILTER_HELP}
+          value={text}
+          onChange={(e) => onText(e.target.value)}
+        />
+        {text && (
+          <button
+            type="button"
+            title="empty the filter box"
+            aria-label="empty the filter box"
+            onClick={() => {
+              // This button goes away, and would take the focus with it.
+              filterRef.current?.focus();
+              onText('');
+            }}
+          >
+            <X aria-hidden />
+          </button>
+        )}
+      </div>
       <span id="count" title={shown < total ? `${total - shown} hidden by the filter` : undefined}>
         {shown < total && `${shown} of ${total}`}
       </span>

@@ -45,7 +45,7 @@ if [ "$nb_before" = -vV ]; then
 fi
 
 case $nb_name in
-  actix_http | hyper | hyper_util | tokio | reqwest | tonic | ureq) ;;
+  actix_http | awc | curl | hyper | hyper_util | tokio | reqwest | tonic | ureq) ;;
   *) nb_exec "$@" ;;
 esac
 [ "$NETBRIDGE_NODE" ] || nb_exec "$@"

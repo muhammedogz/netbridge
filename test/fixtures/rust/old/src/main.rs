@@ -7,6 +7,7 @@ mod cases;
 mod grpc;
 #[path = "../../shared/rest.rs"]
 mod rest;
+mod unseen;
 
 use axum::{body::StreamBody, response::{IntoResponse, Response}};
 use futures_util::Stream;
@@ -64,6 +65,7 @@ async fn main() {
         "cases" => cases::run(&args[1..], [with_hyper::cases(), grpc::cases()].concat()).await,
         "mocks" => rest::mocks().await,
         "ends" => rest::ends(&args[1]).await,
+        "unseen" => std::thread::spawn(unseen::run).join().unwrap().unwrap(),
         what => rest::others(what, args.get(1)).await.unwrap(),
     }
 }

@@ -46,7 +46,8 @@ A few things don't work, or work differently:
 - If your `php.ini` has an `open_basedir`, netbridge says so and stays out, unless its own folder is in there. If the settings of a php-fpm pool have one, add netbridge's folder to it, or PHP stops with an error.
 - PHP needs its tokenizer extension, which most have. On Alpine it is a package of its own.
 - Up to PHP 8.3, `php -S localhost:8000 router.php` works if it is netbridge's own command, but not from a script in `package.json` or `composer.json`.
-- Calls in a `.phar` or in an `eval()` don't show up, and neither do those of `SoapClient`, `fsockopen()`, `stream_socket_client()`, ReactPHP, Amp and gRPC.
+- Calls of `SoapClient`, ReactPHP, Amp and gRPC don't show up. netbridge names such a client above the list once your app uses it. For `SoapClient` that takes a `$client = new SoapClient(…)` or a `return new SoapClient(…)` in your code.
+- Calls in a `.phar` or in an `eval()` don't show up, and neither do those through `fsockopen()` and `stream_socket_client()`.
 - A function that is called by a name in a string doesn't show up either, such as `call_user_func('curl_exec', $ch)` or `array_map('file_get_contents', $urls)`.
 - `opcache.preload` loads its files before netbridge is there, so calls in them don't show up.
 - Files that a tool reads in its own way, as php-vcr, Patchwork and dg/bypass-finals do, stay as that tool makes them. Calls in them don't show up.

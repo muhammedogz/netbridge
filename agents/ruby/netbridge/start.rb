@@ -34,6 +34,9 @@ HOOKS = {
   '/lib/ethon.rb' => :OnEthon,
   '/lib/typhoeus.rb' => :OnEthon,
   '/lib/curl.rb' => :OnCurb,
+  '/lib/em-http.rb' => :OnUnseen,
+  '/lib/net-http2.rb' => :OnUnseen,
+  '/lib/patron.rb' => :OnUnseen,
 }.freeze
 ENDS = HOOKS.keys.freeze
 
@@ -50,6 +53,7 @@ FILES = {
   OnAsyncHttp: %w[json link stack context calls mocks attempt watch on_async_http],
   OnEthon: %w[json link stack context calls mocks wire attempt exchange watch transfer on_ethon],
   OnCurb: %w[json link stack context calls mocks wire attempt exchange watch transfer on_curb],
+  OnUnseen: %w[json link on_unseen],
 }.freeze
 
 # Kept from the start, as Timecop and the like put something of their own in its place.

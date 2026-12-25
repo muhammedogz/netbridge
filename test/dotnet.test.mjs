@@ -87,14 +87,15 @@ describe('an app on .NET', { skip: missing, concurrency: 3 }, () => {
     return { stdout: same(run.stdout), stderr: same(run.stderr), ended: signal ?? `exit code ${code}` };
   }
 
-  /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, cwd = dir, options = [], command = [dotnet, APP, ...args], cli, timeoutMs = 100_000 } = {}) {
+  /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(args, { env, cwd = dir, options = [], command = [dotnet, APP, ...args], cli, timeoutMs = 100_000, look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd, cli });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(printed.stderr), { timeoutMs, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
     } finally {
@@ -655,6 +656,14 @@ app.Run();
       await app.end();
       assert.deepEqual(app.calls(), ['mocked error', 'two end', 'three end']);
     });
+  });
+
+  it('is told of a client whose calls are not in the list, once .NET loads that', async () => {
+    const args = ['unseen', 'Grpc.Core.Api', 'Grpc.Core', 'System.Net.Http.WinHttpHandler'];
+    const plain = await alone(args);
+    const { calls, ...run } = await under(args, { look: async (nb) => assert.deepEqual((await nb.unseen()).sort(), args.slice(2)) });
+    assert.deepEqual([run, calls.map(pathOf)], [plain, ['/json']]);
+    assert.deepEqual(plain, { stdout: '{"route":"json","ok":true}\n', stderr: '', ended: 'exit code 0' });
   });
 
   it('goes on without netbridge when that is gone, and without its mock rules', async () => {

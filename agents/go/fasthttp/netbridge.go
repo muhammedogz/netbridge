@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// The calls of its client netbridge can't see.
+func nbCalls() { netbridge.Unseen("fasthttp's client") }
+
 func nbListensAt(listener net.Listener) { netbridge.ListensAt(listener) }
 
 type nbRequest struct{ inbound, before *netbridge.Inbound }

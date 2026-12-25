@@ -415,13 +415,18 @@ function http2(overlay: Overlay, folder: string): void {
   overlay.put(path.join(folder, 'netbridge_answer.go'), `${constraint}\n\n${fs.readFileSync(path.join(AGENT, 'http2', 'answer.go'), 'utf8')}`);
 }
 
-/** What Fiber has for a server. */
+/** What Fiber has for a server. Its client makes calls that the agent can only say there are. */
 function fasthttp(overlay: Overlay, folder: string): void {
   overlay.add(folder, 'fasthttp/netbridge.go');
   overlay.change(
     path.join(folder, 'server.go'),
     [/^(\t+)s\.Handler\(ctx\)$/, '$1nbServed := nbServe(ctx); s.Handler(ctx); nbServed.end(ctx)'],
     [/^(func \(s \*Server\) Serve\(ln net\.Listener\) error \{)$/, '$1 nbListensAt(ln)']
+  );
+  overlay.change(
+    path.join(folder, 'client.go'),
+    [/^(func \(c \*HostClient\) do\(req \*Request, resp \*Response\) \(bool, error\) \{)$/, '$1 nbCalls()'],
+    [/^(func \(c \*pipelineConnClient\) Do\(req \*Request, resp \*Response\) error \{)$/, '$1 nbCalls()']
   );
 }
 

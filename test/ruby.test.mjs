@@ -91,14 +91,15 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
     return { stdout: same(run.stdout), stderr: same(run.stderr), ended: signal ?? `exit code ${code}` };
   }
 
-  /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, cwd = dir, options = [], command = [ruby.command, ...args], cli, timeoutMs = 100_000 } = {}) {
+  /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(args, { env, cwd = dir, options = [], command = [ruby.command, ...args], cli, timeoutMs = 100_000, look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd, cli });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(printed.stderr), { timeoutMs, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
     } finally {
@@ -436,6 +437,43 @@ def ask(how) Sdk.public_send(how, URI("#{ENV['ORIGIN']}/json?#{how}")) end
     // A fiber can only be asked from Ruby 3.1 on.
     const inFiber = ruby.version >= 301 ? own : guest;
     assert.deepEqual(calls.map((call) => `${queryOf(call)}: ${lines(call)}`), [`here: ${own}`, `in_a_fiber: ${inFiber}`, `in_two: ${inFiber}`, `in_a_thread: ${guest}`]);
+  });
+
+  it('is told of a client whose calls are not in the list, once it uses that', async () => {
+    write('unseen/lib/patron.rb', `
+module Patron
+  class Session
+    def get(url) build_request(:get, url, headers: { 'a' => 1 }) { 'block' } end
+    def put(url) build_request(:put, { url => 1 }) end
+    private
+
+    def build_request(action, url, headers: nil) [action, url, headers, block_given? && yield] end
+  end
+end
+`);
+    write('unseen/lib/em-http.rb', `
+module EventMachine
+  class HttpConnection
+    def setup_request(method, options = {}, redirects = 0) raise(ArgumentError, "no #{method} #{options}") end
+  end
+end
+`);
+    write('unseen/lib/net-http2.rb', 'module NetHttp2; class Client; def ensure_open() end; end; end');
+    const file = write('unseen/app.rb', `
+%w[patron em-http net-http2].each { |name| require name }
+session = Patron::Session.new
+p session.get('x'), session.put('y'), session.respond_to?(:build_request)
+2.times do
+  EventMachine::HttpConnection.new.setup_request(:get, path: '/')
+rescue ArgumentError => error
+  puts error.message, error.backtrace_locations.last.lineno
+end
+`);
+    const args = ['-I', path.join(path.dirname(file), 'lib'), file];
+    const plain = await alone(args);
+    const { calls, ...run } = await under(args, { look: async (nb) => assert.deepEqual(await nb.unseen(), ['Patron', 'em-http-request']) });
+    assert.deepEqual([run, calls], [plain, []]);
+    assert.deepEqual([plain.stderr, plain.stdout.split('\n').length], ['', 8]);
   });
 
   it('is not harmed by an error in netbridge, wherever that is', async () => {

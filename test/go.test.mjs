@@ -85,13 +85,14 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
     return { plain, ours };
   }
 
-  /** Run a command under netbridge, with the calls it has in the end. */
-  async function under(command, { more = {}, cwd = APP, options = [], timeoutMs = 100_000 } = {}) {
+  /** Run a command under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(command, { more = {}, cwd = APP, options = [], timeoutMs = 100_000, look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: { ...env, ...more }, cwd });
     try {
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(nb.printed.stderr), { timeoutMs, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = nb.printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       const details = await Promise.all(calls.map(async ({ id }) => (await fetch(`${nb.base}/api/requests/${id}`)).json()));
       return { stdout: same(nb.printed.stdout), stderr: same(stderr), ended: end.exec(nb.printed.stderr)[1], calls: details };
@@ -694,6 +695,12 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         await check({ name, command: [air], cwd, file: path.join(cwd, 'main.go'), edit });
       });
     }
+
+    it('is told of its client, whose calls are not in the list', async () => {
+      const { calls, ...run } = await under(['go', 'run', './client'], { cwd: WEB_APPS, look: async (nb) => assert.deepEqual(await nb.unseen(), ["fasthttp's client"]) });
+      assert.deepEqual(run, { stdout: '200 {"route":"json","ok":true} <nil>\n'.repeat(2) + '{"route":"json","ok":true}\n', stderr: '', ended: 'exit code 0' });
+      assert.deepEqual(calls.map(({ url }) => url), [`${origin.url}/json?call=third`]);
+    });
   });
 
   // Every function fails in turn. The app has to go on as if nothing were there.

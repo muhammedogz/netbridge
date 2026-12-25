@@ -57,7 +57,7 @@ Flags of netbridge go before the command, those of the command after it.
 ## Security and privacy
 
 - The collector binds to `127.0.0.1` only.
-- Web pages you have open can't reach it. It answers only requests addressed to a loopback host name, which blocks DNS rebinding, and refuses writes from any origin but its own UI. It accepts captures only from processes it started, which carry a token made for that run.
+- Web pages you have open can't read the captures or change anything. That includes the pages of your own app and the scripts they load. netbridge answers only requests addressed to a loopback host name, which blocks DNS rebinding, and refuses writes from any origin but its own UI. A page of another origin gets no answer about the captures at all, as the time that one takes would tell what is in them. This last part needs Chrome 76, Firefox 90, Safari 16.4 or newer. netbridge accepts captures only from processes it started, which carry a token made for that run.
 - netbridge redacts header values that hold a credential: any header whose name ends in `authorization`, `cookie`, `token`, `secret`, `password` or `key` (`x-api-key`, `private-token`, but not the likes of `idempotency-key`), any value that reads `Bearer …` or `Basic …`, and a JWT inside any other value. A secret in a header with another name, such as `x-session`, stays readable. `NETBRIDGE_REDACT=0` turns redaction off.
 - netbridge keeps query strings and bodies as they are. A token or password in one is readable in the UI, in an export, and by an agent that uses the API or the MCP server.
 - Any program on your machine can read the captures. There is no password.

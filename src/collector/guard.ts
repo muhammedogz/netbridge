@@ -10,6 +10,11 @@
  * - Drive-by POSTs: a `text/plain` POST is a CORS "simple request", sent
  *   without a preflight. Browsers attach Origin to every POST, so a present
  *   Origin must be the collector's own. Scripts and curl send none.
+ * - Searches by the clock: a page can send a GET as well. It can't read the
+ *   answer, but it can time it, and `/api/requests?q=` takes longer when it finds
+ *   something. That is enough to guess a secret one letter at a time. So a page of
+ *   another origin gets nothing of the captures, not even an answer that depends
+ *   on them. Browsers say in Sec-Fetch-Site who asks. Scripts and curl don't.
  * - /ingest additionally requires the per-run token the CLI hands the
  *   preloaded processes, so nothing else can inject entries.
  *
@@ -103,15 +108,31 @@ export function mockAskedFor({ pathname, searchParams }: URL, header: string | s
   return isKnown ? id : undefined;
 }
 
-/** Why a request must be refused, or null when it may proceed. */
+/** Whether an answer has something of the captures or the mock rules in it, and not just a file of the UI. */
+export const isData = (pathname: string): boolean => pathname === '/events' || pathname.startsWith('/api/');
+
+/**
+ * Whether a page of another origin asks, be it for a script, a frame or a new tab.
+ * `none` is the address bar, or an extension that was given access.
+ */
+const isOtherPage = (site: string | string[] | undefined) => site !== undefined && site !== 'same-origin' && site !== 'none';
+
+/**
+ * Why a request must be refused, or null when it may proceed. `pathname` is the
+ * one that decides on the answer: `//x/api/requests` asks for the captures, too.
+ */
 export function refusal(
   req: http.IncomingMessage,
+  pathname: string,
   port: number,
   token: string,
   allowed: ReadonlySet<string> = new Set()
 ): { status: number; error: string } | null {
   if (!isAllowedHost(req.headers.host, allowed)) {
     return { status: 403, error: 'host not allowed (see NETBRIDGE_ALLOWED_HOSTS)' };
+  }
+  if (isData(pathname) && isOtherPage(req.headers['sec-fetch-site'])) {
+    return { status: 403, error: 'asked for by a page of another site. If that was a link you clicked, copy the address into the address bar' };
   }
   if (req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE' || req.method === 'PATCH') {
     const origin = req.headers.origin;

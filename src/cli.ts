@@ -79,7 +79,7 @@ async function askForCommand(cwd: string, likely: Choice[], where?: string): Pro
   const choices = [...likely, ...scripts].slice(0, MAX_CHOICES);
 
   const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
-  console.log(choices.length ? 'What should netbridge run?\n' : `There is nothing here that netbridge knows how to start. ${where ?? `Type a command, ${dim('e.g. node server.js')}`}`);
+  console.log(choices.length ? 'What should netbridge run?\n' : `There is nothing here that netbridge knows how to start. ${where ?? `Type a command, ${dim('e.g. node server.js or python app.py')}`}`);
   for (const [i, { command, from }] of choices.entries()) console.log(`  ${i + 1}) ${command.join(' ')}  ${dim(from)}`);
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

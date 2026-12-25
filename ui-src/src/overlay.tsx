@@ -12,9 +12,12 @@ import { createRoot } from 'react-dom/client';
 import { startedAt } from '../../src/protocol';
 import type { EntrySummary, Health } from '../../src/protocol';
 import { Waterfall } from './components/Waterfall';
-import { statusClassOf } from './filter';
+import { isFailed } from './filter';
+import { failedCalls, findings } from './findings';
 import { pathOf } from './lib';
-import { buildTree } from './tree';
+import { counted } from './names';
+import { startSettings } from './settings';
+import { type Tree, buildTree } from './tree';
 import type { CapturedRequest } from './types';
 import './styles.css';
 import './overlay.css';
@@ -52,6 +55,14 @@ async function load(): Promise<Summary[]> {
 /** Show an entry in the netbridge UI, always in the same tab. */
 function openInNetbridge(id: string): void {
   window.open(`/#${encodeURIComponent(id)}`, 'netbridge')?.focus();
+}
+
+/** `6 calls, 1 failed, 3 in sequence, me called twice` */
+function summaryOf(e: Summary, tree: Tree): string {
+  const calls = tree.children.get(e.id) ?? [];
+  const cached = calls.filter((c) => c.cache).length;
+  const found = [failedCalls(e, tree), ...findings(e, tree)].filter((f) => f !== null);
+  return [counted(calls.length, 'call'), ...(cached ? [`${cached} cached`] : []), ...found.map((f) => f.text)].join(', ');
 }
 
 const isPage = (e: Summary) => e.kind === 'page' || e.kind === 'navigation';
@@ -120,7 +131,7 @@ function Overlay() {
   // is one page load that can last all day.
   const from = Math.max(0, inbound.map(isPage).lastIndexOf(true));
   const calls = inbound.slice(from).flatMap((e) => tree.children.get(e.id) ?? []);
-  const failed = calls.filter((c) => ['error', '4xx', '5xx'].includes(statusClassOf(c) ?? '')).length;
+  const failed = calls.filter(isFailed).length;
   const repeated = calls.filter((c) => tree.repeats.has(c.id)).length;
   const cached = calls.filter((c) => c.cache).length;
   const tone = offline ? 'off' : failed ? 'bad' : repeated ? 'warn' : 'ok';
@@ -201,7 +212,10 @@ function Overlay() {
         </div>
         <div className="ov-detail">
           {shown ? (
-            <Waterfall hints={false} parent={shown} tree={tree} onSelect={openInNetbridge} />
+            <>
+              <p className="ov-summary">{summaryOf(shown, tree)}</p>
+              <Waterfall parent={shown} tree={tree} onSelect={openInNetbridge} />
+            </>
           ) : (
             <div className="ov-dim">no outbound calls recorded for this request</div>
           )}
@@ -210,6 +224,8 @@ function Overlay() {
     </div>
   );
 }
+
+startSettings();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

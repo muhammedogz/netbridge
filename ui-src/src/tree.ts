@@ -17,14 +17,15 @@ export interface Tree {
 }
 
 // The tree is rebuilt on every published frame. Entries are updated in place,
-// so a key is reused while the method, url and body it was made from stand.
-const keys = new WeakMap<CapturedRequest, { method: string; url: string; body?: string; size?: number; key: string }>();
+// so a key is reused while what it was made from stands.
+const keys = new WeakMap<CapturedRequest, { of: unknown[]; key: string }>();
 
 function cachedKey(r: CapturedRequest): string {
   const hit = keys.get(r);
-  if (hit && hit.body === r.reqBody && hit.size === r.reqBodySize && hit.url === r.url && hit.method === r.method) return hit.key;
+  const of = [r.method, r.url, r.reqBody, r.reqBodySize, r.reqHeaders, r.reqTokens];
+  if (hit?.of.every((v, i) => v === of[i])) return hit.key;
   const key = callKey(r);
-  keys.set(r, { method: r.method, url: r.url, body: r.reqBody, size: r.reqBodySize, key });
+  keys.set(r, { of, key });
   return key;
 }
 
@@ -84,10 +85,21 @@ export function madeAt({ stack }: CapturedRequest, tree: Tree): CodeLine | undef
   return stack[at < 0 ? stack.length - 1 : at];
 }
 
-/** The lines that equal calls are made from, see madeAt(). One line for calls in a loop. */
+/**
+ * The lines that equal calls are made from. One line, see madeAt(), if they
+ * all took the same way there, as in a loop. If not, the innermost lines at
+ * which the ways part: a helper that all of them go through tells nothing.
+ */
 export function placesOfAll(calls: readonly CapturedRequest[], tree: Tree): string[] {
-  const lines = calls.map((c) => madeAt(c, tree)).filter((line) => line !== undefined);
-  return [...new Set(lines.map((line) => codePlace(line)))];
+  const known = calls.filter((c) => c.stack?.length);
+  const ways = known.map((c) => (c.stack ?? []).map((line) => codePlace(line)));
+  const deepest = Math.max(0, ...ways.map((way) => way.length));
+  for (let i = 0; i < deepest; i++) {
+    // One that ends here is told apart by its last line.
+    if (ways.some((way) => way[i] !== ways[0][i])) return [...new Set(ways.map((way) => way[i] ?? way[way.length - 1]))];
+  }
+  const line = known[0] && madeAt(known[0], tree);
+  return line ? [codePlace(line)] : [];
 }
 
 /**
@@ -127,27 +139,40 @@ export interface Row {
   r: CapturedRequest;
   /** 1 for a call shown under its inbound request. */
   depth: 0 | 1;
+  /** An inbound request the filter hides, shown for the calls that match under it. */
+  context?: true;
+  /** How many calls match the filter in a request that is folded, where not all of it does. */
+  inside?: number;
 }
 
 /**
  * Rows in arrival order. Grouped, each inbound request is followed by its
- * calls (unless collapsed); a call whose request is filtered out stays at
+ * calls (unless collapsed), and one that is filtered out is there as context
+ * when a call of it is not. A call whose request is gone from `all` stays at
  * its own place. Flat, every entry is a row of its own.
  */
 export function toRows(
+  all: readonly CapturedRequest[],
   filtered: readonly CapturedRequest[],
   tree: Tree,
   grouped: boolean,
   collapsed: ReadonlySet<string>
 ): Row[] {
   if (!grouped) return filtered.map((r) => ({ r, depth: 0 }));
-  const visible = new Set(filtered.map((r) => r.id));
+  const matching = new Set(filtered.map((r) => r.id));
+  const parents = new Set(all.filter((r) => r.source === 'inbound').map((r) => r.id));
   const rows: Row[] = [];
-  for (const r of filtered) {
-    if (r.parentId && visible.has(r.parentId)) continue;
-    rows.push({ r, depth: 0 });
-    if (r.source !== 'inbound' || collapsed.has(r.id)) continue;
-    for (const c of tree.children.get(r.id) ?? []) if (visible.has(c.id)) rows.push({ r: c, depth: 1 });
+  for (const r of all) {
+    if (r.parentId && parents.has(r.parentId)) continue;
+    const matches = matching.has(r.id);
+    const calls = (r.source === 'inbound' && tree.children.get(r.id)) || [];
+    const found = calls.filter((c) => matching.has(c.id));
+    if (!matches && found.length === 0) continue;
+    const row: Row = { r, depth: 0 };
+    if (!matches) row.context = true;
+    rows.push(row);
+    if (!collapsed.has(r.id)) for (const c of found) rows.push({ r: c, depth: 1 });
+    else if (found.length > 0 && (!matches || found.length < calls.length)) row.inside = found.length;
   }
   return rows;
 }

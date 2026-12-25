@@ -1,8 +1,10 @@
 import { useMemo } from 'react';
 import { losslessJson, prettyJson } from '../../../src/json';
 import { graphqlLabel } from '../../../src/protocol';
+import { contentType } from '../lib';
 import type { CapturedRequest } from '../types';
-import { CopyButton } from './CopyButton';
+import { CopyIcon } from './CopyButton';
+import { JsonView } from './JsonView';
 
 interface Operation {
   label: string;
@@ -25,6 +27,8 @@ function operations(r: CapturedRequest): Operation[] {
         },
       ];
     }
+    // The body is the query then, and shown as such.
+    if (contentType(r.reqHeaders) === 'application/graphql') return [{ label: r.gql?.[0] ?? 'operation' }];
     const body = r.reqBody ?? '';
     const exact = losslessJson(body) !== undefined;
     const parsed = JSON.parse(body) as unknown;
@@ -40,58 +44,53 @@ function operations(r: CapturedRequest): Operation[] {
   }
 }
 
-/** Request tab: each operation's name, variables and query, apart from the JSON around them. */
-export function GraphqlRequest({ r }: { r: CapturedRequest }) {
+/** Empty for a call that isn't GraphQL. */
+export function useOperations(r: CapturedRequest): Operation[] {
   // biome-ignore lint/correctness/useExhaustiveDependencies: an entry is updated in place; these are what is read of it
-  const ops = useMemo(() => (r.gql ? operations(r) : []), [r.id, r.gql, r.reqBody]);
-  if (ops.length === 0) return null;
-  return (
-    <div className="section">
-      <div className="sec-head">
-        <h3>graphql</h3>
-      </div>
-      {ops.map((op, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: operations of one call never reorder
-        <div key={i} className="gql-op">
-          <div className="gql-name">{op.label}</div>
-          {op.variables !== undefined && (
-            <>
-              <div className="sec-head">
-                <span className="modal-label">variables</span>
-                {op.variables !== null && <CopyButton text={op.variables} />}
-              </div>
-              <pre>{op.variables ?? '(in the body below: it has numbers that would be rounded here)'}</pre>
-            </>
-          )}
-          {op.query !== undefined && (
-            <>
-              <div className="sec-head">
-                <span className="modal-label">query</span>
-                <CopyButton text={op.query} />
-              </div>
-              <pre>{op.query.trim()}</pre>
-            </>
-          )}
-        </div>
-      ))}
-    </div>
-  );
+  return useMemo(() => (r.gql ? operations(r) : []), [r.id, r.gql, r.reqBody]);
 }
 
-/** Response tab: the errors a 200 can hide. */
+/** Each operation's name, variables and query, apart from the JSON around them. */
+export function Operations({ of }: { of: Operation[] }) {
+  return of.map((op, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: operations of one call never reorder
+    <div key={i} className="part gql-op">
+      <h4>{op.label}</h4>
+      {op.variables !== undefined && (
+        <>
+          <div className="part-head">
+            variables
+            {op.variables !== null && <CopyIcon text={op.variables} name="copy the variables" />}
+          </div>
+          {op.variables === null ? (
+            <p className="none">They are in the JSON as sent: it has numbers that would be rounded here.</p>
+          ) : (
+            <JsonView key={op.variables.length} pretty={op.variables} />
+          )}
+        </>
+      )}
+      {op.query !== undefined && (
+        <>
+          <div className="part-head">
+            query
+            <CopyIcon text={op.query} name="copy the query" />
+          </div>
+          <pre>{op.query.trim()}</pre>
+        </>
+      )}
+    </div>
+  ));
+}
+
+/** The errors a 200 can hide. */
 export function GraphqlErrors({ r }: { r: CapturedRequest }) {
   if (!r.gqlErrors) return null;
   return (
-    <div className="section">
-      <div className="sec-head">
-        <h3>graphql errors</h3>
-      </div>
-      <ul className="gql-errors">
-        {r.gqlErrors.map((m, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: errors of one response never reorder
-          <li key={i}>{m}</li>
-        ))}
-      </ul>
-    </div>
+    <ul className="part gql-errors" aria-label="GraphQL errors">
+      {r.gqlErrors.map((m, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: errors of one response never reorder
+        <li key={i}>{m}</li>
+      ))}
+    </ul>
   );
 }

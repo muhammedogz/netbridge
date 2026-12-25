@@ -1,6 +1,7 @@
 /** A request with the calls it made, as text to paste: into an issue, or for an agent. */
 import { codePlace, readableBody, startedAt } from '../../src/protocol';
 import { type Finding, callsOf, explain, failedAlone, failedCalls, findings } from './findings';
+import { isFailed } from './filter';
 import { fullStatus, messageOf } from './lib';
 import { counted } from './names';
 import { type Tree, madeAt } from './tree';
@@ -26,7 +27,7 @@ function callLines(c: CapturedRequest, request: CapturedRequest, tree: Tree): st
   ];
   const out = [head.filter(Boolean).join(', ')];
   if (c.gqlErrors) out.push(`  GraphQL errors: ${c.gqlErrors.join('; ')}`);
-  const answer = failedCalls(request, tree)?.calls.includes(c) && readableBody(messageOf(c, 'response'));
+  const answer = isFailed(c) && readableBody(messageOf(c, 'response'));
   if (answer) out.push(`  received: ${answer.slice(0, QUOTED)}${answer.length > QUOTED ? '…' : ''}`);
   return out.join('\n');
 }

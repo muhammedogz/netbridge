@@ -1,6 +1,7 @@
 //! Mock rules. The collector has them, and sends a new list whenever they
 //! change. A call that a rule answers goes to the collector, which knows how to.
 
+use super::clock::is_paused;
 use super::json::Value;
 use super::link::{config, start_thread};
 use std::future::Future;
@@ -202,6 +203,7 @@ fn finish<T>(shared: &(Mutex<Slot<T>>, Condvar), result: T) {
     let mut slot = shared.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Slot::Waiting(waker) = std::mem::replace(&mut *slot, Slot::Done(result)) {
         drop(slot);
+        shared.1.notify_all();
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -213,6 +215,11 @@ impl<T> Future for Offload<T> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
         let mut slot = self.0 .0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if matches!(*slot, Slot::Waiting(_)) && is_paused() {
+            while matches!(*slot, Slot::Waiting(_)) {
+                slot = self.0 .1.wait(slot).unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        }
         match std::mem::replace(&mut *slot, Slot::Waiting(Some(cx.waker().clone()))) {
             Slot::Done(result) => {
                 *slot = Slot::Dropped;

@@ -1,5 +1,6 @@
 //! One call, as it is told to the collector.
 
+use super::clock::is_paused;
 use super::context::{self, Context, Inner as ContextInner};
 use super::grpc::Frames;
 use super::json::Message;
@@ -227,7 +228,10 @@ impl Future for Rules {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<()> {
-        quiet("rules", Poll::Ready(()), || link::poll_rules(cx).map(drop))
+        quiet("rules", Poll::Ready(()), || match link::poll_rules(cx) {
+            Poll::Pending if is_paused() => Poll::Ready(drop(link::wait_for_rules())),
+            rules => rules.map(drop),
+        })
     }
 }
 

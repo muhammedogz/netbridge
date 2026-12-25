@@ -9,6 +9,7 @@
 #![allow(clippy::all)]
 
 mod call;
+mod clock;
 mod context;
 mod grpc;
 mod json;
@@ -17,6 +18,7 @@ mod mock;
 mod stack;
 
 pub use call::{Action, Call, Carried, CarriedWatch, Outgoing, Shape, Single, Watch};
+pub use clock::is_paused;
 pub use context::{carry, carry_fn, enter, now, request, Context, Guard, Scoped};
 pub use json::latin1;
 pub use link::{is_active, listening};

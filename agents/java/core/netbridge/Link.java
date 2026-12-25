@@ -339,9 +339,10 @@ final class Link {
     /** The process ends. Write what is left, and close without cutting anything off. */
     static void close() {
         synchronized (LOCK) {
+            // System.exit() comes by here twice, and is not to wait twice.
+            if (!isEnding) waitUntil = now() + LONG_PATIENCE;
             isEnding = isOver = true;
             if (writer == null) return;
-            waitUntil = now() + LONG_PATIENCE;
             LOCK.notifyAll();
             // The reader sees the end of the connection, once the collector has all.
             waitFor(true);

@@ -46,6 +46,7 @@ public final class Agent {
         Servers.addTo(weaver);
         Grpc.addTo(weaver);
         Unseen.addTo(weaver);
+        End.addTo(weaver);
         instrumentation.addTransformer(weaver, true);
         List<Class<?>> loaded = new ArrayList<Class<?>>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {

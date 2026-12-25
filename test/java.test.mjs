@@ -541,11 +541,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         const [plain, { calls, ...run }] = await Promise.all([alone(args), under(args)]);
         assert.deepEqual(run, plain, way);
         assert.deepEqual(calls.map(queryOf).sort(), ['before', ...names].sort(), way);
-        for (const { url, status } of calls) {
-          // Windows drops what a process has just sent when it ends like that.
-          if (windows && way === 'AtOnce' && !status) continue;
-          assert.equal(status, 200, `${way} ${url}`);
-        }
+        for (const { url, status } of calls) assert.equal(status, 200, `${way} ${url}`);
+        if (way === 'AtOnce') assert.equal(calls[0].resBody, '{"route":"json","ok":true}');
       }
     }));
     assert.deepEqual(fs.readdirSync(dir).filter((name) => name.startsWith('nb-ends')), []);
@@ -702,15 +699,17 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       assert.deepEqual(app.calls(), ['mocked error', 'two end', 'three end']);
     });
 
-    it('waits for them once, and tells of its calls as soon as it can', async () => {
-      const app = await start();
-      assert.equal(await app.line(), '200');
-      app.goOn();
-      assert.equal(await app.line(), '200 200 at once');
-      setTimeout(app.collector.answer, 500);
-      await app.end();
-      assert.deepEqual(app.calls(), ['mocked end', 'two end', 'three end']);
-    });
+    for (const [what, how] of [['slow', ''], ['slowThenHalted', ', also when the app halts']]) {
+      it(`waits for them once, and tells of its calls as soon as it can${how}`, async () => {
+        const app = await start({}, { what });
+        assert.equal(await app.line(), '200');
+        app.goOn();
+        assert.equal(await app.line(), '200 200 at once');
+        setTimeout(app.collector.answer, 500);
+        await app.end();
+        assert.deepEqual(app.calls(), ['mocked end', 'two end', 'three end']);
+      });
+    }
 
     it('ends by itself if there is never an answer', async () => {
       const app = await start();

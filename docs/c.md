@@ -8,6 +8,8 @@ npx netbridge ./import --all
 npx netbridge --mocks mocks.json ./build/my-server
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 Start the program itself, not a script or `make run`. netbridge only gets into the program that it starts.
 
 You see each request, with its headers, both bodies, the status, the time it took and the error if it failed. Both the easy and the multi interface work. Mock rules apply. You don't need to build your program again.

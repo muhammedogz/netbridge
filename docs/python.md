@@ -6,12 +6,14 @@ npx netbridge uvicorn main:app --reload
 npx netbridge python import.py
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 This works from Python 3.8 on, and you don't install or import anything in your Python project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
 
 netbridge captures calls made with:
 
 - `http.client` and urllib, which also covers urllib3, requests and boto3
-- httpx 0.21 or later, HTTP/2 included, which also covers the OpenAI and Anthropic SDKs
+- httpx 0.21 or later and httpx2, HTTP/2 included, which also covers the OpenAI and Anthropic SDKs
 - aiohttp
 - grpcio 1.32 or later, with threads or asyncio, which also covers the Google Cloud clients. See [HTTP/2 and gRPC](grpc.md)
 

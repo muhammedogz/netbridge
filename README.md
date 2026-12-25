@@ -41,7 +41,7 @@ Open the URL. Each call is in the list as it happens, with its headers, bodies, 
 | Ruby | `npx netbridge bin/rails server` | [Ruby](https://github.com/muhammedogz/netbridge/blob/main/docs/ruby.md) |
 | .NET | `npx netbridge dotnet watch` | [.NET](https://github.com/muhammedogz/netbridge/blob/main/docs/dotnet.md) |
 | Java | `npx netbridge ./gradlew bootRun` | [Java](https://github.com/muhammedogz/netbridge/blob/main/docs/java.md) |
-| Kotlin | `npx netbridge ./gradlew run` | [Kotlin](https://github.com/muhammedogz/netbridge/blob/main/docs/kotlin.md) |
+| Kotlin | `npx netbridge ./gradlew bootRun` | [Kotlin](https://github.com/muhammedogz/netbridge/blob/main/docs/kotlin.md), with Spring Boot. Ktor works on some of its engines |
 | PHP | `npx netbridge php artisan serve` | [PHP](https://github.com/muhammedogz/netbridge/blob/main/docs/php.md) |
 | Go | `npx netbridge go run .` | [Go](https://github.com/muhammedogz/netbridge/blob/main/docs/go.md), on Linux and macOS |
 | Rust | `npx netbridge cargo run` | [Rust](https://github.com/muhammedogz/netbridge/blob/main/docs/rust.md), on Linux and macOS |

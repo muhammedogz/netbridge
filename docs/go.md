@@ -9,6 +9,8 @@ npx netbridge --keep-open go test ./...
 npx netbridge sh -c "go build -o /tmp/shop . && /tmp/shop"
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 Start from source, as above: a program that was built before has no netbridge in it. `go test` needs Go 1.24 or newer. On Go 1.22 and 1.23, add `-vet=off`. Don't deploy a binary that was built under netbridge.
 
 This works from Go 1.22 on, on Linux and macOS. netbridge captures:

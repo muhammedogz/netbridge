@@ -10,6 +10,8 @@ npx netbridge npm run release
 npx netbridge --mocks mocks.json ./deploy.sh
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 A script is often over before you look at the list. `--keep-open` keeps it there until Ctrl+C.
 
 You see each request that `curl` sends, with its headers, both bodies, the status, the time it took and the error if it failed. That includes redirects, uploads, HTTP/2 and calls through a proxy. Mock rules apply.

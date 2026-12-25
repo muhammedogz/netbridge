@@ -6,6 +6,8 @@ npx netbridge dotnet run --project src/Shop.Api
 npx netbridge --keep-open dotnet test
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 This works from .NET 6 on, and you don't add a package to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
 
 netbridge captures every call that goes through `HttpClient`. RestSharp, Refit, Flurl, `HttpWebRequest` and `WebClient` all use it, and so do the SDKs of AWS, Azure, Stripe and OpenAI. gRPC calls through `Grpc.Net.Client` are in the list as well. See [HTTP/2 and gRPC](grpc.md).

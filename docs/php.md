@@ -8,6 +8,8 @@ npx netbridge php -S localhost:8000 -t public
 npx netbridge --keep-open php import.php
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 This works from PHP 8.0 on, and you don't install or require anything in your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
 
 netbridge captures calls made with:

@@ -1,6 +1,7 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import type { ExportKind } from '../lib';
 import { type Settings, setSetting, useSettings } from '../settings';
+import { useMenuKeys } from '../usePopup';
 
 const NEXT_THEME: Record<Settings['theme'], Settings['theme']> = { light: 'dark', dark: 'system', system: 'light' };
 
@@ -38,22 +39,7 @@ export function MoreMenu({
   onClose: () => void;
 }) {
   const { theme } = useSettings();
-  const ref = useRef<HTMLDivElement>(null);
-  // Some are only there on a narrow screen.
-  const items = () => [...(ref.current?.querySelectorAll('button') ?? [])].filter((b) => b.offsetParent);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it opens
-  useEffect(() => items()[0]?.focus(), []);
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Tab') onClose();
-    const all = items();
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    all.at(to % all.length)?.focus();
-  };
+  const { ref, onKeyDown } = useMenuKeys(onClose);
 
   const item = (label: ReactNode, run: () => void, hint: ReactNode = '', narrow = false) => (
     <button

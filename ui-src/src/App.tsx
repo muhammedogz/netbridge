@@ -234,6 +234,9 @@ export function App({ config }: { config: ViewConfig }) {
             original={original}
             tree={tree}
             onClose={() => setSelectedId(null)}
+            inside={false}
+            onOpenRequest={setSelectedId}
+            onOpenCall={setSelectedId}
             onSelectEntry={setSelectedId}
           />
         </ErrorBoundary>

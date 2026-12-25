@@ -1,14 +1,16 @@
-import { useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useMemo, useRef, useState } from 'react';
 import { foldable, foldedBelow, jsonLines, lineTokens, visibleLines } from '../jsonView';
 
 /** Height of a line in px: `.jsonview .jl` in styles.css. */
-const LINE = 16;
-/** Up to this many lines are all in the page, so the browser's find sees them. */
+const LINE = 18;
+/** Up to this many lines are all in the page: they wrap, and the browser's find sees them. */
 const ALL_DRAWN = 2000;
 /** Lines drawn past the visible ones on each side when there are more. */
 const OVERSCAN = 40;
 /** A body longer than this many lines opens with each item of its lists folded. */
 const FOLD_FROM = 400;
+/** With this many lines it is worth a button to fold them all. */
+const TOOLS_FROM = 20;
 /** Longest first item a shut block shows. */
 const PREVIEW = 60;
 
@@ -46,7 +48,7 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
   const all = shown.length <= ALL_DRAWN;
   const first = all ? 0 : Math.max(0, Math.floor(view.top / LINE) - OVERSCAN);
   const last = all ? shown.length : Math.min(shown.length, Math.ceil((view.top + view.height) / LINE) + OVERSCAN);
-  const nested = useMemo(() => foldedBelow(model, 1).size > 0, [model]);
+  const nested = useMemo(() => model.lines.length >= TOOLS_FROM && foldedBelow(model, 1).size > 0, [model]);
 
   const toggle = (i: number) =>
     setFolded((f) => {
@@ -69,7 +71,7 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
     const head = shut ? model.lines[i + 1].trimStart() : '';
     const preview = head.length <= PREVIEW && !/[[{]$/.test(head) ? head : '';
     rows.push(
-      <div key={i} className="jl">
+      <div key={i} className="jl" style={all ? { '--indent': `${text.search(/\S|$/)}ch` } as CSSProperties : undefined}>
         {canFold ? (
           <button
             type="button"
@@ -78,9 +80,7 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
             aria-label={`${shut ? 'unfold' : 'fold'} ${n} ${what}`}
             onClick={() => toggle(i)}
           />
-        ) : (
-          <span className="fold" />
-        )}
+        ) : null}
         <Line text={text} />
         {shut && (
           <>
@@ -103,17 +103,16 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
   return (
     <div className="jsonbox">
       {nested && (
-        <div className="json-tools">
-          <button type="button" className="iconbtn" onClick={() => setFolded(foldedBelow(model, 1))}>
-            fold all
-          </button>
-          <button type="button" className="iconbtn" disabled={folded.size === 0} onClick={() => setFolded(new Set())}>
-            unfold all
-          </button>
-        </div>
+        <button
+          type="button"
+          className="quiet fold-all"
+          onClick={() => setFolded(folded.size > 0 ? new Set() : foldedBelow(model, 1))}
+        >
+          {folded.size > 0 ? 'unfold all' : 'fold all'}
+        </button>
       )}
       <div
-        className="jsonview"
+        className={`jsonview${all ? '' : ' long'}`}
         ref={boxRef}
         onScroll={() => {
           const el = boxRef.current;
@@ -121,12 +120,15 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
         }}
       >
         <div
-          className="jlines"
-          style={{
-            paddingTop: first * LINE,
-            height: shown.length * LINE + (truncated ? LINE : 0),
-            minWidth: `calc(${model.widest + 12}ch + 28px)`,
-          }}
+          style={
+            all
+              ? undefined
+              : {
+                  paddingTop: first * LINE,
+                  height: shown.length * LINE + (truncated ? LINE : 0),
+                  minWidth: `calc(${model.widest + 12}ch + 34px)`,
+                }
+          }
         >
           {rows}
           {truncated && last === shown.length && <div className="jl j-cut">… cut off here</div>}

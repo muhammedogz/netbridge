@@ -1,5 +1,7 @@
-import { claimTime, type DecodedToken, decodeJwt, startedAt, tokenTiming } from '../../../src/protocol';
-import type { CapturedRequest } from '../types';
+import { claimTime, type DecodedToken, decodeJwt } from '../../../src/protocol';
+import { tokenTitle } from '../paneText';
+import { CopyButton } from './CopyButton';
+import { Fold, Pairs } from './Fold';
 
 /** A token and where it was found: a header, or a field of the response body. */
 export interface FoundToken {
@@ -45,72 +47,37 @@ export function tokensInBody(body: string | undefined, encoding: string | undefi
   return out;
 }
 
-/** What was wrong with a request's tokens when the call went out, or null. */
-export function staleToken(r: CapturedRequest): string | null {
-  const at = startedAt(r);
-  for (const t of r.reqTokens ?? []) {
-    const bad = tokenTiming(t.claims, at)?.bad;
-    if (bad) return bad;
-  }
-  return null;
+/** Claims that say the most, ahead of the others. */
+const FIRST = ['iss', 'sub', 'aud', 'azp', 'client_id', 'scope', 'scp', 'iat', 'nbf', 'exp'];
+const TIMES = ['iat', 'nbf', 'exp'] as const;
+
+/** The claims of a token to read: times as dates, the telling ones first. */
+export function claimRows({ claims, jose }: FoundToken): [string, string][] {
+  const names = [...FIRST.filter((k) => claims[k] !== undefined), ...Object.keys(claims).filter((k) => !FIRST.includes(k))];
+  const signed = [jose.alg, jose.typ, jose.kid && `kid ${jose.kid}`].filter(Boolean).join(', ');
+  return [
+    ...names.map((k): [string, string] => {
+      const time = TIMES.find((t) => t === k);
+      const at = time && claimTime(claims, time);
+      const value = claims[k];
+      return [k, at !== undefined ? new Date(at).toISOString() : typeof value === 'string' ? value : JSON.stringify(value)];
+    }),
+    ...(signed ? [['signed', signed] as [string, string]] : []),
+  ];
 }
 
-// Claims worth a row of their own; the rest are in the full JSON.
-const KEY_CLAIMS = ['iss', 'sub', 'aud', 'azp', 'client_id', 'scope', 'scp', 'typ', 'htm', 'htu', 'jti'];
-
-function show(v: unknown): string {
-  return typeof v === 'string' ? v : JSON.stringify(v);
-}
-
-function TokenCard({ t, at }: { t: FoundToken; at: number }) {
-  const timing = tokenTiming(t.claims, at);
-  const times = (['iat', 'nbf', 'exp'] as const)
-    .map((k) => [k, claimTime(t.claims, k)] as const)
-    .filter(([, v]) => v != null);
-  return (
-    <div className="token">
-      <div className="token-head">
-        <span className="token-where">{t.where}</span>
-        <span className="token-jose">
-          {[t.jose.alg, t.jose.typ, t.jose.kid ? `kid ${t.jose.kid}` : ''].filter(Boolean).join(' · ')}
-        </span>
-        {timing && <span className={`badge${timing.bad ? ' bad' : ''}`}>{timing.text}</span>}
-      </div>
-      <div className="kv">
-        {KEY_CLAIMS.filter((k) => t.claims[k] !== undefined).map((k) => (
-          <span key={k} style={{ display: 'contents' }}>
-            <span className="k">{k}</span>
-            <span className="v">{show(t.claims[k])}</span>
-          </span>
-        ))}
-        {times.map(([k, v]) => (
-          <span key={k} style={{ display: 'contents' }}>
-            <span className="k">{k}</span>
-            <span className="v">{new Date(v as number).toISOString()}</span>
-          </span>
-        ))}
-      </div>
-      <details>
-        <summary>all claims</summary>
-        <pre>{JSON.stringify(t.claims, null, 2)}</pre>
-      </details>
-    </div>
-  );
-}
-
-/** Decoded JWTs, with their validity at the time of the call. */
-export function TokensSection({ tokens, at, title }: { tokens: FoundToken[]; at: number; title: string }) {
-  if (tokens.length === 0) return null;
-  return (
-    <div className="section">
-      <div className="sec-head">
-        <h3>{title}</h3>
-        <span className="token-note">decoded, not verified</span>
-      </div>
-      {tokens.map((t, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: tokens of one entry never reorder
-        <TokenCard key={i} t={t} at={at} />
-      ))}
-    </div>
-  );
+/** Decoded JWTs, each a line that says whether it was valid at the time of the call, with its claims behind it. */
+export function TokenFolds({ tokens, at }: { tokens: FoundToken[]; at: number }) {
+  return tokens.map((t, i) => {
+    const { text, bad } = tokenTitle(t, at);
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: tokens of one entry never reorder
+      <Fold key={i} label={text} bad={bad}>
+        <Pairs of={claimRows(t)} />
+        <p className="none">
+          Decoded, not verified. <CopyButton className="quiet link" text={() => JSON.stringify(t.claims, null, 2)} label="Copy the claims" />
+        </p>
+      </Fold>
+    );
+  });
 }

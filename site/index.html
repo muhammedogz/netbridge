@@ -166,11 +166,11 @@
         </div>
         <div id="view" role="tabpanel" aria-labelledby="slow">
           <div class="answer" aria-live="polite">
-            <p data-for="slow">Six calls went out for it, in three steps that waited for each other. And <code>me</code> was called twice.</p>
-            <p data-for="refused" hidden>The shop sent <code>"Germany"</code>, and the API wants a two-letter code. Both bodies are on one screen.</p>
-            <p data-for="hidden" hidden>The cart answered with a 200, so nothing looks wrong. The call for its coupons got a 503.</p>
-            <p data-for="token" hidden>Yes. netbridge reads the JWT in the header, and this one had expired 14 minutes before the call.</p>
-            <p data-for="model" hidden>Here is the prompt, and what the model answered. That came in pieces, and netbridge puts the text together.</p>
+            <p data-for="slow">The server made six calls for it, in three steps that waited for each other. It even asked for <code>me</code> twice.</p>
+            <p data-for="refused" hidden>The shop sent <code>"Germany"</code> and the API wants a two-letter code. You see both bodies on one screen.</p>
+            <p data-for="hidden" hidden>The cart came back with a 200, so nothing looks wrong. But the call for its coupons got a 503.</p>
+            <p data-for="token" hidden>Yes. It had expired 14 minutes before the call. netbridge reads the JWT in the header, so you don't have to decode it yourself.</p>
+            <p data-for="model" hidden>You see the prompt and the whole answer. The model sent it in pieces, and netbridge put them together.</p>
           </div>
           <div class="browser">
             <span class="dots"></span>
@@ -180,7 +180,7 @@
           </div>
           <iframe id="demo" title="netbridge with the calls of a demo shop" src="demo/index.html#products-42"></iframe>
         </div>
-        <p class="caption">This is the real UI, with the calls of a small demo shop, so click around. Pick other colours in its settings (⋯), and this page changes with it.</p>
+        <p class="caption">This is the real UI, playing the recorded calls of a small demo shop. Click around. Open ⋯ and then Settings to pick other colours, and this page changes too.</p>
       </section>
 
       <section class="part">
@@ -195,7 +195,7 @@
             </div>
             <div>
               <dt>Copy it</dt>
-              <dd>As cURL, <code>fetch</code>, Python, a test double or a prompt. The whole session exports as HAR.</dd>
+              <dd>As cURL, <code>fetch</code>, Python, a test double or a prompt. You can also export the whole session as HAR.</dd>
             </div>
             <div>
               <dt>Send it again</dt>
@@ -232,7 +232,7 @@
         <div class="split wide">
           <div>
             <h2>Working with a coding agent?</h2>
-            <p>Paste this into the chat. The agent starts your app with netbridge and reads the calls itself, instead of guessing what went over the wire.</p>
+            <p>Paste this into the chat. The agent starts your app with netbridge and reads the calls itself.</p>
           </div>
           <div>
             <div class="prompt">
@@ -265,7 +265,7 @@
             <div><dt>Production</dt><dd>It's a tool for development. Keep it out of production.</dd></div>
             <div><dt>gRPC</dt><dd>Calls show their messages as JSON and the code they ended with. They can't be mocked or sent again yet.</dd></div>
             <div><dt>Node</dt><dd>netbridge itself needs Node 18 or later, whatever your app is written in.</dd></div>
-            <div><dt>In a project</dt><dd>With a <code>package.json</code> you can keep it: <code>npm install -D netbridge</code> and <code>npx netbridge init</code>, which adds a <code>dev:netbridge</code> script.</dd></div>
+            <div><dt>In a project</dt><dd>If it has a <code>package.json</code>, run <code>npm install -D netbridge</code> and <code>npx netbridge init</code>. That adds a <code>dev:netbridge</code> script.</dd></div>
           </dl>
         </div>
       </section>

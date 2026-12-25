@@ -72,6 +72,8 @@ export function rustEnv(dist: string, env: NodeJS.ProcessEnv, cwd = process.cwd(
     RUSTC_WRAPPER: wrapper,
     NETBRIDGE_RUSTC_WRAPPER: given || undefined,
     NETBRIDGE_NODE: process.execPath,
+    // Else cargo keeps what the wrapper said of the version, and that is not the same for `cargo install`.
+    CARGO_CACHE_RUSTC_INFO: '0',
     __CARGO_DEFAULT_LIB_METADATA: [others, `netbridge-${id}`].filter(Boolean).join(' '),
   };
 }

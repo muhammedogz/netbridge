@@ -3,7 +3,8 @@
  * that cargo has for rustc: it makes a copy of the source with netbridge in it.
  * It prints four lines: the source file as cargo has it, the one of the copy, an
  * option that has messages name the first one, and a file for what rustc says.
- * Or nothing, and then the crate is compiled as it is.
+ * Or nothing, and then the crate is compiled as it is. For `-vV` it only says
+ * whether cargo builds something that may have netbridge in it.
  */
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -22,11 +23,54 @@ function valuesOf(args: string[], name: string): string[] {
 /** Whether cargo has downloaded that crate, and it isn't one that the user works on. */
 const isDownloaded = (folder: string) => /[\\/](?:registry[\\/]src|git[\\/]checkouts)[\\/]/.test(folder) || fs.existsSync(path.join(folder, '.cargo-checksum.json'));
 
-/** `cargo install` puts what it builds in a place where it stays. */
-function isInstall(): boolean {
+/** The commands of cargo whose programs stay in the target folder. `install` puts them where they stay for good. */
+const BUILDS = new Set(['b', 'bench', 'build', 'c', 'check', 'clippy', 'd', 'doc', 'fix', 'miri', 'r', 'run', 'rustc', 'rustdoc', 't', 'test']);
+
+/** The command among the arguments of cargo. */
+function commandOf(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    // These take the next one for a value. `-qC` does too, and `-Cfolder` doesn't.
+    if (/^--(?:color|config|explain)$|^-[a-zA-Z]*[CZ]$/.test(args[i])) i++;
+    else if (!/^[-+]/.test(args[i])) return args[i];
+  }
+  return undefined;
+}
+
+/** What the cargo that runs this was started with, or nothing if that isn't clear. */
+function argsOfCargo(): string[] {
+  const pid = String(process.env.NETBRIDGE_CARGO_PID);
+  if (process.platform === 'linux') {
+    const [file, ...args] = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+    return path.basename(file) === 'cargo' ? args : [];
+  }
+  // It has no quotes, so what comes after an option may be more than its value.
+  const text = spawnSync('ps', ['-ww', '-o', 'args=', '-p', pid], { encoding: 'utf8' }).stdout.trim();
+  const args = /^(?:.*?\/)?cargo (.*)$/s.exec(text)?.[1].split(' ') ?? [];
+  return args.includes('install') && args[0] !== commandOf(args) ? [] : args;
+}
+
+/** Where that cargo runs. A crate is compiled in a folder of its own, where the config of the project isn't found. */
+function folderOfCargo(): string | undefined {
+  const pid = String(process.env.NETBRIDGE_CARGO_PID);
+  if (process.platform === 'linux') return fs.readlinkSync(`/proc/${pid}/cwd`);
+  return /^n(.+)$/m.exec(spawnSync('lsof', ['-a', '-d', 'cwd', '-p', pid, '-Fn'], { encoding: 'utf8' }).stdout ?? '')?.[1];
+}
+
+/**
+ * Whether cargo builds something that may have netbridge in it. Not if the
+ * command is unknown: it may be another name for `install`.
+ */
+function isBuild(): boolean {
+  // A build script may build a program to put into the one that is installed.
+  if (process.env.NUM_JOBS && process.env.OUT_DIR) return false;
   try {
-    const args = process.platform === 'linux' ? fs.readFileSync(`/proc/${process.env.NETBRIDGE_CARGO_PID}/cmdline`, 'utf8').split('\0') : spawnSync('ps', ['-o', 'args=', '-p', String(process.env.NETBRIDGE_CARGO_PID)], { encoding: 'utf8' }).stdout.split(' ');
-    return args.slice(1).find((arg) => !/^[-+]/.test(arg)) === 'install';
+    let command = commandOf(argsOfCargo());
+    if (command && !BUILDS.has(command)) {
+      const list = spawnSync(process.env.CARGO || 'cargo', ['--list'], { encoding: 'utf8', cwd: folderOfCargo() }).stdout;
+      const aliases = new Map(Array.from(list.matchAll(/^ +(\S+) +alias: (.*)$/gm), ([, name, text]) => [name, text.split(' ')]));
+      for (let i = 0; i < 10 && command && !BUILDS.has(command); i++) command = commandOf(aliases.get(command) ?? []);
+    }
+    return command !== undefined && BUILDS.has(command);
   } catch {
     return false;
   }
@@ -66,8 +110,10 @@ function prepare(args: string[]): string[] | undefined {
   const { CARGO_PKG_NAME: name = '', CARGO_PKG_VERSION: version = '', CARGO_MANIFEST_DIR: root = '' } = process.env;
   const out = valuesOf(args, '--out-dir')[0];
   const source = args.find((arg) => arg.endsWith('.rs') && path.resolve(arg).startsWith(root + path.sep));
-  if (!root || !out || !source || !isDownloaded(root) || isInstall()) return undefined;
+  if (!root || !out || !source || !isDownloaded(root) || !isBuild()) return undefined;
   if (valuesOf(args, '--crate-name')[0] !== name.replace(/-/g, '_')) return undefined;
+  // What runs in a browser has no sockets, nor the functions of C that the agent calls.
+  if (valuesOf(args, '--target').some((target) => target.startsWith('wasm'))) return undefined;
 
   const changed = patchCrate(name, version, (file) => {
     try {
@@ -89,8 +135,13 @@ function prepare(args: string[]): string[] | undefined {
 }
 
 try {
-  const lines = prepare(process.argv.slice(2));
-  if (lines) process.stdout.write(`${lines.join('\n')}\n`);
+  const args = process.argv.slice(2);
+  if (args[args.length - 1] === '-vV') {
+    if (isBuild()) process.stdout.write('yes\n');
+  } else {
+    const lines = prepare(args);
+    if (lines) process.stdout.write(`${lines.join('\n')}\n`);
+  }
 } catch (error) {
   debug(String(error));
 }

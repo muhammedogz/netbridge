@@ -10,12 +10,13 @@ use http_body::Body;
 pub use tokio::__netbridge_agent as netbridge_agent;
 pub(crate) use version::*;
 
-use netbridge_agent::{latin1, Action, Answer, Call, Carried, Context, Guard, Outgoing, Shape, Watch};
+use netbridge_agent::{latin1, Action, Answer, Call, Carried, Context, Guard, Offload, Outgoing, Shape, Watch};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{self, Poll};
+use std::time::{Duration, Instant};
 
 /// Goes along with a request, to the place that writes its body. That is the task of a
 /// connection, which may be there for another request of the app's server than this call.
@@ -98,10 +99,11 @@ where
                 return Err(refused(error));
             }
             Action::Answer => {
+                let method = req.method().clone();
                 read_all(&call, req.into_body()).await;
                 let answer = call.answer().await;
                 watch.done();
-                return match mocked(&call, answer) {
+                return match mocked(&call, &method, answer) {
                     Ok(res) => Ok(res),
                     Err(error) => {
                         call.fail(|| describe(&error));
@@ -145,10 +147,21 @@ fn answered(call: &Call, res: &mut Response<Incoming>) {
     }
 }
 
-/// The rest of the request, for a call that doesn't go to the backend.
+/// The rest of the request, for a call that doesn't go to the backend. It may have no end, so there is one here.
 async fn read_all<B: Body>(call: &Call, body: B) {
+    let until = Instant::now() + Duration::from_secs(2);
     let mut body = Box::pin(body);
-    while std::future::poll_fn(|cx| poll_piece(call, body.as_mut(), cx)).await {}
+    let mut late = None;
+    std::future::poll_fn(|cx| loop {
+        match poll_piece(call, body.as_mut(), cx) {
+            Poll::Ready(true) if Instant::now() < until => {}
+            Poll::Ready(_) => return Poll::Ready(()),
+            // The clock of a test may stand still, and then this would hold up who makes the body.
+            Poll::Pending if netbridge_agent::is_paused() => return Poll::Pending,
+            Poll::Pending => return Pin::new(late.get_or_insert_with(|| Offload::sleep(until))).poll(cx),
+        }
+    })
+    .await
 }
 
 /// As much of it as is there without waiting.
@@ -176,10 +189,13 @@ pub(crate) fn request_piece(call: &Call, mut data: impl Buf) {
     }
 }
 
-fn mocked(call: &Call, answer: Option<Answer>) -> io::Result<Response<Incoming>> {
-    let Some(Answer { status, reason, headers, body }) = answer else {
+fn mocked(call: &Call, method: &Method, answer: Option<Answer>) -> io::Result<Response<Incoming>> {
+    let Some(Answer { status, reason, headers, mut body }) = answer else {
         return Err(io::Error::new(io::ErrorKind::ConnectionRefused, "netbridge has no answer for this mock rule"));
     };
+    if method == Method::HEAD || matches!(status, 100..=199 | 204 | 304) {
+        body.clear(); // HTTP has none there
+    }
     call.response(status, &reason, || headers.iter().map(|(name, value)| (name.clone(), latin1(value))).collect(), false);
     call.response_body(&body);
     call.end(false);
@@ -235,13 +251,14 @@ pub(crate) fn diverted_by(call: &Option<Call>) -> Option<Call> {
 /// Has a mock rule answer in place of the connection. The app may send the future to
 /// another thread even if it can't do that with the body, so this doesn't keep the body.
 pub(crate) fn divert<B: Body>(call: Call, req: Request<B>) -> impl Future<Output = crate::Result<Response<Incoming>>> {
+    let method = req.method().clone();
     if let Action::Answer = call.action() {
         read_ready(&call, req.into_body());
     }
-    diverted(call)
+    diverted(call, method)
 }
 
-async fn diverted(call: Call) -> crate::Result<Response<Incoming>> {
+async fn diverted(call: Call, method: Method) -> crate::Result<Response<Incoming>> {
     let mut watch = call.watch();
     let result = if let Action::Fail(error) = call.action() {
         if let Some(delay) = call.delayed() {
@@ -249,7 +266,7 @@ async fn diverted(call: Call) -> crate::Result<Response<Incoming>> {
         }
         Err(error)
     } else {
-        mocked(&call, call.answer().await)
+        mocked(&call, &method, call.answer().await)
     };
     watch.done();
     result.map_err(|error| {

@@ -342,7 +342,7 @@ export function RequestTable({
                   selected={r.id === selectedId}
                   kin={!requests && !grouped && r !== openCall && !!r.parentId && r.parentId === openCall?.parentId}
                   held={r.id === menuFor}
-                  fresh={fresh !== null && fresh.has(r.id)}
+                  fresh={fresh?.has(r.id) ?? false}
                   collapsed={inbound && grouped && !requests ? collapsed.has(r.id) : undefined}
                   context={context}
                   inside={inside}

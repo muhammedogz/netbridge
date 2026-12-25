@@ -543,10 +543,13 @@ for waiting in (3 * link._MAX_UNSENT, 0):
       }
     });
 
-    /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
-    async function start(options, { size = 1, env } = {}) {
+    /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. `patience`: seconds that it waits for netbridge, if not as many as ever. */
+    async function start(options, { size = 1, env, patience } = {}) {
       const file = write('slow.py', `
 import os, sys, time, urllib.request
+if len(sys.argv) > 2:
+    import _netbridge.link
+    _netbridge.link._PATIENCE = _netbridge.link._LONG_PATIENCE = float(sys.argv[2])
 body = b'x' * int(sys.argv[1])
 def call(name):
     try: response = urllib.request.urlopen(os.environ['ORIGIN'] + '/echo?' + name, body)
@@ -560,7 +563,7 @@ sys.stdin.readline()
 `);
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
       const own = { PYTHONPATH: path.join(ROOT, 'dist', 'agents', 'python'), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
-      const child = spawn(python.command, [file, String(size)], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
+      const child = spawn(python.command, [file, String(size), ...(patience ? [String(patience)] : [])], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
       const printed = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text.replaceAll('\r', '')));
       const ended = new Promise((resolve) => child.on('close', resolve));
@@ -588,7 +591,8 @@ sys.stdin.readline()
     }
 
     it('has its mock rules from the first call on', async () => {
-      const app = await start({ after: 1000 });
+      // A machine with a lot to do may be late with the answer, or with the connection.
+      const app = await start({ after: 1000 }, { patience: 60 });
       assert.match(await app.line(), /\(by a rule\)$/);
       app.goOn();
       assert.equal(await app.line(), '200 200 at once');

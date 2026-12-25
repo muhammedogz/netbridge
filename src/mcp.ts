@@ -537,7 +537,7 @@ const tools: Tool[] = [
   {
     name: 'set_mock',
     description:
-      'Add a mock rule, or replace the rule with the same id. Matching HTTP calls of the app get the canned response, a delay, or a network failure, in any language and with no change to the app. It does not work for gRPC calls. Takes effect immediately. The first enabled rule that matches wins.',
+      'Add a mock rule, or replace the rule with the same id. Matching HTTP calls of the app get the canned response, a delay, or a network failure, in any language and with no change to the app. gRPC calls are never mocked. Takes effect immediately. The first enabled rule that matches wins.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -28,7 +28,7 @@ The first enabled rule that matches wins. A rule looks at the method and the url
 
 Edit the file and the running app follows in about a second. netbridge tells you when a rule has a mistake in it, such as a `status` next to the `url` instead of inside `response`. At the start it stops there, later on it keeps the rules from before the edit. Without `--mocks`, rules live in memory only. **copy as a mocks file** in the rule list copies them in this format.
 
-Mocks work for the HTTP calls that netbridge captures, in any language, in a mobile app or from `curl`. The page of a language names the few clients they don't work for. gRPC calls are captured but not mocked.
+Mocks work for the HTTP calls that netbridge captures, in any language, in a mobile app or from `curl`. If a client can't be mocked, the page of its language says so. gRPC calls are captured but not mocked.
 
 On Node, Bun and Deno, mocks work for `fetch` and for the `http` and `https` modules, so also for axios, got, ky and node-fetch. They don't for calls through undici's own API or the `http2` module. A call that Next.js answers from its cache never gets to the rules, so reload with Ctrl+Shift+R after you add one.
 

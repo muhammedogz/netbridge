@@ -653,7 +653,7 @@ export function timingTitle(c: Pick<CapturedRequest, 'ts' | 'state' | 'ttfbMs' |
 }
 
 export function agentApiInstructions(origin: string): string {
-  return `netbridge — an inspector for the calls that servers, scripts and mobile apps make — is running at ${origin}, live-capturing this app's outbound HTTP and gRPC traffic: method, url, status, headers, full request/response bodies, timing and errors.
+  return `netbridge is running at ${origin}. It captures the HTTP and gRPC calls that this app makes, as they happen: method, url, status, headers, full request/response bodies, timing and errors.
 
 Read the capture:
 - GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|http2|grpc|undici|cache|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)

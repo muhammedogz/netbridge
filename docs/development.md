@@ -52,8 +52,8 @@ netbridge next dev
         │  for .NET DOTNET_STARTUP_HOOKS, for Java JAVA_TOOL_OPTIONS,
         │  for PHP PHP_INI_SCAN_DIR; Go and Rust programs are built with it)
         │
-        ├─ in other languages an agent runs in the process: it does the same
-        │  as the preload, for the clients and servers of that language
+        ├─ an agent runs in the processes of the other languages, and does
+        │  what the preload does on Node
         │
         └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
            (Next.js workers included; env vars propagate where CLI flags can't)

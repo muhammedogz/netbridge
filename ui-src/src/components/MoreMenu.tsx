@@ -1,5 +1,6 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import type { ExportKind } from '../lib';
+import { menuKeys } from '../menuKeys';
 import { type Settings, setSetting, useSettings } from '../settings';
 
 const NEXT_THEME: Record<Settings['theme'], Settings['theme']> = { light: 'dark', dark: 'system', system: 'light' };
@@ -31,29 +32,16 @@ export function MoreMenu({
 }: {
   actions: MenuActions;
   mocksOn: number;
-  /** How many rows the filter lets through, when it hides some. */
-  shown: number | null;
+  /** What an export of the filtered list has, when the filter hides something: `only the 3 shown`. */
+  shown: string | null;
   version?: string;
   onFilters: () => void;
   onClose: () => void;
 }) {
   const { theme } = useSettings();
   const ref = useRef<HTMLDivElement>(null);
-  // Some are only there on a narrow screen.
-  const items = () => [...(ref.current?.querySelectorAll('button') ?? [])].filter((b) => b.offsetParent);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it opens
-  useEffect(() => items()[0]?.focus(), []);
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Tab') onClose();
-    const all = items();
-    const at = all.indexOf(document.activeElement as HTMLButtonElement);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    all.at(to % all.length)?.focus();
-  };
+  // The first one that is there: some are only on a narrow screen.
+  useEffect(() => [...(ref.current?.querySelectorAll('button') ?? [])].find((b) => b.offsetParent)?.focus(), []);
 
   const item = (label: ReactNode, run: () => void, hint: ReactNode = '', narrow = false) => (
     <button
@@ -71,7 +59,7 @@ export function MoreMenu({
   );
 
   return (
-    <div className="copymenu-pop right more-pop" role="menu" aria-label="more" ref={ref} onKeyDown={onKeyDown}>
+    <div className="copymenu-pop right more-pop" role="menu" aria-label="more" ref={ref} onKeyDown={(e) => menuKeys(e, onClose)}>
       {item('Filters…', onFilters, '', true)}
       {item('Clear', actions.onClear, '', true)}
       <hr className="only-narrow" />
@@ -87,7 +75,7 @@ export function MoreMenu({
       {shown !== null &&
         EXPORTS.map(({ kind, label }) => (
           <div role="none" key={kind}>
-            {item(label, () => actions.onExport(kind, true), `only the ${shown} shown`)}
+            {item(label, () => actions.onExport(kind, true), shown)}
           </div>
         ))}
       <hr />

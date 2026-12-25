@@ -16,7 +16,7 @@
  * `localhost:4318` needs no escaping. No input can throw, and terms still
  * being typed ("-", "host:") are ignored rather than blanking the table.
  */
-import { madeFrom, readableBody, seenFrom, sideOf, statusName, statusOf, statusReason } from '../../src/protocol';
+import { hostOf, madeFrom, readableBody, seenFrom, sideOf, statusName, statusOf, statusReason } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export type FilterKey = 'url' | 'host' | 'path' | 'method' | 'status' | 'source' | 'from' | 'op' | 'kind';
@@ -229,6 +229,37 @@ export function withExclusions(filter: string, patterns: readonly string[]): str
 }
 
 // ---------------------------------------------------------------------------
+// Terms made from an entry: its menu, and the hosts dialog.
+// ---------------------------------------------------------------------------
+
+/** The term that hides an entry and those like it: the same operation, action or path, whatever the query. */
+export function hidingTerm(r: CapturedRequest): string {
+  const [, op] = r.gql?.length === 1 ? r.gql[0].split(' ') : [];
+  if (op) return `-op:=${op}`;
+  // On the path of the page it is called from, which would go too.
+  if (r.serverAction?.name) return `-${r.serverAction.name}`;
+  try {
+    const { pathname, search } = new URL(r.url);
+    return search ? `-path:${pathname}?` : `-path:=${pathname}`;
+  } catch {
+    return `-url:=${r.url}`;
+  }
+}
+
+export function withTerm(filter: string, term: string): string {
+  return filter.split(/\s+/).includes(term) ? filter : `${filter.trim()} ${term}`.trim();
+}
+
+/** The filter for the calls to one host. The rest stays, but for what would hide each of its calls, such as an --hide. */
+export function onlyHost(filter: string, host: string, requests: readonly CapturedRequest[]): string {
+  const calls = requests.filter((r) => r.source !== 'inbound' && hostOf(r.url) === host);
+  const rest = filter
+    .split(/\s+/)
+    .filter((t) => t && !/^-?(host|domain):/i.test(t) && calls.some((r) => matchesFilter(r, parseFilter(t))));
+  return [...rest, `host:=${host}`].join(' ');
+}
+
+// ---------------------------------------------------------------------------
 // Structured filters: chip toggles ANDed with the text query. Within one
 // dimension selected values are ORed; an empty dimension matches everything.
 // ---------------------------------------------------------------------------
@@ -272,11 +303,6 @@ export function statusClassOf(r: CapturedRequest): StatusClass | null {
 export function isFailed(r: CapturedRequest): boolean {
   const cls = statusClassOf(r);
   return cls === '4xx' || cls === '5xx' || cls === 'error' || !!r.gqlErrors?.length;
-}
-
-/** Whether a query looks for inbound requests, which the flat list leaves out otherwise. */
-export function wantsInbound(terms: readonly FilterTerm[]): boolean {
-  return terms.some((t) => !t.negate && (t.key === 'kind' || (t.key === 'source' && t.value === 'inbound')));
 }
 
 export function matchesStructured(r: CapturedRequest, f: StructuredFilter): boolean {

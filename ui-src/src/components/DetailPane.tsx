@@ -227,6 +227,8 @@ export function DetailPane({
   original,
   tree,
   onClose,
+  onOpenRequest,
+  onOpenCall,
   onSelectEntry,
 }: {
   r: CapturedRequest | null;
@@ -235,7 +237,15 @@ export function DetailPane({
   /** The request `r` replays, when it is still in the buffer. */
   original: CapturedRequest | null;
   tree: Tree;
+  /** The call was opened from within its request, in Requests. */
+  inside: boolean;
+  /** What Esc does: from a call inside a request, back to the request. */
   onClose: () => void;
+  /** Shows a request in Requests, or goes back to it when `inside`. */
+  onOpenRequest: (id: string) => void;
+  /** Opens a call from the waterfall of the open request. */
+  onOpenCall: (id: string) => void;
+  /** Goes to any other entry, such as a replay or its original. */
   onSelectEntry: (id: string) => void;
 }) {
   /** The tab the user picked last; the next entry opens on it too, unless that one failed. */
@@ -364,7 +374,7 @@ export function DetailPane({
                 className="fact link"
                 title="the inbound request this call was made for"
                 disabled={!parent}
-                onClick={() => onSelectEntry(r.parentId as string)}
+                onClick={() => onOpenRequest(r.parentId as string)}
               >
                 for {parent ? `${parent.method} ${pathOf(parent.url)}` : 'an inbound request no longer in the list'}
               </button>
@@ -488,7 +498,7 @@ export function DetailPane({
           </div>
           {shownTab === 'calls' ? (
             <div className="section">
-              <Waterfall parent={r} tree={tree} onSelect={onSelectEntry} />
+              <Waterfall parent={r} tree={tree} onSelect={onOpenCall} />
               <ResponseHeaders r={r} />
             </div>
           ) : inbound ? (

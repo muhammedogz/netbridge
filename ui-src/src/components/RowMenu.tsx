@@ -1,0 +1,200 @@
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { MockRule } from '../../../src/protocol';
+import { requestPrompt, requestWithCalls } from '../callsText';
+import { copyText, downloadEntry, formatRequestCurl, formatRequestGrpcurl, formatRequestPrompt, isGrpcCall, resendRequest } from '../lib';
+import { menuKeys } from '../menuKeys';
+import { type RowAction, mockOf, rowItems } from '../rowMenu';
+import type { Tree } from '../tree';
+import type { CapturedRequest } from '../types';
+import { MockEditor, draftFromEntry, saveMock } from './Mocks';
+import { ResendDialog } from './ResendDialog';
+
+const MARGIN = 8;
+
+/** The menu at a point of the page, moved to where it fits. */
+function Menu({
+  x,
+  y,
+  groups,
+  onAction,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  groups: ReturnType<typeof rowItems>;
+  onAction: (action: RowAction) => void;
+  /** `back`: the focus goes back to the list. */
+  onClose: (back: boolean) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.left = `${Math.max(MARGIN, Math.min(x, window.innerWidth - el.offsetWidth - MARGIN))}px`;
+    el.style.top = `${Math.max(MARGIN, Math.min(y, window.innerHeight - el.offsetHeight - MARGIN))}px`;
+    el.querySelector('button')?.focus();
+  }, [x, y]);
+
+  useEffect(() => {
+    const onDown = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) closeRef.current(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current(true);
+    };
+    const onResize = () => closeRef.current(false);
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('wheel', onDown, { passive: true });
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('wheel', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  return (
+    <div
+      className="copymenu-pop row-menu"
+      role="menu"
+      aria-label="actions"
+      ref={ref}
+      onKeyDown={(e) => menuKeys(e, () => onClose(true))}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {groups.map((group, i) => (
+        <Fragment key={group[0].action}>
+          {i > 0 && <hr />}
+          {group.map(({ action, label }) => (
+            <button type="button" role="menuitem" tabIndex={-1} key={action} onClick={() => onAction(action)}>
+              {label}
+            </button>
+          ))}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/** A 500 for every call to this very url, until it is turned off. */
+const failing = (r: CapturedRequest) => ({
+  enabled: true,
+  method: r.method,
+  url: r.url,
+  exact: true,
+  response: { status: 500, headers: { 'content-type': 'application/json' }, body: '{"error":"mocked by netbridge"}' },
+});
+
+const NOTE_MS = 3000;
+
+interface Options {
+  byId: ReadonlyMap<string, CapturedRequest>;
+  tree: Tree;
+  mocks: readonly MockRule[];
+  grouped: boolean;
+  onHide: (r: CapturedRequest) => void;
+  onOnlyHost: (r: CapturedRequest) => void;
+  /** Shows an entry that may be still on its way here. */
+  onOpen: (id: string) => void;
+}
+
+/** The menu of the rows, with the dialogs it opens and a line that says what became of an action. */
+export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onOpen }: Options): {
+  /** The entry whose menu is open. */
+  menuFor: string | null;
+  openMenu: (id: string, x: number, y: number) => void;
+  menu: ReactNode;
+} {
+  const [at, setAt] = useState<{ r: CapturedRequest; x: number; y: number } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'edit' | 'mock'; r: CapturedRequest } | null>(null);
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const byIdRef = useRef(byId);
+  byIdRef.current = byId;
+
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), NOTE_MS);
+    return () => clearTimeout(t);
+  }, [note]);
+
+  const openMenu = useCallback((id: string, x: number, y: number) => {
+    const r = byIdRef.current.get(id);
+    if (r) setAt({ r, x, y });
+  }, []);
+
+  const close = (back: boolean) => {
+    setAt(null);
+    // A dialog that opens now gives the focus back to the list, too.
+    if (back) document.getElementById('list')?.focus({ preventScroll: true });
+  };
+
+  const said = async (work: Promise<unknown>, done: string) => {
+    try {
+      await work;
+      setNote({ text: done });
+    } catch (err) {
+      setNote({ text: err instanceof Error ? err.message : String(err), bad: true });
+    }
+  };
+
+  const run = (r: CapturedRequest, action: RowAction) => {
+    const inbound = r.source === 'inbound';
+    close(true);
+    switch (action) {
+      case 'copy': {
+        const [text, what] = inbound
+          ? [requestWithCalls(r, tree), 'the request and its calls']
+          : isGrpcCall(r)
+            ? [formatRequestGrpcurl(r), 'as grpcurl']
+            : [formatRequestCurl(r), 'as cURL'];
+        return said(copyText(text), `Copied ${what}`);
+      }
+      case 'agent':
+        return said(copyText(inbound ? requestPrompt(r, tree) : formatRequestPrompt(r)), 'Copied for an agent');
+      case 'resend':
+        return said(
+          resendRequest({ id: r.id }).then((sent) => onOpen(sent.id)),
+          'Sent again'
+        );
+      case 'mock500':
+        return said(saveMock(failing(r)), 'Mock on: the next call to this url gets a 500');
+      case 'unmock':
+        return said(saveMock({ ...mockOf(r, mocks), enabled: false }), 'Mock off');
+      case 'edit':
+      case 'mock':
+        return setDialog({ kind: action, r });
+      case 'hide':
+        return onHide(r);
+      case 'only':
+        return onOnlyHost(r);
+      case 'download':
+        return downloadEntry(r);
+    }
+  };
+
+  const menu = (
+    <>
+      {at && (
+        <Menu
+          x={at.x}
+          y={at.y}
+          groups={rowItems(at.r, mocks, grouped)}
+          onAction={(action) => void run(at.r, action)}
+          onClose={close}
+        />
+      )}
+      {dialog?.kind === 'edit' && <ResendDialog r={dialog.r} onClose={() => setDialog(null)} onResent={onOpen} />}
+      {dialog?.kind === 'mock' && <MockEditor initial={draftFromEntry(dialog.r)} onClose={() => setDialog(null)} />}
+      {/* Always there: a status that comes with its text is not read out. */}
+      <div role="status" className={note ? `toast${note.bad ? ' bad' : ''}` : 'sr-only'}>
+        {note?.text}
+      </div>
+    </>
+  );
+  return { menuFor: at?.r.id ?? null, openMenu, menu };
+}

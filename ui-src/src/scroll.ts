@@ -1,10 +1,12 @@
 /**
  * Where the request list stands when its rows change: what the user is looking
  * at stays where it is, although rows come and go around it.
+ *
+ * Every row is one line of the height picked in the settings, and the header
+ * that sticks to the top is HEAD_HEIGHT (see `#list` in styles.css).
  */
 
-/** Row height in px; every row is one line (see `tbody tr` in styles.css). */
-export const ROW_HEIGHT = 24;
+export const HEAD_HEIGHT = 28;
 
 /** The rows in view, and how far the first one is scrolled out of it. */
 export interface InView {
@@ -17,9 +19,34 @@ export interface InView {
  * view, or else the first one there that is still in the list. Undefined when
  * none of them is.
  */
-export function keptTop(rows: readonly string[], { ids, offset }: InView, reading: string | null): number | undefined {
+export function keptTop(
+  rows: readonly string[],
+  { ids, offset }: InView,
+  reading: string | null,
+  rowHeight: number
+): number | undefined {
   const at = new Map(rows.map((id, i) => [id, i]));
   const wasAt = reading !== null && at.has(reading) ? ids.indexOf(reading) : -1;
   const kept = wasAt >= 0 ? wasAt : ids.findIndex((id) => at.has(id));
-  return kept < 0 ? undefined : ((at.get(ids[kept]) as number) - kept) * ROW_HEIGHT + offset;
+  return kept < 0 ? undefined : ((at.get(ids[kept]) as number) - kept) * rowHeight + offset;
+}
+
+/** How many rows end above the lower edge of the list. */
+export function rowsAbove(bottom: number, rowHeight: number): number {
+  return Math.max(0, Math.floor((bottom - HEAD_HEIGHT) / rowHeight));
+}
+
+/**
+ * The scroll position that brings a row into view. The next one that ↑ ↓ go
+ * to moves the list by a row; one from further away comes with rows around
+ * it. Undefined when the row is in view already.
+ */
+export function shownTop(index: number, top: number, height: number, rowHeight: number): number | undefined {
+  const highest = index * rowHeight; // the header covers what is above the row then
+  const lowest = highest + HEAD_HEIGHT + rowHeight - height;
+  if (top <= highest && top >= lowest) return undefined;
+  const near = 2 * rowHeight;
+  if (top > highest && top - highest <= near) return highest;
+  if (top < lowest && lowest - top <= near) return lowest;
+  return Math.max(0, highest - height / 3);
 }

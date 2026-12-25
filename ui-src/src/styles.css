@@ -14,7 +14,8 @@ html[data-theme='dark'] {
   --bg: #0d1117; --bg2: #161b22; --bg3: #1c2230; --border: #2d333b;
   --fg: #c9d1d9; --fg-dim: #848d97; --accent: #58a6ff;
   --green: #3fb950; --yellow: #d29922; --red: #f85149; --purple: #bc8cff;
-  --row-border: #1b2129; --selected: #1f3050; --code: #a5d6ff;
+  --row-border: #1b2129; --selected: #1f3050; --code: #a5d6ff; --mark: #6e7681;
+  --red-strong: #ff8f87; --yellow-strong: #e3b341; --purple-strong: #d2a8ff;
 }
 
 html[data-theme='light'] {
@@ -22,7 +23,8 @@ html[data-theme='light'] {
   --bg: #ffffff; --bg2: #f6f8fa; --bg3: #eef1f4; --border: #d0d7de;
   --fg: #1f2328; --fg-dim: #59636e; --accent: #0969da;
   --green: #1a7f37; --yellow: #9a6700; --red: #d1242f; --purple: #8250df;
-  --row-border: #eaeef2; --selected: #ddf4ff; --code: #0a3069;
+  --row-border: #eaeef2; --selected: #ddf4ff; --code: #0a3069; --mark: #818b98;
+  --red-strong: #b31d28; --yellow-strong: #7d5200; --purple-strong: #6e3fcf;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 /* One focus ring for everything reached by keyboard. */
@@ -107,65 +109,132 @@ header .filters-pop .filters-clear { align-self: flex-start; color: var(--accent
 .dur input.invalid { border-color: var(--red); color: var(--red); }
 
 main { flex: 1; display: flex; min-height: 0; }
-/* The table keeps its own place when rows come and go (see RequestTable.tsx). */
-#list { flex: 1; overflow-y: auto; overflow-anchor: none; min-width: 0; container-type: inline-size; }
-table { width: 100%; border-collapse: collapse; }
-thead th { position: sticky; top: 0; background: var(--bg2); text-align: left; padding: 6px 10px; color: var(--fg-dim); font-weight: 500; border-bottom: 1px solid var(--border); white-space: nowrap; z-index: 1; }
-/* Every row is exactly 24px (ROW_HEIGHT in RequestTable.tsx): the list only
-   renders the rows in view and computes the rest from that height. */
-tbody tr { height: 24px; cursor: pointer; }
-tbody tr:hover { background: var(--bg3); }
-tbody tr.selected { background: var(--selected); }
-td { padding: 0 10px; white-space: nowrap; box-shadow: inset 0 -1px 0 var(--row-border); }
-tbody tr.spacer { cursor: default; background: none; }
-tbody tr.spacer td { padding: 0; box-shadow: none; }
-tbody tr.inbound td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-tbody tr.inbound td.url .name { font-weight: 600; }
-tbody tr.child td.url { padding-left: 28px; }
-.caret { background: none; border: 0; padding: 0 4px 0 0; color: var(--fg-dim); font-size: 11px; cursor: pointer; }
-.caret:hover { color: var(--accent); }
+/* The list keeps its own place when rows come and go (see RequestTable.tsx). */
+#list { position: relative; flex: 1; overflow-y: auto; overflow-anchor: none; min-width: 0; container-type: inline-size; }
+/* Fixed: columns don't move with what the rows in view have in them. The name gets what the others leave. */
+#list table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+/* 28px is HEAD_HEIGHT in scroll.ts. */
+#list th { position: sticky; top: 0; z-index: 1; height: 28px; padding: 0 5px; background: var(--bg2); box-shadow: inset 0 -1px var(--border); color: var(--fg-dim); font: 11px var(--sans); text-align: left; white-space: nowrap; }
+#list th button { min-height: 26px; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+#list th button:hover { color: var(--fg); text-decoration: underline; }
+#list th[aria-sort] { color: var(--fg); font-weight: 600; }
+#list tbody tr { height: var(--row); cursor: pointer; }
+#list tbody tr:is(:hover, .held) { background: var(--bg3); }
+#list td { padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); }
+#list :is(th, td):first-child { padding-left: 14px; }
+#list :is(th, td):last-child { padding-right: 14px; }
+#list tbody tr.selected { background: var(--selected); }
+/* Enough contrast on the ground of the open row, in both themes. */
+tr.selected { --fg-dim: var(--fg); --red: var(--red-strong); --yellow: var(--yellow-strong); --purple: var(--purple-strong); }
+#list tr.selected td:first-child { box-shadow: inset 3px 0 var(--accent); }
+/* The other calls of the request that the open one was made for. */
+#list tr.kin td:first-child { box-shadow: inset 3px 0 var(--mark); }
+#list tbody tr.spacer { cursor: default; background: none; }
+#list tr.spacer td { padding: 0; }
+
+.c-status { width: 59px; }
+.c-method { width: 60px; }
+.c-time { width: 68px; }
+.c-bar { width: 110px; }
+.c-size { width: 90px; }
+.c-request { width: 17%; }
+.c-code { width: 21%; }
+.c-calls { width: 42%; }
+#list :is(.c-time, .c-size) { text-align: right; }
+#list .c-size { padding-right: 17px; }
+#list td.c-time { font-variant-numeric: tabular-nums; }
+#list td.c-status.err, #list td.c-status.warn { font-weight: 600; }
+#list td.c-status.err { color: var(--red); }
+#list td.c-status.warn { color: var(--yellow); }
+#list td.method { color: var(--fg); }
+
+/* Name, host and tags on one line. The host gives way first, then the name; the tags leave it its part. */
+.nm { display: flex; align-items: center; gap: 8px; overflow: hidden; color: var(--fg); }
+.nm > .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.nm > .host { flex: 0 999 auto; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
+.nm > .tags { display: flex; flex: none; gap: 8px; max-width: 65%; overflow: hidden; }
+.nm > .tags:empty { display: none; }
+.nm .tag, .note { flex: none; margin: 0; font: 11px/16px var(--sans); }
+.nm .tag { padding: 0 5px; border: 0; border-radius: 4px; background: var(--bg3); color: var(--fg-dim); }
+tr:is(:hover, .held, .selected) .nm .tag { background: var(--bg); }
+.nm .tag.mock { color: var(--purple); }
+.note { font-weight: 600; color: var(--fg-dim); }
+.note.err { color: var(--red); }
+.note.warn { color: var(--yellow); }
+.note.inside { color: var(--accent); }
+tr.selected .note.inside { color: var(--fg); }
+/* No request went out: there is less to look at. */
+tr.cached .nm > .name { color: var(--fg-dim); }
+
+/* The folder of a line of code gives way before the file and the line do. */
+.code { display: flex; }
+.code > .cut-first { flex: 0 999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.code > .cut-first.after { margin-left: 8px; }
+.code > .kept { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+
+/* Time as a bar, a setting. */
+.tl { position: relative; display: block; height: 8px; border-radius: 2px; background: var(--bg3); overflow: hidden; }
+tr:is(:hover, .held, .selected) .tl { background: var(--bg); }
+.tl-bar { position: absolute; top: 0; height: 8px; border-radius: 2px; background: var(--fg-dim); }
+.tl-bar.failed { background: var(--red); }
+.tl-bar.pending { background: var(--accent); }
+
+/* Grouped: a request above its calls. */
+#list table.calls tr.inbound:not(.selected) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+#list table.calls tr.inbound:not(.selected):is(:hover, .held) { background: var(--bg3); }
+table.calls tr.inbound .nm > .name { font-weight: 600; }
+tr.child .nm { padding-left: 22px; }
+.caret { flex: none; min-width: 14px; height: 20px; padding: 0; border: 0; background: none; color: var(--fg-dim); font-size: 11px; }
+.caret:focus-visible { outline-offset: -2px; }
+/* Not a match, only there for the calls under it; what is wrong with those stays bright. */
+#list table.calls tr.context:not(.selected) { background: none; }
+#list tr.context:not(.selected) :is(td, .name) { color: var(--fg-dim); font-weight: 400; }
+tr.context .tl { opacity: 0.5; }
+
+/* Columns give way as the list narrows, for an open entry or in a small window.
+   Four always stay: status, method, time and name. */
+@container (max-width: 1000px) { .c-request { display: none; } .c-code { width: 24%; } }
+@container (max-width: 760px) { .c-size { display: none; } }
+@container (max-width: 640px) { .c-bar { display: none; } }
+@container (max-width: 600px) {
+  .c-code, .c-calls, .nm > .host { display: none; }
+  .c-status { width: 54px; }
+  .c-method { width: 54px; }
+  .c-time { width: 62px; }
+  tr.child .nm { padding-left: 14px; }
+  /* The red status already says it, and the name needs the room. */
+  .said { display: none; }
+}
+
+/* New rows below the ones in view. It takes no room, so nothing moves when it comes. */
+.news { position: sticky; bottom: 14px; height: 0; z-index: 2; display: flex; align-items: flex-end; justify-content: center; }
+.news button { min-height: 28px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--accent); color: var(--bg); font: 600 12px var(--sans); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+.news button:focus-visible { outline-offset: 2px; }
+
+/* The switch between Calls and Requests. */
+.tabs { display: flex; gap: 2px; margin-right: 8px; }
+header .tabs button { color: var(--fg-dim); }
+header .tabs button[aria-pressed='true'] { background: var(--selected); color: var(--fg); font-weight: 600; }
+.tabs small { margin-left: 5px; font-size: 11px; font-weight: 600; color: var(--red); }
+
+.row-menu { position: fixed; z-index: 15; width: 220px; }
+.copymenu-pop.row-menu button { font-family: var(--sans); }
+.row-menu hr { width: 100%; border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
+.toast { position: fixed; right: 14px; bottom: 14px; z-index: 30; max-width: min(420px, calc(100vw - 28px)); padding: 8px 12px; border-radius: 6px; background: var(--fg); color: var(--bg); font-family: var(--sans); overflow-wrap: anywhere; }
+.toast.bad { background: var(--bg2); border: 1px solid var(--red); color: var(--red); }
+
+/* Tags in the waterfall of a request and in the bubble. */
 .tag { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 5px; border-radius: 7px; margin-right: 6px; border: 1px solid currentColor; vertical-align: 1px; }
 .tag.mock { color: var(--purple); }
 .tag.dup { color: var(--yellow); }
-.tag.calls, .tag.hops, .tag.cache { color: var(--fg-dim); }
-/* On the page's own ground, for enough contrast in a selected row too. */
-.tag.failed { color: var(--red); background: var(--bg); }
-.tag.inside { color: var(--accent); background: var(--bg); }
-td.url { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
-td .host { color: var(--fg-dim); }
-td .name + .host { margin-left: 8px; }
-/* The line of code that made the call; the timeline goes first when there is no room for both. */
-td.c-from { max-width: 0; width: 20%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
-/* No request went out: there is less to look at. */
-tr.cached td.url .name, tr.cached [class^='status-'], tr.cached .c-time, tr.cached .c-size { color: var(--fg-dim); }
-/* Not a match, only there for the calls under it; what is wrong with those stays bright. */
-tr.context:not(.selected) :is(.method, .name, .kind, [class^='status-'], .error), tr.context:not(.selected) .c-time, tr.context:not(.selected) .c-size { color: var(--fg-dim); }
-tbody tr.inbound.context td { background: none; }
-tbody tr.inbound.context td.url .name { font-weight: 400; }
-tr.context .tl { opacity: 0.5; }
-/* Columns give way as the list narrows (a wide detail pane, a small window),
-   least useful first; name and status always stay. */
-@container (max-width: 1000px) { .c-from { display: none; } }
-@container (max-width: 760px) { .c-wf { display: none; } }
-@container (max-width: 700px) { .c-seq { display: none; } }
-@container (max-width: 600px) { .c-size { display: none; } }
-@container (max-width: 500px) { .c-method { display: none; } }
-@container (max-width: 420px) { .c-time { display: none; } }
-/* The name needs the room more than the count of all calls does. */
-@container (max-width: 420px) { .tag.calls:has(~ .tag.inside) { display: none; } }
-th.c-wf, td.c-wf { width: 16%; min-width: 90px; }
-.tl { position: relative; display: block; height: 8px; background: var(--bg3); border-radius: 3px; }
-.tl .wf-bar { opacity: 0.9; }
-.tl .wf-bar.parent { background: color-mix(in srgb, var(--accent) 35%, transparent); }
-td.seq { color: var(--fg-dim); text-align: right; width: 1%; user-select: none; }
+.tag.cache { color: var(--fg-dim); }
 /* GET is what most calls are, so it steps back; the settings can give each method a colour. */
-.method.GET { color: var(--fg-dim); }
-tr.selected .method.GET { color: var(--fg); }
+.method.GET, #list td.method.GET { color: var(--fg-dim); }
 html[data-method-colors='on'] .method { font-weight: 600; }
-html[data-method-colors='on'] .method.GET { color: var(--accent); }
-html[data-method-colors='on'] .method.POST { color: var(--green); }
-html[data-method-colors='on'] .method:is(.PUT, .PATCH) { color: var(--yellow); }
-html[data-method-colors='on'] .method.DELETE { color: var(--red); }
+html[data-method-colors='on'] #root .method.GET { color: var(--accent); }
+html[data-method-colors='on'] #root .method.POST { color: var(--green); }
+html[data-method-colors='on'] #root .method:is(.PUT, .PATCH) { color: var(--yellow); }
+html[data-method-colors='on'] #root .method.DELETE { color: var(--red); }
 .status-2 { color: var(--green); } .status-3 { color: var(--purple); }
 .status-4 { color: var(--yellow); } .status-5 { color: var(--red); }
 .pending { color: var(--fg-dim); animation: pulse 1.2s infinite; }
@@ -307,6 +376,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
 .mock-what { color: var(--fg-dim); white-space: nowrap; }
 .mock-modes { flex-wrap: wrap; gap: 14px; align-items: center; }
 .mock-num { width: 70px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-family: var(--mono); font-size: 12px; }
+.no-match { text-align: center; }
+.no-match-actions { display: flex; justify-content: center; gap: 8px; }
 #empty { padding: 40px 24px; max-width: 560px; margin: 0 auto; color: var(--fg-dim); line-height: 1.7; }
 #outside { padding: 12px 10px; color: var(--fg-dim); }
 #empty p { margin-bottom: 10px; }
@@ -415,9 +486,10 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
 
 /* hosts dialog */
 .hosts-modal { width: min(900px, 94vw); }
-table.hosts { display: block; overflow-x: auto; }
+table.hosts { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; }
 table.hosts td, table.hosts th { padding: 4px 8px; text-align: right; white-space: nowrap; }
-table.hosts th { position: static; }
+table.hosts th { background: var(--bg2); color: var(--fg-dim); font-weight: 500; border-bottom: 1px solid var(--border); }
+table.hosts td { box-shadow: inset 0 -1px 0 var(--row-border); }
 table.hosts td.hosts-name, table.hosts th:first-child { text-align: left; color: var(--fg); }
 table.hosts tbody tr { cursor: pointer; }
 table.hosts tbody tr:hover { background: var(--bg3); }

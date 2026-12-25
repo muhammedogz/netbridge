@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { loadUi } from './ui-module.mjs';
 
 const { DEFAULTS, readSettings, writeSetting, isDefault } = loadUi('settings.ts');
-const { isFailed, activePicks, durationBounds, wantsInbound, parseFilter, NO_PICKS } = loadUi('filter.ts');
+const { isFailed, activePicks, durationBounds, NO_PICKS } = loadUi('filter.ts');
 
 /** A localStorage with this in it. */
 function storage(content = {}) {
@@ -134,10 +134,4 @@ test('durations that make no sense are flagged and do not filter', () => {
   assert.deepEqual(bounds('500', '1s'), { minMs: 500, maxMs: 1000, minBad: false, maxBad: false });
   assert.deepEqual(bounds('2s', '1s'), { minMs: null, maxMs: null, minBad: true, maxBad: true });
   assert.deepEqual(bounds('x', ' '), { minMs: null, maxMs: null, minBad: true, maxBad: false });
-});
-
-test('a query for a kind or the inbound source looks for inbound requests', () => {
-  for (const q of ['kind:page', 'foo source:inbound']) assert.equal(wantsInbound(parseFilter(q)), true, q);
-  for (const q of ['', 'page', '-kind:page', '-source:inbound', 'source:fetch'])
-    assert.equal(wantsInbound(parseFilter(q)), false, q);
 });

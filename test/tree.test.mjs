@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { loadUi } from './ui-module.mjs';
 
 const { buildTree, madeAt, placesOfAll, toRows } = loadUi('tree.ts');
-const { ROW_HEIGHT, keptTop } = loadUi('scroll.ts');
+const { keptTop } = loadUi('scroll.ts');
 
 /** `lib/user.ts:7` as a line of code, or `lib/user.ts:7 getUser` in a function. */
 const at = (place) => {
@@ -149,8 +149,8 @@ describe('the list, when its rows change', () => {
   // Scrolled 5 px into b, with c and d below it.
   const view = { ids: ['b', 'c', 'd'], offset: 5 };
   const top = (rows, reading) => {
-    const y = keptTop(rows, view, reading);
-    return y === undefined ? undefined : (y - view.offset) / ROW_HEIGHT;
+    const y = keptTop(rows, view, reading, 28);
+    return y === undefined ? undefined : (y - view.offset) / 28;
   };
 
   it('stays where it is when rows are added below', () => {

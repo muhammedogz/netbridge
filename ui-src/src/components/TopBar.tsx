@@ -14,7 +14,7 @@ const FILTER_HELP = [
   'host:=localhost:80: with "=", the whole attribute and not a part of it',
   'from: the code that made the call: a file, a line such as lib/user.ts:12, or a function',
   'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
-  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane; ? shows them all',
+  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes what is open; ? shows them all',
   'e.g. -host:localhost:4318 method:post status:5xx',
 ].join('\n');
 
@@ -26,7 +26,9 @@ interface Props {
   onText: (text: string) => void;
   picks: Picks;
   onPicks: (picks: Picks) => void;
-  /** How many calls failed, of those that the other filters let through. */
+  /** Whether the rows are requests, which an export takes along with their calls. */
+  withCalls: boolean;
+  /** How many of them failed, of those that the other filters let through. */
   failed: number;
   failedOnly: boolean;
   onFailedOnly: (on: boolean) => void;
@@ -49,6 +51,7 @@ export function TopBar({
   onFailedOnly,
   shown,
   total,
+  withCalls,
   mocksOn,
   version,
   actions,
@@ -83,7 +86,7 @@ export function TopBar({
           type="button"
           className="failed"
           aria-pressed={failedOnly}
-          title="only what failed: 4xx, 5xx, no answer, or GraphQL errors"
+          title={`only what failed: 4xx, 5xx, no answer, or GraphQL errors${withCalls ? ', in the request or in a call it made' : ''}`}
           onClick={() => onFailedOnly(!failedOnly)}
         >
           {failed} failed
@@ -151,7 +154,7 @@ export function TopBar({
             <MoreMenu
               actions={actions}
               mocksOn={mocksOn}
-              shown={shown < total ? shown : null}
+              shown={shown < total ? `only the ${shown} shown${withCalls ? ', with calls' : ''}` : null}
               version={version}
               onFilters={() => filters.setOpen(true)}
               onClose={() => {

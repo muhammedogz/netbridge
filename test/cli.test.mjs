@@ -388,6 +388,13 @@ describe('in a terminal', { skip: process.platform !== 'linux' || spawnSync('scr
     assert.equal(await run.exited, 3, 'and it ends with what the command ended with');
   });
 
+  it('a url in a message has nothing in it that the terminal would act on', async () => {
+    const call = '{ id: "1", phase: "start", ts: 1, pid: 1, source: "http", method: "GET", url: "http://a.test/\\u001b]0;title\\u0007\\u009b2J/ş" }';
+    const run = terminal(['--no-keep-open', process.execPath, '-e', `fetch("http://127.0.0.1:" + process.env.NETBRIDGE_PORT + "/ingest", { method: "POST", headers: { "x-netbridge-token": process.env.NETBRIDGE_TOKEN }, body: JSON.stringify(${call}) })`]);
+    assert.equal(await run.exited, 0);
+    assert.match(run.output, /first call: GET http:\/\/a\.test\/\]0;title2J\/ş → http:/);
+  });
+
   it('it goes with the command where nobody wants to look', async () => {
     for (const [args, env] of [[['--no-keep-open', ...calling()]], [calling(), { CI: '1' }]]) {
       const run = terminal(args, env);

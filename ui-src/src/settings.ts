@@ -57,7 +57,7 @@ const onOff: Field<boolean>['values'] = [
 ];
 
 const FIELDS: { [K in keyof Settings]: Field<Settings[K]> } = {
-  // The scripts in index.html and overlay.html read these two before the first paint.
+  // public/theme.js reads these two before the first paint.
   theme: { key: 'netbridge-theme', values: [['system', null], ['light', 'light'], ['dark', 'dark']] },
   palette: { key: 'netbridge-palette', values: PALETTES.map((p) => [p, p === 'default' ? null : p] as const) },
   grouped: { key: 'netbridge-group', values: onOff },

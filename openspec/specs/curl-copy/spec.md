@@ -28,7 +28,7 @@ The request copy menu SHALL offer a "cURL" item that copies a `curl` command rep
 
 ### Requirement: Generated command is runnable and shell-safe
 
-The generated command SHALL be valid POSIX shell: every argument single-quoted with embedded single quotes escaped via `'\''`, method mapped with `-X` (omitted for a GET without a body; `--head` for HEAD), one `-H 'name: value'` per captured request header excluding those curl works out itself (`content-length`, `connection`, …) and `accept-encoding`, which becomes `--compressed`, and multi-line output joined with trailing `\` continuations.
+The generated command SHALL be valid POSIX shell: every argument that a shell would read anything into single-quoted, the method included, with embedded single quotes escaped via `'\''`, method mapped with `-X` (omitted for a GET without a body; `--head` for HEAD), one `-H 'name: value'` per captured request header excluding those curl works out itself (`content-length`, `connection`, …) and `accept-encoding`, which becomes `--compressed`, and multi-line output joined with trailing `\` continuations.
 
 #### Scenario: POST with JSON body
 
@@ -39,6 +39,11 @@ The generated command SHALL be valid POSIX shell: every argument single-quoted w
 
 - **WHEN** any header value, URL, or body contains a single quote (e.g. `it's`)
 - **THEN** the copied command escapes it as `'\''` so the command parses in a POSIX shell
+
+#### Scenario: A method with characters of the shell
+
+- **WHEN** an inbound request came with the method `GET|$SHELL&`, which is a valid one
+- **THEN** the command has `-X 'GET|$SHELL&'`, and pasting it runs nothing but `curl`
 
 ### Requirement: Non-replayable payloads are flagged, never silently mangled
 

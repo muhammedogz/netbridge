@@ -79,7 +79,7 @@ test('every setting comes back as it was written', () => {
   assert.deepEqual(readSettings(store), other);
   for (const [name, value] of Object.entries(DEFAULTS)) writeSetting(store, name, value);
   assert.deepEqual(readSettings(store), DEFAULTS);
-  // The script in index.html knows the system theme by the missing key.
+  // public/theme.js knows the system theme by the missing key.
   assert.equal(store.map.has('netbridge-theme'), false);
   assert.equal(store.map.has('netbridge-palette'), false);
 });

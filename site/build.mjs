@@ -66,7 +66,7 @@ const { version } = JSON.parse(read('package.json'));
 
 const parts = {
   url,
-  theme: cut('ui-src/index.html', /(<script>[\s\S]+?<\/script>)/),
+  theme: `<script>\n${cut('ui-src/public/theme.js', /^(\(function [\s\S]+)/m)}</script>`,
   languages: languages.join('\n        '),
   frameworks: escaped(cut('README.md', /(Tested with .+?\.)$/m)),
   agentCommands: agentCommands.join('\n        '),

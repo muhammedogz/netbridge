@@ -5,22 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>netbridge</title>
-    <script>
-      // Apply theme and palette before first paint to avoid a flash of the wrong colours.
-      (function () {
-        try {
-          var t = localStorage.getItem('netbridge-theme');
-          if (t !== 'light' && t !== 'dark') {
-            t = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-          }
-          document.documentElement.dataset.theme = t;
-          // A name that styles.css doesn't know changes nothing.
-          document.documentElement.dataset.palette = localStorage.getItem('netbridge-palette') || 'default';
-        } catch (e) {
-          document.documentElement.dataset.theme = 'dark';
-        }
-      })();
-    </script>
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

@@ -95,6 +95,15 @@ describe('copy as cURL', { skip: process.platform === 'win32' }, () => {
     assert.deepEqual(args({ method: 'HEAD', reqBody: undefined, reqHeaders: {} }), ['https://api.test/items?q=1', '--head']);
   });
 
+  it('lets nothing in a request be read by the shell, not even its method', () => {
+    // All of these are valid methods, and some servers pass any on. This one would have curl's output run.
+    for (const method of ['GET|$SHELL&', 'A`id`', "A'B", 'A*', '~A', 'M-SEARCH']) {
+      const command = formatRequestCurl(entry({ method, reqHeaders: { 'x-a': '$(id) `id`' }, url: "http://127.0.0.1/$(id)'`id`" }));
+      assert.deepEqual(shellArgs(command), ["http://127.0.0.1/$(id)'`id`", '-X', method, '-H', 'x-a: $(id) `id`', '-H', 'content-length: 0'], method);
+    }
+    assert.match(formatRequestCurl(post()), / -X POST /, 'and quotes no more than it has to');
+  });
+
   it('says what the command leaves out', () => {
     assert.match(formatRequestCurl(post({ reqHeaders: { authorization: '«redacted»' } })), /\n# put the real values in place of «redacted»$/);
     assert.match(formatRequestCurl(post({ reqBodyTruncated: true, reqBodySize: 4096 })), /\n# body truncated at capture: first 21 B of 4\.0 KB$/);

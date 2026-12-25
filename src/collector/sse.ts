@@ -35,7 +35,6 @@ export class SseHub {
   subscribe(req: http.IncomingMessage, res: http.ServerResponse, backlog: Entry[], mocks: MockRule[], unseen: string[]): void {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
       connection: 'keep-alive',
     });
     const client: Client = { res, ready: false, pending: [], pendingChars: 0 };

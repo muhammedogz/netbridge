@@ -39,7 +39,7 @@ The endpoints, all on `127.0.0.1`:
 | `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, unseen, cwd, command }`, so scripts can find a running collector. `now` is its clock, `ports` are the ones the app listens on, `unseen` names the HTTP clients that the app uses but netbridge can't see, and `cwd` and `command` say what was started where |
 | `GET /events` | SSE stream: the mock rules (`mocks`), the capture so far in one or more `snapshot` events, then live capture events |
 | `POST /api/clear` | empties the capture buffer |
-| `POST /api/resend` | re-sends a captured request. `{"id"}` sends it as it was; add `method`, `url`, `headers` or `body` to edit it first. `headers` go on top of the captured ones: `null` leaves one out, and `"replaceHeaders": true` sends only yours. `"body": null` sends none. Needs `content-type: application/json`. Returns the finished replay entry |
+| `POST /api/resend` | re-sends a captured request. `{"id"}` sends it as it was; add `method`, `url`, `headers` or `body` to edit it first. `headers` go on top of the captured ones: `null` leaves one out, and `"replaceHeaders": true` sends only yours. `"body": null` sends none. A Unix socket has to be one that a captured call went to. Needs `content-type: application/json`. Returns the finished replay entry |
 | `GET /api/mocks` | the mock rules |
 | `POST /api/mocks` | adds a rule, or replaces the one with the same `id`. `PUT` replaces the whole list. Needs `content-type: application/json` |
 | `DELETE /api/mocks/<id>` | removes a rule |

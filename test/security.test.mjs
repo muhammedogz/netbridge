@@ -1,8 +1,9 @@
 /**
  * The collector listens on 127.0.0.1, but any web page the developer has
  * open can still reach it through the browser. These cases replay what such a
- * page can do: CORS "simple" POSTs that skip the preflight, and DNS
- * rebinding, where the page's own hostname resolves to 127.0.0.1.
+ * page can do: CORS "simple" POSTs that skip the preflight, DNS rebinding,
+ * where the page's own hostname resolves to 127.0.0.1, and GETs that it can't
+ * read, but can time.
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,9 +18,14 @@ let nb;
 function raw(method, urlPath, headers = {}, body) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: nb.port, method, path: urlPath, headers }, (res) => {
+      const { statusCode: status, headers } = res;
+      if (headers['content-type'] === 'text/event-stream') {
+        resolve({ status, headers }); // it has no end
+        return res.destroy();
+      }
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', () => resolve({ status, headers, body: Buffer.concat(chunks).toString('utf8') }));
     });
     req.on('error', reject);
     req.end(body);
@@ -84,6 +90,63 @@ describe('DNS rebinding', () => {
       assert.equal(res.status, 200);
     });
   }
+});
+
+describe('a page of another origin', () => {
+  // The browser adds this by itself. A script in the app's own pages, on another port, is `same-site`.
+  const from = (site, more) => ({ 'sec-fetch-site': site, 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'empty', ...more });
+  const DATA = ['/api/requests', '/api/requests?q=json', '/api/requests/x', '/api/health', '/api/config', '/api/mocks', '/events'];
+
+  for (const site of ['cross-site', 'same-site']) {
+    it(`gets nothing of the captures (${site})`, async () => {
+      // A path that only becomes one of ours once it is read as a url is one, too.
+      for (const urlPath of [...DATA, '//x/api/requests', '/assets/../api/requests', '/%2e%2e/events', '/\\x/api/requests']) {
+        assert.equal((await raw('GET', urlPath, from(site))).status, 403, urlPath);
+      }
+      for (const dest of ['document', 'iframe', 'script']) assert.equal((await raw('GET', '/api/requests', from(site, { 'sec-fetch-dest': dest }))).status, 403, dest);
+    });
+  }
+
+  it("can't tell from the answer whether a search finds something", async () => {
+    const found = (await raw('GET', '/api/requests?q=/json')).body;
+    assert.ok(JSON.parse(found).length > 0);
+    const [hit, miss] = await Promise.all(['/json', 'nowhere'].map((q) => raw('GET', `/api/requests?q=${q}`, from('cross-site'))));
+    assert.equal(hit.body, miss.body);
+  });
+
+  it('gets the files of the UI: the overlay is in pages of the app, and the DevTools panel shows the rest', async () => {
+    for (const urlPath of ['/', '/overlay.html', '/overlay.js']) {
+      const { status, headers } = await raw('GET', urlPath, from('cross-site'));
+      assert.deepEqual([status, headers['cross-origin-resource-policy']], [200, undefined], urlPath);
+    }
+  });
+
+  it('is none of these: the UI, the address bar, an extension with access, a script', async () => {
+    for (const headers of [from('same-origin'), from('none'), {}]) {
+      for (const urlPath of ['/api/requests', '/api/health', '/events']) assert.equal((await raw('GET', urlPath, headers)).status, 200, urlPath);
+    }
+  });
+});
+
+describe('what a browser does with an answer', () => {
+  it('keeps captures off the disk, and out of the pages of others', async () => {
+    for (const urlPath of ['/api/requests', '/api/health', '/api/mocks', '/events']) {
+      const { headers } = await raw('GET', urlPath);
+      const { 'cache-control': cache, 'cross-origin-resource-policy': policy, 'x-content-type-options': type } = headers;
+      assert.deepEqual([cache, policy, type], ['no-store', 'same-origin', 'nosniff'], urlPath);
+    }
+  });
+
+  it('runs no script in the UI that is written into the page', async () => {
+    for (const urlPath of ['/', '/overlay.html']) {
+      const { headers, body } = await raw('GET', urlPath);
+      const [policy] = headers['content-security-policy'].split('; frame-ancestors ');
+      assert.equal(policy, "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'");
+      // So there must be none of ours.
+      assert.doesNotMatch(body, /<script>|<style|\son\w+=|\sstyle=/);
+      for (const [, file] of body.matchAll(/(?:src|href)="([^"]+)"/g)) assert.equal((await raw('GET', file)).status, 200, file);
+    }
+  });
 });
 
 describe('/api/clear', () => {

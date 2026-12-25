@@ -19,9 +19,9 @@
  *   *    /__mock/<id>   answers an http-module call a rule mocks (token)
  */
 import * as http from 'http';
-import { PORT_RANGE, mergeEvent, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
+import { PORT_RANGE, mergeEvent, overSocket, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
-import { mockAskedFor, refusal, tokenMatches } from './guard';
+import { isData, mockAskedFor, refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
 import { BODY_LIMIT } from '../limits';
 import { packageVersion } from '../version';
@@ -196,7 +196,8 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     }
     const payload = await readJson(req, res, MAX_JSON_BYTES);
     if (payload === undefined) return;
-    const parsed = parseResend(payload, (id) => store.get(id));
+    const isCalled = (socket: string) => store.values().some((e) => overSocket(e.url)?.socket === socket);
+    const parsed = parseResend(payload, (id) => store.get(id), isCalled);
     if ('error' in parsed) return jsonError(res, parsed.status, parsed.error);
     // Both success and network failure are recorded entries: reply 200 with
     // the settled entry either way so callers get the result inline. Put
@@ -235,7 +236,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     const { pathname, searchParams } = parsed;
     const mock = mockAskedFor(parsed, req.headers['x-netbridge-mock'], options.token);
     if (mock !== undefined) return mocks.serve(mock, req, res);
-    const refused = refusal(req, listeningPort, options.token, options.allowedHosts);
+    const refused = refusal(req, pathname, listeningPort, options.token, options.allowedHosts);
     if (refused) return jsonError(res, refused.status, refused.error);
 
     // Only the app processes netbridge launched hold the token.
@@ -245,6 +246,14 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       }
       if (pathname === '/api/mocks/stream') return mocks.subscribe(req, res);
       return mocks.serve(idAfter('/__mock/', pathname), req, res);
+    }
+
+    res.setHeader('x-content-type-options', 'nosniff');
+    if (isData(pathname)) {
+      // For browsers that don't say who asks. Another page can't load it as a script or an image then.
+      res.setHeader('cross-origin-resource-policy', 'same-origin');
+      // A browser would keep it on the disk, for longer than netbridge runs.
+      res.setHeader('cache-control', 'no-store');
     }
 
     if (method === 'POST' && url === '/ingest') return ingest.handle(req, res);

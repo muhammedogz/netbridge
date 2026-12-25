@@ -87,7 +87,8 @@ function ownFolder(): string {
   if (!path.isAbsolute(home)) throw new NotThis('no folder to keep the files in');
   const folder = path.join(home, 'netbridge', 'go');
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  if (fs.statSync(folder).uid !== process.getuid?.()) throw new NotThis(`${folder} is somebody else's`);
+  const { uid, mode } = fs.statSync(folder);
+  if (uid !== process.getuid?.() || mode & 0o022) throw new NotThis(`others can write to ${folder}`);
   return folder;
 }
 

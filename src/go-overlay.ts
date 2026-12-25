@@ -527,7 +527,7 @@ async function tried(go: string, cwd: string, env: GoEnv, overlay: Overlay, more
   if (has(works)) return file;
   // Not for good, as the reason may have been another one after all.
   if (has(fails) && Date.now() - fs.statSync(fails).mtimeMs < RETRY_MS) return undefined;
-  if (process.stderr.isTTY && process.env.NETBRIDGE_QUIET !== '1') process.stderr.write(`[netbridge] preparing ${env.GOVERSION}, which takes a while the first time\n`);
+  if (process.stderr.isTTY) process.stderr.write(`[netbridge] preparing ${env.GOVERSION}, which takes a while the first time\n`);
   const { status, stderr } = await compile(go, ['build', `-overlay=${file}`, ...more, ...packages], cwd);
   if (status === 0) {
     write(works, '');

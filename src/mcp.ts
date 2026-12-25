@@ -117,7 +117,7 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
   const [best, next] = found;
   if (!best) {
     throw new ToolError(
-      `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first, e.g. \`npx netbridge -- next dev\`.`
+      `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first, e.g. \`npx netbridge next dev\`.`
     );
   }
   if (writes && distance(best) === 3) {
@@ -603,7 +603,7 @@ const META = 'io.modelcontextprotocol';
 const CACHE = { ttlMs: 300_000, cacheScope: 'public' };
 
 const INSTRUCTIONS =
-  'netbridge captures the outbound HTTP calls of a server-side app started through it (`npx netbridge -- <dev command>`), with full bodies. Use list_requests to see traffic, get_request for bodies, get_call_tree for what one page render or API route called, resend_request to replay, and set_mock to stub a backend.';
+  'netbridge captures the outbound HTTP calls of a server-side app started through it (`npx netbridge <dev command>`), with full bodies. Use list_requests to see traffic, get_request for bodies, get_call_tree for what one page render or API route called, resend_request to replay, and set_mock to stub a backend.';
 
 type Id = number | string;
 type Params = Record<string, any>;

@@ -17,6 +17,19 @@ export async function startHttp2Origin() {
         stream.end(JSON.stringify([headers[':method'], headers['x-id'], Buffer.concat(chunks).toString()]));
       });
     },
+    '/push': (stream, headers) => {
+      stream.pushStream({ ':path': '/pushed', ':scheme': 'http', ':authority': headers[':authority'] }, (error, pushed) => {
+        if (error) return;
+        pushed.on('error', () => {});
+        pushed.respond({ ':status': 200 });
+        pushed.write('pushed');
+        setTimeout(() => pushed.end('!'), 400);
+      });
+      setTimeout(() => {
+        stream.respond({ ':status': 200 });
+        stream.end('asked for');
+      }, 100);
+    },
     '/gzip': (stream) => {
       stream.respond({ ':status': 200, 'content-type': 'text/plain', 'content-encoding': 'gzip' });
       stream.end(zlib.gzipSync('unpacked'));

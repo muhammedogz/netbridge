@@ -14,7 +14,7 @@ interface Detection {
 }
 
 /** The command that runs package.json script `name` with `packageManager`. */
-export function runScriptCommand(packageManager: PackageManager, name: string): string {
+function runScriptCommand(packageManager: PackageManager, name: string): string {
   if (packageManager === 'yarn') return `yarn ${name}`;
   if (packageManager === 'bun') return `bun run ${name}`;
   return `${packageManager} run ${name}`;
@@ -47,7 +47,7 @@ export function detectPackageManager(cwd: string): PackageManager {
   }
 }
 
-export function detectProject(cwd: string): Detection {
+function detectProject(cwd: string): Detection {
   const packageManager = detectPackageManager(cwd);
   const pkg = readPackage(cwd);
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -109,7 +109,7 @@ export function runInit(cwd: string): number {
   if (!devCommand) {
     console.error(
       '[netbridge] no "dev" script found in package.json — add one, or run directly:\n' +
-        '  npx netbridge -- <your dev command>'
+        '  npx netbridge <your dev command>'
     );
     return 1;
   }
@@ -119,7 +119,7 @@ export function runInit(cwd: string): number {
     return 0;
   }
 
-  const command = `netbridge -- ${devCommand}`;
+  const command = `netbridge ${devCommand}`;
   fs.writeFileSync(pkgPath, addScript(raw, pkg, 'dev:netbridge', command));
 
   console.log(`[netbridge] detected: ${framework} project using ${packageManager}`);

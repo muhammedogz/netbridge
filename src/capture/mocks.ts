@@ -39,6 +39,11 @@ function setRules(next: unknown): void {
   waiting = [];
 }
 
+/** The rules as they are now. */
+export function knownRules(): MockRule[] {
+  return rules;
+}
+
 export function mockFor(method: string, url: string): MockRule | undefined {
   return rules.length === 0 ? undefined : findMock(rules, method, url);
 }

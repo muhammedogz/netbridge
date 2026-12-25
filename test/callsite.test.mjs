@@ -387,6 +387,49 @@ function mapWith(sources, entries) {
   return JSON.stringify({ version: 3, sources, names: [], mappings: mappings.join(',') });
 }
 
+describe('a module that Vite up to 7 runs', () => {
+  it('has the lines of the version that runs, without --enable-source-maps', { skip: process.version.startsWith('v18.') && 'Node 18 does not tell the versions apart' }, async () => {
+    // Vite has `"use strict";` in the first line, and the constructor adds two.
+    const evaluated = (lines, mark) => {
+      const { outputText, sourceMapText } = ts.transpileModule('\n'.repeat(lines) + STOCK.replace('export async function load', 'exports.load = async function load').replace(/^export /gm, ''), {
+        fileName: 'stock.ts', compilerOptions: { sourceMap: true, module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+      });
+      const map = JSON.parse(sourceMapText);
+      map.mappings = `;;${map.mappings}`;
+      const text = Buffer.from(JSON.stringify(map)).toString('base64');
+      const [name, comment] = ['# sourceURL=', '# sourceMappingURL=data:application/json;charset=utf-8;base64,'];
+      return `"use strict";${outputText.replace(/\/\/# sourceMappingURL.*\s*$/, '')}\n//${name}${mark}\n//# sourceMappingSource=vite-generated\n//${comment}${text}\n`;
+    };
+    const dir = project({
+      'node_modules/vite/package.json': '{"name":"vite"}',
+      'lib/stock.ts': STOCK,
+      'main.mjs': `
+        import fs from 'fs';
+        import path from 'path';
+        const AsyncFunction = async function () {}.constructor;
+        console.log(AsyncFunction.name, AsyncFunction === (async () => {}).constructor, (async () => {}) instanceof AsyncFunction, new AsyncFunction('a', 'return a') instanceof AsyncFunction);
+        const run = async (code) => {
+          const exports = {};
+          await new AsyncFunction('exports', 'other', code.replaceAll('NAME', path.resolve('lib/stock.ts')))(exports);
+          return exports;
+        };
+        const [first, second, plain] = JSON.parse(fs.readFileSync('versions.json', 'utf8'));
+        const old = await run(first);
+        await old.load('first');
+        await (await run(second)).load('second');
+        await old.load('old');
+        await (await run(plain)).load('plain');
+      `,
+    });
+    const versions = [evaluated(0, 'NAME'), evaluated(4, 'NAME'), evaluated(0, 'NAME').replace(/\/\/# sourceMappingURL.*/, '')];
+    fs.writeFileSync(path.join(dir, 'versions.json'), JSON.stringify(versions));
+    const { calls, output } = await callsOf(dir, 'main.mjs', 4);
+    assert.match(output, /AsyncFunction true true true/);
+    const line = lineOf(STOCK, 'fetch(');
+    assert.deepEqual(['first', 'second', 'old', 'plain'].map((name) => places(calls[name])[0]), [`lib/stock.ts:${line}`, `lib/stock.ts:${line + 4}`, `lib/stock.ts:${line}`, 'lib/stock.ts']);
+  });
+});
+
 describe('minified code', () => {
   const MENU = 'export const menu = (url) => {\n  return fetch(url);\n};\n';
   const inMenu = `src/menu.ts:${lineOf(MENU, 'fetch(')}`;

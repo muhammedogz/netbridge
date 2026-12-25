@@ -5,19 +5,10 @@
  * in front of the PATH. It works out these files (see go-overlay.ts) and starts
  * the real one with that option.
  */
-import * as fs from 'fs';
 import * as path from 'path';
+import { isProgram } from './front';
 
 const isFront = (folder: string) => /[\\/]dist[\\/]+agents[\\/]+go[\\/]+bin[\\/]*$/.test(folder);
-
-function isProgram(file: string): boolean {
-  try {
-    fs.accessSync(file, fs.constants.X_OK);
-    return fs.statSync(file).isFile();
-  } catch {
-    return false;
-  }
-}
 
 /** The PATH with our `go` in front, if there is one to stand in front of, and the variable that this needs. */
 export function goEnv(dist: string, PATH: string | undefined): NodeJS.ProcessEnv {

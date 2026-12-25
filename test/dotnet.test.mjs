@@ -480,8 +480,16 @@ app.Run();
           if (how !== 'watch') return;
           // Not right away: for a file that was just built this could pass for the same change.
           await sleep(1500);
-          fs.writeFileSync(file, code('edited'));
-          await waitFor(has('/json?edited'), { timeoutMs: 60_000, intervalMs: 300, label: `a call after the change\n${nb.output}` });
+          // On macOS a change can go by unseen, with netbridge or without.
+          let savedAt = 0;
+          const isEdited = async () => {
+            if (Date.now() - savedAt > 15_000) {
+              savedAt = Date.now();
+              fs.writeFileSync(file, code('edited'));
+            }
+            return has('/json?edited')();
+          };
+          await waitFor(isEdited, { timeoutMs: 60_000, intervalMs: 300, label: `a call after the change\n${nb.output}` });
         } catch (err) {
           throw new Error(`${err.message}\n${nb.output}`);
         } finally {

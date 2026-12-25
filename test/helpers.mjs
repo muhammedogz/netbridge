@@ -68,13 +68,19 @@ export async function startOrigin() {
     } else if (route === '/moved') {
       res.writeHead(302, { location: req.url.replace(route, '/json') });
       res.end('it is somewhere else');
+    } else if (route === '/method/moved') {
+      res.writeHead(302, { location: req.url.replace(route, '/method') }).end();
+    } else if (route === '/method') {
+      res.end(req.method);
     } else if (route === '/terse') {
       res.writeHead(200, '', { 'content-type': 'application/json' });
       res.end(JSON.stringify({ route: 'terse' }));
     } else if (route === '/reset') {
       const { socket } = req;
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ route: 'reset' }), () => setTimeout(() => socket.resetAndDestroy(), 20));
+      // On Windows the client loses with the connection what it hasn't read yet.
+      const isLast = /close/i.test(req.headers.connection);
+      res.end(JSON.stringify({ route: 'reset' }), () => isLast || setTimeout(() => socket.resetAndDestroy(), 20));
     } else if (route === '/private') {
       const isKnown = req.headers.authorization !== undefined;
       res.writeHead(isKnown ? 200 : 401, { 'content-type': 'application/json', ...(!isKnown && { 'www-authenticate': 'Basic realm="shop"' }) });
@@ -117,10 +123,18 @@ export async function startOrigin() {
       res.writeHead(404).end();
     }
   });
+  const idle = [];
+  server.on('connection', (socket) => {
+    socket.answered = [];
+    socket.on('timeout', () => idle.push({ answered: socket.answered, read: socket.bytesRead, written: socket.bytesWritten }));
+  });
+  server.on('request', ({ url, socket }, res) => res.on('finish', () => socket.answered.push(url)));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return {
     port: server.address().port,
     url: `http://127.0.0.1:${server.address().port}`,
+    /** The connections that it closed because nothing came anymore, with what it had answered on them. */
+    idle,
     close: () => new Promise((r) => server.close(r)),
   };
 }
@@ -187,8 +201,8 @@ export function end(child) {
 
 /**
  * Run the netbridge CLI. Resolves once the collector printed its UI url.
- * `command` is the argv after `--`; `args` are netbridge options. With `detached`
- * it leads a process group, so that a signal can go to all of it, as Ctrl+C does.
+ * `command` is the argv after `--`; `args` are netbridge options. `detached`
+ * puts it in a process group of its own, for signals to all of that.
  */
 export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = true, cli = CLI, detached = false } = {}) {
   const argv = [cli, '--port', '0', ...args];

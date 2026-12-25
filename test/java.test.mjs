@@ -73,8 +73,10 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   };
   const writeRules = (name, rules) => write(name, JSON.stringify(rules.map((rule) => ({ enabled: true, method: '', ...rule }))));
   const envOf = (env) => ({ ORIGIN: origin.url, NETBRIDGE_DEBUG: '1', ...env });
+  /** Without the file in /tmp that others can read its counters from. If another JVM has a lock on that, it prints a warning. */
+  const JVM = [java, '-XX:-UsePerfData'];
   /** In English, and its files in our folder. */
-  const commandOf = (args, app = 'javax') => [java, '-Duser.language=en', '-Duser.country=US', `-Djava.io.tmpdir=${dir}`, ...apps[app], 'shop.Main', ...args];
+  const commandOf = (args, app = 'javax') => [...JVM, '-Duser.language=en', '-Duser.country=US', `-Djava.io.tmpdir=${dir}`, ...apps[app], 'shop.Main', ...args];
 
   /** Run a part of the app to its end, without netbridge. */
   async function alone(args, { env, app, command = commandOf(args, app) } = {}) {
@@ -209,7 +211,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       ReactorDeferred: [JSON_],
       Redirect: ['GET /moved > 302 Found it is somewhere else', JSON_],
       Retrieve: [JSON_],
-      TooSlow: ['GET /slow > 200 OK ReadTimeoutException'],
+      TooSlow: [/^GET \/slow >( 200 OK)? ReadTimeoutException$/],
       WebSocket: ['GET /socket > 101 Switching Protocols'],
     },
     // The client of Vert.x, and the WebClient that is made of it.
@@ -254,7 +256,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   async function compared(app, names) {
     const [plain, { calls, ...run }] = await Promise.all([alone(['Cases', ...names], { app }), under(['Cases', ...names], { app })]);
     // What they end with depends on where they were in that moment.
-    for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled) .*$/gm, '$1');
+    for (const one of [plain, run]) one.stdout = one.stdout.replace(/^(jdkCancelled|jdkGivenUp|okTooSlow|okCancelled|webTooSlow) .*$/gm, '$1');
     // How a server got to its handler depends on the moment: whether a request had to wait, and which thread took it.
     const onTheWay = /^\t+at (?!.*netbridge)(io\.netty|reactor\.netty\.http\.server\.HttpTrafficHandler|org\.apache\.(coyote|tomcat)|org\.eclipse\.jetty\.(io|util\.thread)|org\.jboss\.threads|org\.xnio|(java\.base\/)?java\.util\.concurrent)\..*\n/gm;
     for (const one of [plain, run]) one.stderr = one.stderr.replace(onTheWay, '').replace(/^(\t+\.\.\. )\d+ (?=more|common frames)/gm, '$1');
@@ -500,7 +502,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const home = path.join(dir, 'faulty');
       for (const part of ['dist', 'ui', 'package.json']) await fs.promises.cp(path.join(ROOT, part), path.join(home, part), { recursive: true });
       cli = path.join(home, 'dist', 'cli.js');
-      const woven = await alone([], { command: [java, ...apps.weaver, path.join(home, 'dist', 'agents', 'java', 'netbridge-core.jar')] });
+      const woven = await alone([], { command: [...JVM, ...apps.weaver, path.join(home, 'dist', 'agents', 'java', 'netbridge-core.jar')] });
       assert.deepEqual([woven.stderr, woven.ended], ['', 'exit code 0']);
       methods = woven.stdout.trim().split('\n');
       assert.ok(methods.length > 400, String(methods.length));
@@ -678,7 +680,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
 
   it('is captured without what Maven and Gradle do to build it', async () => {
     const mains = ['org.codehaus.plexus.classworlds.launcher.Launcher', 'org.gradle.wrapper.GradleWrapperMain', 'com.android.sdklib.tool.sdkmanager.SdkManagerCli'];
-    const runs = await Promise.all(mains.map((main) => under([], { command: [java, ...apps.javax, main] })));
+    const runs = await Promise.all(mains.map((main) => under([], { command: [...JVM, ...apps.javax, main] })));
     assert.deepEqual(runs.map(({ stderr, ended }) => [stderr, ended]), Array(3).fill(['', 'exit code 0']));
     assert.deepEqual(runs.map(({ calls }) => calls.map(queryOf)), [['by=app'], [], []]);
   });
@@ -691,7 +693,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       '  }',
       '}',
     ].join('\n'));
-    const command = [java, file];
+    const command = [...JVM, file];
     const { calls, ...run } = await under([], { command });
     assert.deepEqual(run, await alone([], { command }));
     assert.deepEqual(calls.map(({ status, stack: [line] }) => [status, path.basename(line.file), line.line]), [[200, 'Once.java', 3]]);

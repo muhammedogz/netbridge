@@ -25,6 +25,8 @@ const {
   callSteps,
   codePlace,
   duplicateCounts,
+  hidesAsker,
+  REDACTED,
   madeFrom,
   seenFrom,
   startedAt,
@@ -771,6 +773,31 @@ describe('call trees', () => {
     // Of a long body only the first part is kept.
     const cut = (reqBodySize) => callKey({ method: 'POST', url: 'https://x/', reqBody: 'same', reqBodySize });
     assert.notEqual(cut(5000), cut(5001));
+  });
+
+  it('keys calls by the headers that say who asks, and by no others', () => {
+    const key = (reqHeaders, reqTokens) => callKey({ method: 'GET', url: 'https://x/me', reqHeaders, reqTokens });
+    const plain = key({});
+    assert.equal(plain, 'GET https://x/me');
+    for (const name of ['authorization', 'cookie', 'x-api-key', 'X-Tenant-Id', 'x-tenant', 'x-org-id', 'x-user', 'accept-language']) {
+      assert.notEqual(key({ [name]: 'a' }), key({ [name]: 'b' }), name);
+      assert.notEqual(key({ [name]: 'a' }), plain, name);
+      assert.equal(key({ [name]: 'a', accept: '*/*' }), key({ accept: 'text/html', [name]: 'a' }), name);
+    }
+    for (const name of ['user-agent', 'accept', 'traceparent', 'x-request-id', 'x-client-version', 'content-length', 'host'])
+      assert.equal(key({ [name]: 'a' }), plain, name);
+    assert.equal(key({ 'accept-language': '*' }), plain);
+  });
+
+  it('tells users apart by the claims of a hidden token, and not two tokens of one user', () => {
+    const as = (claims) => callKey({
+      method: 'GET', url: 'https://x/me', reqHeaders: { authorization: REDACTED }, reqTokens: [{ header: 'authorization', scheme: 'Bearer', jose: { alg: 'RS256' }, claims }],
+    });
+    assert.notEqual(as({ sub: 'ada' }), as({ sub: 'bob' }));
+    assert.equal(as({ sub: 'ada', aud: 'x', iat: 1, exp: 9, jti: 'a' }), as({ aud: 'x', sub: 'ada', iat: 2, exp: 10, jti: 'b' }));
+    assert.equal(hidesAsker({ reqHeaders: { authorization: REDACTED } }), true);
+    assert.equal(hidesAsker({ reqHeaders: { authorization: REDACTED }, reqTokens: [{ header: 'authorization', jose: {}, claims: {} }] }), false);
+    assert.equal(hidesAsker({ reqHeaders: { accept: 'x' } }), false);
   });
 });
 

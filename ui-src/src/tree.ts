@@ -17,14 +17,15 @@ export interface Tree {
 }
 
 // The tree is rebuilt on every published frame. Entries are updated in place,
-// so a key is reused while the method, url and body it was made from stand.
-const keys = new WeakMap<CapturedRequest, { method: string; url: string; body?: string; size?: number; key: string }>();
+// so a key is reused while what it was made from stands.
+const keys = new WeakMap<CapturedRequest, { of: unknown[]; key: string }>();
 
 function cachedKey(r: CapturedRequest): string {
   const hit = keys.get(r);
-  if (hit && hit.body === r.reqBody && hit.size === r.reqBodySize && hit.url === r.url && hit.method === r.method) return hit.key;
+  const of = [r.method, r.url, r.reqBody, r.reqBodySize, r.reqHeaders, r.reqTokens];
+  if (hit?.of.every((v, i) => v === of[i])) return hit.key;
   const key = callKey(r);
-  keys.set(r, { method: r.method, url: r.url, body: r.reqBody, size: r.reqBodySize, key });
+  keys.set(r, { of, key });
   return key;
 }
 

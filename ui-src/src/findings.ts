@@ -3,7 +3,7 @@
  * for each other, and which went out more than once. The list has the short
  * form, the detail pane explains it.
  */
-import { startedAt, statusName, statusOf, stepOfEach } from '../../src/protocol';
+import { hidesAsker, startedAt, statusName, statusOf, stepOfEach } from '../../src/protocol';
 import { isFailed } from './filter';
 import { callName, counted, times } from './names';
 import { type Tree, placesOfAll } from './tree';
@@ -88,13 +88,32 @@ function sequenceText(calls: readonly CapturedRequest[], now: number): string {
   );
 }
 
+/** Whether a call only reads, as far as that can be told: a gRPC call or a plain POST may do either. */
+export function onlyReads(r: CapturedRequest): boolean {
+  if (['GET', 'HEAD'].includes(r.method.toUpperCase())) return true;
+  // One sent by its hash counts as a query in `gql` even if it is a mutation: its text isn't there.
+  return !!r.gql?.length && r.gql.every((op) => op.startsWith('query ')) && !r.reqBody?.includes('"persistedQuery"');
+}
+
 function repeatedText(calls: readonly CapturedRequest[], tree: Tree): string {
   const groups = repeatedIn(calls, tree).map((same) => {
     const places = placesOfAll(same, tree).map((place) => `\`${place}\``);
     const from = places.length === 0 ? '' : ` from ${places.length === 1 ? 'one line, ' : ''}${places.join(' and ')}`;
     return `\`${callName(same[0])}\` ${times(same.length)}${from}`;
   });
-  return `Same method, url and body: ${andMore(groups, '; ')}. One call could do, with its answer shared.`;
+  const reads = calls.filter(onlyReads);
+  // With both kinds, each sentence says which one it is about.
+  const mixed = reads.length > 0 && reads.length < calls.length;
+  return [
+    `Same method, url and body: ${andMore(groups, '; ')}.`,
+    reads.length > 0 &&
+      `${mixed ? 'For those that only read, one' : 'One'} call could do, with its answer shared, unless the code needs a fresh answer each time.`,
+    reads.length < calls.length &&
+      `${mixed ? 'The others' : 'These calls'} may change something each time, so sending them again can be meant. If it isn't, look for a retry, or code that runs twice.`,
+    calls.some(hidesAsker) && 'Header values that are hidden here could differ.',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 function failureText(c: CapturedRequest): string {

@@ -1,6 +1,6 @@
 /** A request with the calls it made, as text to paste: into an issue, or for an agent. */
 import { codePlace, readableBody, startedAt } from '../../src/protocol';
-import { type Finding, callsOf, explain, failedAlone, failedCalls, findings } from './findings';
+import { type Finding, callsOf, explain, failedAlone, failedCalls, findings, onlyReads } from './findings';
 import { isFailed } from './filter';
 import { fullStatus, messageOf } from './lib';
 import { counted } from './names';
@@ -50,10 +50,18 @@ const TASKS: Record<Finding['kind'] | 'whole', string> = {
   sequence:
     'Read the code at these lines and find out which of these calls need the answer of an earlier one. ' +
     'Show me the change that starts the others earlier, and say which waits have to stay.',
-  repeated: 'Read the code at these lines and tell me why the same call goes out more than once. Show me how to make it once and share the answer.',
+  repeated:
+    'Read the code at these lines and tell me why the same call goes out more than once, and whether that is on purpose. ' +
+    "If it isn't, show me how to make it once and share the answer.",
   failed: 'Find the most likely cause of each failure, say whose side it is on, and show me what to change or to check next.',
   whole: 'Explain what this request does. If it failed, find the cause; if it is slow, say what the time went into and what to change.',
 };
+
+/** For calls that may write: an agent that merges two of them could lose one that was meant. */
+const REPEATED_WRITES =
+  'Read the code at these lines and tell me why the same call goes out more than once, and whether that is on purpose. ' +
+  'Calls that may change something can be meant to go out each time: explain those, and propose no change that drops one. ' +
+  "For calls that only read, if it isn't on purpose, show me how to make them once and share the answer.";
 
 /** The same with a task for an agent: about one finding, or the request as a whole. */
 export function formatForAgent(request: CapturedRequest, tree: Tree, finding?: Finding): string {
@@ -62,7 +70,7 @@ export function formatForAgent(request: CapturedRequest, tree: Tree, finding?: F
       '(a network inspector for server-side code). "from" is the line of my code that made the call.',
     formatWithCalls(request, tree),
     finding && explain(finding, tree),
-    TASKS[finding?.kind ?? 'whole'],
+    finding?.kind === 'repeated' && !finding.calls.every(onlyReads) ? REPEATED_WRITES : TASKS[finding?.kind ?? 'whole'],
   ]
     .filter(Boolean)
     .join('\n\n');

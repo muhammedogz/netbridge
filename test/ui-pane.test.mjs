@@ -118,6 +118,17 @@ describe('copying a request with its calls', () => {
     assert.match(text, /2 waits in a row: 130 \+ 110 ms/);
     assert.match(text, /need the answer of an earlier one/);
   });
+
+  it('asks an agent to drop no write that goes out twice', () => {
+    const task = (over) => {
+      const twice = ['x', 'y'].map((id) => call({ id, parentId: 'page', ts: 1130, ...over }));
+      const tree = buildTree([page(), ...twice]);
+      return formatForAgent(page(), tree, findings(page(), tree).find((f) => f.kind === 'repeated')).split('\n\n').at(-1);
+    };
+    assert.match(task({}), /propose no change that drops one/);
+    assert.doesNotMatch(task({ method: 'GET', reqBody: undefined }), /drops one/);
+    assert.match(task({ method: 'GET', reqBody: undefined }), /whether that is on purpose/);
+  });
 });
 
 describe('the pane', () => {

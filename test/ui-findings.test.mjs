@@ -65,6 +65,26 @@ describe('findings', () => {
     assert.match(long(pairs)[0], /`a` twice; `b` 3 times\./);
   });
 
+  it('advises to make a call once only where it reads, and says what it could not see', () => {
+    const twice = (over) => long([call('orders', 0, 9, over), call('orders', 0, 9, over)])[0];
+    const once = /call could do/;
+    assert.match(twice({}), /One call could do, with its answer shared, unless the code needs a fresh answer each time\.$/);
+    assert.match(twice({ method: 'POST', gql: ['query Orders'] }), once);
+    for (const over of [{ method: 'POST' }, { method: 'PUT' }, { method: 'PATCH' }, { method: 'DELETE' }, { method: 'POST', source: 'grpc' }, { method: 'POST', gql: ['query A', 'mutation B'] }, { method: 'POST', gql: ['query A'], reqBody: '{"operationName":"A","extensions":{"persistedQuery":{}}}' }]) {
+      assert.doesNotMatch(twice(over), once);
+      assert.match(twice(over), /These calls may change something each time/);
+    }
+    const mixed = long([call('me', 0, 9), call('me', 0, 9), call('a', 0, 9, { method: 'POST' }), call('a', 0, 9, { method: 'POST' })])[0];
+    assert.match(mixed, /For those that only read, one call could do.*The others may change something/);
+    assert.match(twice({ reqHeaders: { authorization: '«redacted»' } }), /Header values that are hidden here could differ\.$/);
+  });
+
+  it('does not take calls for another tenant or user for the same', () => {
+    const tenant = (id) => ({ reqHeaders: { 'x-tenant-id': id } });
+    assert.deepEqual(short([call('me', 0, 9, tenant('a')), call('me', 0, 9, tenant('b'))]), []);
+    assert.deepEqual(short([call('me', 0, 9, tenant('a')), call('me', 0, 9, tenant('a'))]), ['me called twice']);
+  });
+
   it('counts a pending call up to now', () => {
     const calls = [call('a', 0, 100), call('b', 100, 0, { state: 'pending', ts: 100, durationMs: undefined, status: undefined })];
     assert.match(long(calls, 350)[0], /^2 waits in a row so far: 100 \+ 250 ms/);

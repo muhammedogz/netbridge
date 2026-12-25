@@ -1,0 +1,102 @@
+/**
+ * What each tab of the list has: which entries, what the filter leaves of
+ * them, what counts as failed, their order, and how many are new.
+ */
+import { startedAt } from '../../src/protocol';
+import { type FilterTerm, type Picks, activePicks, durationBounds, isFailed, matchesFilter, matchesStructured } from './filter';
+import type { Tab } from './nav';
+import type { Row, Tree } from './tree';
+import type { CapturedRequest } from './types';
+
+export const isInbound = (r: CapturedRequest) => r.source === 'inbound';
+
+/** What a tab lists. Grouped, Calls has each request above its calls. */
+export function listedIn(tab: Tab, requests: readonly CapturedRequest[], grouped: boolean): readonly CapturedRequest[] {
+  if (tab === 'requests') return requests.filter(isInbound);
+  return grouped ? requests : requests.filter((r) => !isInbound(r));
+}
+
+/** The calls a request made. In no order, unlike callsOf() in findings.ts: this one runs for every request on every change. */
+const madeBy = (r: CapturedRequest, tree: Tree) => tree.children.get(r.id) ?? [];
+
+/**
+ * What the filter leaves. In Requests a call that matches is enough to show
+ * its request. A term that hides things (`-path:/health`) looks at the
+ * request itself, or its calls would bring it back.
+ */
+export function matchingIn(
+  tab: Tab,
+  listed: readonly CapturedRequest[],
+  tree: Tree,
+  terms: readonly FilterTerm[],
+  picks: Picks
+): readonly CapturedRequest[] {
+  const picked = activePicks(picks).length > 0;
+  if (!picked && terms.length === 0) return listed;
+  const structured = { ...picks, ...durationBounds(picks) };
+  const matches = (r: CapturedRequest) => (!picked || matchesStructured(r, structured)) && matchesFilter(r, terms);
+  if (tab === 'calls') return listed.filter(matches);
+  const hiding = terms.filter((t) => t.negate);
+  return listed.filter((r) => matches(r) || (matchesFilter(r, hiding) && madeBy(r, tree).some(matches)));
+}
+
+/** Whether an entry counts as failed in a tab: a request does with a call that failed, too. */
+export function failedIn(tab: Tab, tree: Tree): (r: CapturedRequest) => boolean {
+  return tab === 'calls' ? isFailed : (r) => isFailed(r) || madeBy(r, tree).some(isFailed);
+}
+
+/** The entries to export for the rows that are shown: requests come with their calls. */
+export function exported(tab: Tab, shown: readonly CapturedRequest[], requests: readonly CapturedRequest[]): readonly CapturedRequest[] {
+  if (tab === 'calls') return shown;
+  const ids = new Set(shown.map((r) => r.id));
+  return requests.filter((r) => ids.has(r.id) || (r.parentId && ids.has(r.parentId)));
+}
+
+/** Ids by how long each one took, the slowest first. One that still waits counts with the time so far. */
+export function slowestFirst(entries: readonly CapturedRequest[], now: number): Map<string, number> {
+  const took = (r: CapturedRequest) => r.durationMs ?? (r.state === 'pending' ? now - startedAt(r) : 0);
+  const sorted = [...entries].sort((a, b) => took(b) - took(a));
+  return new Map(sorted.map((r, i) => [r.id, i]));
+}
+
+/**
+ * Rows in the order of `ranks`, a request with its calls under it. The ranks
+ * stand from when the list was sorted, so that nothing moves when a call
+ * finishes; what came later is at the end.
+ */
+export function ranked(rows: readonly Row[], ranks: ReadonlyMap<string, number>): Row[] {
+  const blocks: Row[][] = [];
+  for (const row of rows) {
+    if (row.depth === 0) blocks.push([row]);
+    else blocks[blocks.length - 1]?.push(row);
+  }
+  const rank = ([row]: Row[]) => ranks.get(row.r.id) ?? ranks.size;
+  return blocks.sort((a, b) => rank(a) - rank(b)).flat();
+}
+
+export interface Unseen {
+  count: number;
+  failed: number;
+  /** Rows up to this `seq` are no news any more. */
+  mark: number;
+}
+
+/**
+ * The rows that came in below the ones in view. `inView` is how many rows
+ * end above the lower edge, and `mark` what this returned the last time.
+ * `latest` is the newest `seq` of all: numbers start over with a new session.
+ */
+export function unseen(
+  rows: readonly Row[],
+  inView: number,
+  mark: number,
+  latest: number,
+  failed: (r: CapturedRequest) => boolean
+): Unseen {
+  const known = latest < mark ? 0 : mark;
+  const news = rows.slice(inView).filter(({ r, context }) => r.seq > known && !context);
+  // Not the newest of all: with a filter such as "failed", a call gets its row when it ends.
+  if (news.length === 0) return { count: 0, failed: 0, mark: rows.reduce((max, { r }) => Math.max(max, r.seq), known) };
+  const first = news.reduce((min, { r }) => Math.min(min, r.seq), Number.POSITIVE_INFINITY);
+  return { count: news.length, failed: news.filter(({ r }) => failed(r)).length, mark: first - 1 };
+}

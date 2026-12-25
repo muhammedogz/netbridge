@@ -1,0 +1,106 @@
+/**
+ * Which entry is open, and where the keys and links lead from there. Each
+ * tab remembers its own selection. In Requests a call can be open inside the
+ * request that made it: the request stays selected, and Esc goes back to it.
+ */
+import { callsOf } from './findings';
+import type { Tree } from './tree';
+import type { CapturedRequest } from './types';
+
+export type Tab = 'calls' | 'requests';
+
+export interface Nav {
+  tab: Tab;
+  selected: Readonly<Record<Tab, string | null>>;
+  /** A call that is open inside the selected request, in Requests. */
+  inner: string | null;
+  /** An id to open once its entry is there: from the address, or of a replay that was just sent. */
+  wanted: string | null;
+}
+
+export const START: Nav = { tab: 'calls', selected: { calls: null, requests: null }, inner: null, wanted: null };
+
+/** The id of the entry the pane shows. */
+export function openId(nav: Nav): string | null {
+  return (nav.tab === 'requests' && nav.inner) || nav.selected[nav.tab];
+}
+
+/** Opens an entry in its tab: a call in Calls, an inbound request in Requests. */
+export function goTo(nav: Nav, r: CapturedRequest): Nav {
+  const tab = r.source === 'inbound' ? 'requests' : 'calls';
+  return { tab, selected: { ...nav.selected, [tab]: r.id }, inner: tab === 'requests' ? null : nav.inner, wanted: null };
+}
+
+/**
+ * What of it holds for the entries there are now. The oldest leave a full
+ * buffer, and what was open goes with them. Without grouping, Calls has no
+ * row for a request that was opened there, so that one is in Requests.
+ */
+export function settled(nav: Nav, byId: ReadonlyMap<string, CapturedRequest>, grouped: boolean, hasRequests: boolean): Nav {
+  const wanted = nav.wanted === null ? undefined : byId.get(nav.wanted);
+  if (wanted) nav = goTo(nav, wanted);
+  const held = (id: string | null) => (id !== null && byId.has(id) ? id : null);
+  let { tab } = nav;
+  let calls = held(nav.selected.calls);
+  let requests = held(nav.selected.requests);
+  let inner = requests && held(nav.inner);
+  if (!grouped && calls && byId.get(calls)?.source === 'inbound') {
+    if (tab === 'calls') [tab, requests, inner] = ['requests', calls, null];
+    calls = null;
+  }
+  return { tab: hasRequests ? tab : 'calls', selected: { calls, requests }, inner, wanted: nav.wanted };
+}
+
+const select = (nav: Nav, id: string | null): Nav => ({
+  ...nav,
+  selected: { ...nav.selected, [nav.tab]: id },
+  inner: nav.tab === 'requests' ? null : nav.inner,
+  wanted: null,
+});
+
+/** A click on a row. The one that is open closes; from a call inside it, a request comes back first. */
+export function click(nav: Nav, id: string): Nav {
+  return select(nav, openId(nav) === id ? null : id);
+}
+
+/** A call of the open request, from its waterfall. In Requests the request stays selected. */
+export function openCall(nav: Nav, id: string): Nav {
+  return nav.tab === 'requests' ? { ...nav, inner: id, wanted: null } : select(nav, id);
+}
+
+export function switchTo(nav: Nav, tab: Tab): Nav {
+  return { ...nav, tab, wanted: null };
+}
+
+/** Esc, and the close button: from a call inside a request to the request, or else to the list. */
+export function back(nav: Nav): Nav {
+  return nav.tab === 'requests' && nav.inner ? { ...nav, inner: null, wanted: null } : select(nav, null);
+}
+
+/** What ↑ ↓ walk: the rows of the list, or the calls of the request that the open call is inside of. */
+export function walked(
+  nav: Nav,
+  rows: readonly CapturedRequest[],
+  tree: Tree,
+  byId: ReadonlyMap<string, CapturedRequest>
+): readonly CapturedRequest[] {
+  const request = nav.tab === 'requests' && nav.inner && nav.selected.requests ? byId.get(nav.selected.requests) : undefined;
+  return request ? callsOf(request, tree) : rows;
+}
+
+/** `step` rows further. With nothing open it starts at the first row, or going up at the last one. */
+export function walk(nav: Nav, among: readonly CapturedRequest[], step: 1 | -1): Nav {
+  if (among.length === 0) return nav;
+  const at = among.findIndex((r) => r.id === openId(nav));
+  const to = at < 0 ? (step > 0 ? 0 : among.length - 1) : Math.min(among.length - 1, Math.max(0, at + step));
+  return moved(nav, among[to].id);
+}
+
+/** The next one that failed, if there is one. */
+export function toNextFailed(nav: Nav, among: readonly CapturedRequest[], failed: (r: CapturedRequest) => boolean): Nav {
+  const at = among.findIndex((r) => r.id === openId(nav));
+  const next = among.find((r, i) => i > at && failed(r));
+  return next ? moved(nav, next.id) : nav;
+}
+
+const moved = (nav: Nav, id: string): Nav => (nav.tab === 'requests' && nav.inner ? openCall(nav, id) : select(nav, id));

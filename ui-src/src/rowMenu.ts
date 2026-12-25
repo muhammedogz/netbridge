@@ -1,0 +1,44 @@
+/** What the menu of a row offers, which depends on what the entry is. */
+import { findMock } from '../../src/protocol';
+import type { MockRule } from '../../src/protocol';
+import { isGrpcCall } from './lib';
+import type { CapturedRequest } from './types';
+
+export type RowAction = 'copy' | 'agent' | 'resend' | 'edit' | 'mock500' | 'mock' | 'unmock' | 'hide' | 'only' | 'download';
+
+export interface RowItem {
+  action: RowAction;
+  label: string;
+}
+
+/** The rule that answers the next call like this one, if it is one that rules apply to. */
+export function mockOf(r: CapturedRequest, rules: readonly MockRule[]): MockRule | undefined {
+  return canMock(r) ? findMock(rules, r.method, r.url) : undefined;
+}
+
+const canMock = (r: CapturedRequest) => !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
+
+/** The items in groups. `grouped`: a request stands above its calls, and those would keep it in the list. */
+export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped = false): RowItem[][] {
+  const inbound = r.source === 'inbound';
+  const groups: (RowItem | false)[][] = [
+    [
+      { action: 'copy', label: inbound ? 'Copy with its calls' : isGrpcCall(r) ? 'Copy as grpcurl' : 'Copy as cURL' },
+      { action: 'agent', label: 'Copy for an agent' },
+    ],
+    [
+      !inbound && r.source !== 'grpc' && { action: 'resend', label: 'Resend' },
+      !inbound && r.source !== 'grpc' && { action: 'edit', label: 'Edit and resend…' },
+    ],
+    [
+      canMock(r) && (mockOf(r, rules) ? { action: 'unmock', label: 'Turn its mock off' } : { action: 'mock500', label: 'Mock as 500' }),
+      canMock(r) && { action: 'mock', label: 'Mock with a response…' },
+    ],
+    [
+      !(inbound && grouped) && { action: 'hide', label: inbound ? 'Hide requests like this' : 'Hide calls like this' },
+      !inbound && { action: 'only', label: 'Only this host' },
+    ],
+    [{ action: 'download', label: 'Download' }],
+  ];
+  return groups.map((group) => group.filter((item) => item !== false)).filter((group) => group.length > 0);
+}

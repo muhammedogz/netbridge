@@ -31,6 +31,14 @@ const FRAME_ANCESTORS = [
   'vscode-file:',
 ].join(' ');
 
+/**
+ * What the pages may load and talk to: the collector, and nobody else. They show
+ * what strangers have sent. If one of these ever got tags of its own into a page,
+ * no script in there would run, and no image or form would reach anybody. What
+ * may be in `data:` is the image that a body has.
+ */
+const CONTENT = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+
 /** Serve a file from the UI build; false when there is no such file. */
 export function serveStatic(urlPath: string, res: http.ServerResponse): boolean {
   const clean = urlPath.split('?')[0];
@@ -47,10 +55,11 @@ export function serveStatic(urlPath: string, res: http.ServerResponse): boolean 
   }
   const ext = path.extname(file).toLowerCase();
   // Asked by the file's type: some disks have it under /Index.HTML, too.
-  const guarded = ext === '.html' && path.basename(file).toLowerCase() !== 'overlay.html';
+  const isPage = ext === '.html';
+  const isFramedByAll = path.basename(file).toLowerCase() === 'overlay.html';
   res.writeHead(200, {
     'content-type': MIME[ext] || 'application/octet-stream',
-    ...(guarded ? { 'content-security-policy': `frame-ancestors ${FRAME_ANCESTORS}` } : {}),
+    ...(isPage ? { 'content-security-policy': isFramedByAll ? CONTENT : `${CONTENT}; frame-ancestors ${FRAME_ANCESTORS}` } : {}),
   });
   res.end(content);
   return true;

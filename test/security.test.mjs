@@ -136,6 +136,17 @@ describe('what a browser does with an answer', () => {
       assert.deepEqual([cache, policy, type], ['no-store', 'same-origin', 'nosniff'], urlPath);
     }
   });
+
+  it('runs no script in the UI that is written into the page', async () => {
+    for (const urlPath of ['/', '/overlay.html']) {
+      const { headers, body } = await raw('GET', urlPath);
+      const [policy] = headers['content-security-policy'].split('; frame-ancestors ');
+      assert.equal(policy, "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'");
+      // So there must be none of ours.
+      assert.doesNotMatch(body, /<script>|<style|\son\w+=|\sstyle=/);
+      for (const [, file] of body.matchAll(/(?:src|href)="([^"]+)"/g)) assert.equal((await raw('GET', file)).status, 200, file);
+    }
+  });
 });
 
 describe('/api/clear', () => {

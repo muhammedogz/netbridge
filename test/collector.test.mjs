@@ -270,10 +270,10 @@ describe('collector', () => {
 
   it('lets local pages and tools frame the UI, and nobody else', async () => {
     const policy = (await fetch(`${api}/`)).headers.get('content-security-policy');
-    assert.match(policy, /^frame-ancestors 'self' http:\/\/localhost:\* /);
+    assert.match(policy, /; frame-ancestors 'self' http:\/\/localhost:\* /);
     assert.doesNotMatch(policy, /https?:\/\/\*|\s\*/);
     // The overlay sits in the app's own pages, whatever their host is.
-    assert.equal((await fetch(`${api}/overlay.html`)).headers.get('content-security-policy'), null);
+    assert.doesNotMatch((await fetch(`${api}/overlay.html`)).headers.get('content-security-policy'), /frame-ancestors/);
   });
 
   describe('resend', () => {

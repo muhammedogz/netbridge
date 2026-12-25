@@ -19,10 +19,12 @@ final class Unseen extends Hook {
 
     /** What each of them goes through for a call. What is not in one of the versions is no trouble. */
     static void addTo(Weaver weaver) {
-        String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client";
+        String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client", micronaut = "the client of Micronaut";
         add(weaver, "Reactor Netty (WebClient)", "reactor/netty/http/client/HttpClientConnect$MonoHttpConnect", "subscribe");
         add(weaver, "the client of Vert.x", "io/vertx/core/http/impl/HttpClientImpl", "request");
-        add(weaver, "the client of Micronaut", "io/micronaut/http/client/netty/DefaultHttpClient", "sendRequestWithRedirects", "exchange");
+        // Up to 4.4 it has the first two, then the last one, which 5 has in the second class.
+        add(weaver, micronaut, "io/micronaut/http/client/netty/DefaultHttpClient", "sendRequestThroughChannel", "streamRequestThroughChannel", "sendRawRequest");
+        add(weaver, micronaut, "io/micronaut/http/client/netty/NettyHttpClient", "sendRawRequest");
         add(weaver, "the CIO engine of Ktor", "io/ktor/client/engine/cio/CIOEngine", "execute");
         add(weaver, "AsyncHttpClient", "org/asynchttpclient/DefaultAsyncHttpClient", "execute");
         add(weaver, "Armeria", "com/linecorp/armeria/client/HttpClientDelegate", "execute");

@@ -120,6 +120,15 @@ function path_once(mixed $path, string $folder): mixed
     return Source::path($path, $folder, true);
 }
 
+/** Stands before a `new SoapClient(...)`, and says nothing if that is a class of the app's. */
+function soap(string $class): mixed
+{
+    if (\strcasecmp($class, 'SoapClient') === 0) {
+        Agent::quiet(static fn () => Unseen::tell('SoapClient'));
+    }
+    return null;
+}
+
 function curl_multi_info_read(mixed $result): mixed
 {
     if (\is_array($result) && \class_exists(Curl::class, false)) {

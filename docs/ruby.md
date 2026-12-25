@@ -20,6 +20,7 @@ A few things don't work, or work differently:
 - foreman gives your app the variables of a `.env` file. If `RUBYOPT` is one of them, set it on the command instead: `RUBYOPT=-W0 netbridge foreman start`.
 - If your app has Spring, it runs `bin/rails runner`, `bin/rake` and the like in a process that may have been there before netbridge. Then the list stays empty. Set `DISABLE_SPRING=1` for these.
 - `ruby --disable=rubyopt` keeps netbridge out. JRuby and TruffleRuby run without it.
+- Calls through Patron, em-http-request and net-http2 don't show up. netbridge names such a client above the list once your app makes a call with it.
 - Mock rules don't apply to requests that Curb has limits for, like `allowed_hosts` or its safe mode.
 - Calls that a Sidekiq job makes stand on their own, without the request that asked for it. Under Falcon that also goes for those of an `Async` block, up to Ruby 3.1.
 - `--overlay` doesn't add its bubble to the pages of a Ruby server.

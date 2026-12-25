@@ -27,10 +27,15 @@ public static class Agent
 
     private static void Loaded(object? sender, AssemblyLoadEventArgs loaded)
     {
-        if (loaded.LoadedAssembly.GetName().Name != "System.Net.Http") return;
-        AppDomain.CurrentDomain.AssemblyLoad -= Loaded;
-        Quiet.Run(Lines.Watch);
+        var name = loaded.LoadedAssembly.GetName().Name;
+        if (name == "System.Net.Http") Quiet.Run(Lines.Watch);
+        // They aren't built on HttpClient's own handler, so nobody tells of their calls. .NET loads them once the app has use for them.
+        if (name is "System.Net.Http.WinHttpHandler" or "Grpc.Core") Quiet.Run(() => Unseen(name));
     }
+
+    /// <summary>.NET is in the middle of loading something, which mustn't wait for the collector.</summary>
+    private static void Unseen(string client) =>
+        new Thread(() => Quiet.Run(() => Link.Send(new Message().Add("kind", "unseen").Add("client", client)))) { IsBackground = true, Name = "netbridge" }.UnsafeStart();
 
     /// <summary>The names of the events that are of use, and who gets them.</summary>
     private static (Action<string, object> Tell, string[] Events)? UseOf(string listener) => listener switch

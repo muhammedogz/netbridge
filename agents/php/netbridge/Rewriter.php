@@ -59,7 +59,7 @@ final class Rewriter
 
     public static function code(string $code): ?string
     {
-        self::$pattern ??= '/\b(?:include|require)(?:_once)?\b\s*+(?:[($\'"\\\\]|<<<|\w+\s*+(?:\(|::|\.|\\\\|;))|\b(?:' . \implode('|', \array_merge(self::CALLS, self::RESULTS, ['proc_open'])) . ')\s*+\(/i';
+        self::$pattern ??= '/\b(?:include|require)(?:_once)?\b\s*+(?:[($\'"\\\\]|<<<|\w+\s*+(?:\(|::|\.|\\\\|;))|\b(?:' . \implode('|', \array_merge(self::CALLS, self::RESULTS, ['proc_open', 'new\s++\\\\?SoapClient'])) . ')\s*+\(/i';
         $length = \strlen($code);
         if ($length > self::MAX_SIZE || \preg_match(self::$pattern, $code) !== 1 || \stripos($code, '__halt_compiler') !== false || $length * 40 > Agent::room()) {
             return null;
@@ -96,6 +96,13 @@ final class Rewriter
                 }
                 self::add($added, $token->pos + \strlen($token->text), ' \_NetBridge\\' . self::INCLUDES[$token->id] . '(');
                 self::add($added, $tokens[$last]->pos + \strlen($tokens[$last]->text), ', __DIR__)', true);
+            } elseif ($token->id === \T_NEW && \strcasecmp(\ltrim($tokens[$i + 1]->text ?? '', '\\'), 'SoapClient') === 0 && ($tokens[$i + 2]->text ?? '') === '(' && self::takesCalls($tokens, $i)) {
+                $last = self::endOfBrackets($tokens, $i + 2);
+                if ($last === null) {
+                    return null;
+                }
+                self::add($added, $token->pos, '(\_NetBridge\soap(' . $tokens[$i + 1]->text . '::class) ?? ');
+                self::add($added, $tokens[$last]->pos + 1, ')', true);
             } elseif ($token->id === \T_CONSTANT_ENCAPSED_STRING && \preg_match('/^.\\\\{0,2}curl_(?:init|setopt|setopt_array|copy_handle|reset).$/i', $token->text)) {
                 // To ask whether there is such a function calls nothing.
                 $asks = \in_array(\strtolower(\ltrim($tokens[$i - 2]->text ?? '', '\\')), ['function_exists', 'is_callable', 'extension_loaded'], true);
@@ -239,6 +246,29 @@ final class Rewriter
     {
         $before = $tokens[$i - 1] ?? null;
         return $before === null || !($before->is(self::NOT_CALLS) || ($before->text === '&' && ($tokens[$i - 2]->id ?? 0) === \T_FUNCTION));
+    }
+
+    /**
+     * Whether that `new` is in a `return`, or in an assignment that is a statement
+     * of its own. In a default, or in a `static $a = new B()`, there can't be a call.
+     */
+    private static function takesCalls(array $tokens, int $new): bool
+    {
+        $i = $new - 1;
+        if (\in_array($tokens[$i]->text ?? '', ['=', '??='], true)) {
+            $i--;
+            if (($tokens[$i - 1] ?? null)?->is([\T_OBJECT_OPERATOR, \T_DOUBLE_COLON])) {
+                $i -= 2; // `$this->client`, `self::$client`
+            }
+            if (!($tokens[$i] ?? null)?->is([\T_VARIABLE, \T_STRING, \T_STATIC])) {
+                return false;
+            }
+            $i--;
+            if (\in_array($tokens[$i]->text ?? ';', [';', '{', '}'], true)) {
+                return true;
+            }
+        }
+        return ($tokens[$i] ?? null)?->id === \T_RETURN;
     }
 
     /** Where the bracket is closed that opens there. */

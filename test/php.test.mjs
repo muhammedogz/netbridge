@@ -107,14 +107,15 @@ describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency
     return { stdout: same(run.stdout), stderr: same(run.stderr), ended: signal ?? `exit code ${code}` };
   }
 
-  /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, cwd = dir, options = [], command = [php.command, ...args] } = {}) {
+  /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(args, { env, cwd = dir, options = [], command = [php.command, ...args], look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(printed.stderr), { timeoutMs: 60_000, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
     } finally {
@@ -519,6 +520,40 @@ $ch = curl_init(getenv('ORIGIN') . '/json?curl'); curl_exec($ch);`);
     assert.deepEqual(calls.map(queryOf), ['global', 'safe', 'curl']);
   });
 
+  it('is told of a client whose calls are not in the list, once it uses that', async () => {
+    const classes = {
+      'Amp\\Http\\Client\\Request': 'amphp/http-client/src/Request.php', 'Amp\\Http\\Client\\Response': 'amphp/http-client/src/Response.php',
+      'React\\Http\\Io\\ClientRequestStream': 'react/http/src/Io/ClientRequestStream.php', 'Grpc\\AbstractCall': 'grpc/grpc/src/lib/AbstractCall.php', 'Other\\Request': 'other/src/Request.php',
+    };
+    for (const [name, file] of Object.entries(classes)) write(`unseen/vendor/${file}`, `<?php namespace ${name.replace(/\\\w+$/, '')}; class ${/\w+$/.exec(name)} { public string $line = __FILE__ . __LINE__; }`);
+    const start = `<?php
+namespace App;
+use SoapClient;
+spl_autoload_register(static function ($name) { if ($file = [${Object.entries(classes).map(([name, file]) => `'${name}' => '${file}'`)}][$name] ?? null) require __DIR__ . "/vendor/$file"; });
+if (!class_exists('SoapClient')) require 'soap.php';
+class Shop {
+  public static $one; private $two;
+  function open() { self::$one = new SoapClient(null, ['location' => 'http://127.0.0.1:9', 'uri' => 'a']); $this->two ??= new \\SoapClient(null, ['location' => 'http://127.0.0.1:9', 'uri' => trim(')')]); return new SoapClient(null, ['location' => 'x', 'uri' => 'y']); }
+  function fail() { try { return new SoapClient(...[]); } catch (\\Throwable $error) { return get_class($error) . $error->getLine(); } }
+}
+`;
+    write('unseen/soap.php', '<?php class SoapClient { function __construct(public $wsdl, public $options) {} }');
+    const uses = write('unseen/uses.php', `${start}foreach (['React\\Http\\Io\\ClientRequestStream', 'Amp\\Http\\Client\\Request', 'Grpc\\AbstractCall'] as $name) echo (new $name())->line, "\\n";
+echo get_class((new Shop())->open()), get_class(Shop::$one), (new Shop())->fail(), "\\n";`);
+    const usesNone = write('unseen/none.php', `${start}echo (new \\Other\\Request())->line, (new \\Amp\\Http\\Client\\Response())->line, \\Amp\\Http\\Client\\Request::class; include 'own.php';`);
+    // PHP lets nobody make a call in most of these places.
+    write('unseen/own.php', `<?php namespace Own;
+class SoapClient { public $of = 'own'; }
+$client = new SoapClient(); echo $client->of;
+${php?.version >= 80100 ? "const CLIENT = new \\SoapClient(null, ['location' => 'x', 'uri' => 'y']); function f($a = new \\SoapClient(null, ['location' => 'x', 'uri' => 'y'])) { static $b = new \\SoapClient(null, ['location' => 'x', 'uri' => 'y']); return $a; }" : ''}`);
+    const cwd = path.join(dir, 'unseen');
+    for (const [file, clients] of [[uses, ["ReactPHP's client", "Amp's client", 'grpc/grpc', 'SoapClient']], [usesNone, []]]) {
+      const [plain, { calls, ...run }] = await Promise.all([alone([file], { cwd }), under([file], { cwd, look: async (nb) => assert.deepEqual(await nb.unseen(), clients) })]);
+      assert.deepEqual([run, calls], [plain, []]);
+      assert.equal(plain.ended, 'exit code 0', plain.stdout);
+    }
+  });
+
   it('has the errors of its own calls, and finds nothing of ours in its lists', async () => {
     const file = write('traces.php', `<?php
 $url = getenv('ORIGIN') . '/json';
@@ -869,7 +904,7 @@ fgets(STDIN);
     it('is not harmed by an error in netbridge, wherever that is', async () => {
       // These only hand something on, and all the others are called through them. PHP or the app calls
       // them, so nothing could catch what the first line of one throws: that is where the fault goes.
-      const simple = /^(mark|done|path|path_once|quiet|args|same|isUrl|before__|__construct|__destruct|stream_\w+|url_stat|setting|load|trouble|curl_\w+|file\w*|f\w+|readfile|copy|get_\w+|proc_\w+|atEnd|ask|take|uncover|stat|_netbridge_\w+)$/;
+      const simple = /^(mark|done|path|path_once|quiet|args|same|isUrl|before__|__construct|__destruct|stream_\w+|url_stat|setting|load|trouble|curl_\w+|file\w*|f\w+|readfile|copy|get_\w+|proc_\w+|soap|atEnd|ask|take|uncover|stat|_netbridge_\w+)$/;
       const agent = path.join(asGiven, 'faulty');
       const names = [];
       for (const name of fs.readdirSync(AGENT, { recursive: true }).map(String)) {

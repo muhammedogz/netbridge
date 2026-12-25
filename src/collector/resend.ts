@@ -99,8 +99,13 @@ const sendsBody = (method: string) => method !== 'GET' && method !== 'HEAD';
 /**
  * Turn a resend payload into a spec. Fields the payload leaves out are
  * inherited from the captured entry named by `id`.
+ *
+ * A Unix socket has to be one that the app itself has called. Such a file says
+ * who may use it, and that of Docker is as good as the password of root. We are
+ * that user. But whoever can connect to our port need not be: it can be another
+ * user, a container, or an agent in a sandbox.
  */
-export function parseResend(payload: unknown, lookup: (id: string) => Entry | undefined): ParseResult {
+export function parseResend(payload: unknown, lookup: (id: string) => Entry | undefined, isCalled: (socket: string) => boolean): ParseResult {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return { status: 400, error: 'invalid JSON body' };
   }
@@ -121,6 +126,8 @@ export function parseResend(payload: unknown, lookup: (id: string) => Entry | un
   } catch {
     return { status: 400, error: 'invalid or missing url (http/https only)' };
   }
+  const { socket } = overSocket(url) ?? {};
+  if (socket !== undefined && !isCalled(socket)) return { status: 403, error: `the app has made no call over the Unix socket ${socket}` };
 
   const headers = mergeHeaders(base?.reqHeaders ?? {}, p.headers, p.replaceHeaders === true);
   if (typeof headers === 'string') return { status: 400, error: headers };

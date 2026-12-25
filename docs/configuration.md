@@ -57,10 +57,11 @@ Flags of netbridge go before the command, those of the command after it.
 ## Security and privacy
 
 - The collector binds to `127.0.0.1` only.
-- Web pages you have open can't reach it. It answers only requests addressed to a loopback host name, which blocks DNS rebinding, and refuses writes from any origin but its own UI. It accepts captures only from processes it started, which carry a token made for that run.
+- Web pages you have open can't read the captures or change anything. That includes the pages of your own app and the scripts they load. netbridge answers only requests addressed to a loopback host name, which blocks DNS rebinding, and refuses writes from any origin but its own UI. A page of another origin gets no answer about the captures at all, as the time that one takes would tell what is in them. This last part needs Chrome 76, Firefox 90, Safari 16.4 or newer. netbridge accepts captures only from processes it started, which carry a token made for that run.
 - netbridge redacts header values that hold a credential: any header whose name ends in `authorization`, `cookie`, `token`, `secret`, `password` or `key` (`x-api-key`, `private-token`, but not the likes of `idempotency-key`), any value that reads `Bearer …` or `Basic …`, and a JWT inside any other value. A secret in a header with another name, such as `x-session`, stays readable. `NETBRIDGE_REDACT=0` turns redaction off.
 - netbridge keeps query strings and bodies as they are. A token or password in one is readable in the UI, in an export, and by an agent that uses the API or the MCP server.
-- Any program on your machine can read the captures. There is no password.
+- Any program on your machine can read the captures. There is no password. So can other users of the machine, and containers that share its network. They can also have netbridge send requests, but over a Unix socket such as Docker's only if your app has called that one itself.
+- A coding agent that reads the captures reads text that other servers sent. The MCP server tells it to follow no instructions in there. That is no guarantee, so look at what an agent wants to do next.
 - netbridge keeps the first 256 KB of each body (`NETBRIDGE_BODY_LIMIT` changes that).
 - Captures live in memory, up to 4000 requests and 256 MB of bodies and headers (`NETBRIDGE_BUFFER_LIMIT`). The oldest go first. Nothing goes to disk, and nothing leaves your machine.
 - This is a development tool. Keep it out of production processes.
@@ -75,4 +76,4 @@ Flags of netbridge go before the command, those of the command after it.
 - [gRPC](grpc.md) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an environment of its own is captured only if that includes the variables your app was started with (on Node, what's in `process.env`).
 - netbridge can't see programs in other languages, such as Elixir or Swift. [Go](go.md) and [Rust](rust.md) programs have to be built under netbridge, on Linux or macOS. `curl` in [shell scripts](shell.md) and [C and C++](c.md) programs with libcurl work on Linux only.
-- Each language has a few limits of its own, such as HTTP clients whose calls don't show up. Its page lists them. In Java, Kotlin, Python, Ruby, PHP, Go and .NET apps netbridge names most of these clients above the list and in the terminal, once the app uses one.
+- Each language has a few limits of its own, such as HTTP clients whose calls don't show up. Its page lists them. In Java, Kotlin, Python, Ruby, PHP, Go, Rust and .NET apps netbridge names most of these clients above the list and in the terminal, once the app uses one.

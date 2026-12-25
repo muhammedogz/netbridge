@@ -1,6 +1,7 @@
 //! The part of netbridge that runs inside a Rust app. It becomes a module of
-//! tokio, as all that is patched but ureq depends on that one. ureq gets another. A crate of its own
-//! wouldn't do: cargo doesn't tell rustc and rustdoc where to look for it.
+//! tokio, as all that is patched but ureq and curl depends on that one. These two
+//! get their own. A crate of its own wouldn't do: cargo doesn't tell rustc and
+//! rustdoc where to look for it.
 //!
 //! - The app must not notice. So nothing in here may panic: with `panic = "abort"`
 //!   that would end the app. No indexing, no unwrap(), no RefCell::borrow_mut().
@@ -21,7 +22,7 @@ pub use call::{Action, Call, Carried, CarriedWatch, Outgoing, Shape, Single, Wat
 pub use clock::is_paused;
 pub use context::{carry, carry_fn, enter, now, request, Context, Guard, Scoped};
 pub use json::latin1;
-pub use link::{is_active, listening};
+pub use link::{is_active, listening, unseen};
 pub use mock::{Answer, Offload};
 
 /// Runs a part of the agent. If that fails, the app goes on with `otherwise`.

@@ -217,6 +217,8 @@ export interface ViewConfig {
   version?: string;
   /** Where netbridge was started. */
   cwd?: string;
+  /** Started with --shared: nothing can be sent, mocked or cleared from here. */
+  shared?: boolean;
 }
 
 /** GET /api/health. */
@@ -234,6 +236,9 @@ export interface Health {
   cwd?: string;
   command?: string;
 }
+
+/** What a netbridge with a password (--shared) says to who comes without: the MCP server knows it by that. */
+export const PASSWORD_WANTED = 'Basic realm="netbridge", charset="UTF-8"';
 
 /** What netbridge can't see, and why. */
 export const LIMITS_URL = 'https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md#what-it-cant-do';

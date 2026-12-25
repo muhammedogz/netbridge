@@ -12,6 +12,7 @@ import { threadId } from 'worker_threads';
 import * as zlib from 'zlib';
 import { decodeText } from '../charset';
 import { isGrpc, isProtobuf, unpackFrames } from '../grpc';
+import { withoutJwts } from '../jwt';
 import { BODY_LIMIT } from '../limits';
 import { REDACTED, otherCharset } from '../protocol';
 import type { BodyEncoding, NetbridgeEvent } from '../protocol';
@@ -55,21 +56,11 @@ const SECRET_HEADER =
 const HARMLESS_KEY = /(?:idempotency|dedup\w*|cache|surrogate|partition|routing|sort|object|websocket)[-_]key$/;
 /** What a credential looks like in a header of any name. `Bearer realm="…"` asks for one, and is not one. */
 const CREDENTIAL = /^(?:basic|bearer)\s+[\w.~+/-]+=*$/i;
-/** Three parts signed, five encrypted; the first is JSON. */
-const JWT = /\beyJ[\w-]+(?:\.[\w-]*){2,4}/g;
-
-function isJwt(text: string): boolean {
-  try {
-    return typeof JSON.parse(Buffer.from(text.split('.')[0], 'base64url').toString()).alg === 'string';
-  } catch {
-    return false;
-  }
-}
 
 /** `value` without its credentials: all of it by the header's name, or the JWTs in it. */
 function redact(name: string, value: string): string {
   if ((SECRET_HEADER.test(name) && !HARMLESS_KEY.test(name)) || CREDENTIAL.test(value)) return REDACTED;
-  return value.includes('eyJ') ? value.replace(JWT, (text) => (isJwt(text) ? REDACTED : text)) : value;
+  return withoutJwts(value);
 }
 
 export function sanitizeHeaders(

@@ -32,6 +32,7 @@ export function MoreMenu({
   canPause,
   shown,
   version,
+  shared,
   onFilters,
   onClose,
 }: {
@@ -43,6 +44,7 @@ export function MoreMenu({
   /** What an export of the list has, when that isn't the entire session: `only 3 shown calls`. */
   shown: string | null;
   version?: string;
+  shared?: boolean;
   onFilters: () => void;
   onClose: () => void;
 }) {
@@ -71,7 +73,7 @@ export function MoreMenu({
       {item('Clear', actions.onClear, '', true)}
       <hr className="only-narrow" />
       {item('Hosts', actions.onHosts, 'failures, p50, p95')}
-      {item('Mock rules', actions.onMocks, mocksOn ? `${mocksOn} on` : '')}
+      {!shared && item('Mock rules', actions.onMocks, mocksOn ? `${mocksOn} on` : '')}
       {item('Connect an AI agent', actions.onAgent)}
       <hr />
       {EXPORTS.map(({ kind, label }) => (

@@ -19,9 +19,16 @@ export function mockOf(r: CapturedRequest, rules: readonly MockRule[]): MockRule
   return canMock(r) ? findMock(rules, r.method, r.url) : undefined;
 }
 
+let readOnly = false;
+
+/** Said once, before anything is drawn: this netbridge is shared, and has nothing sent or mocked from here. */
+export function setReadOnly(on: boolean): void {
+  readOnly = on;
+}
+
 /** Whether netbridge can send it again: it has the HTTP of a call, but no gRPC client. */
-export const canResend = (r: CapturedRequest) => r.source !== 'inbound' && r.source !== 'grpc';
-export const canMock = (r: CapturedRequest) => !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
+export const canResend = (r: CapturedRequest) => !readOnly && r.source !== 'inbound' && r.source !== 'grpc';
+export const canMock = (r: CapturedRequest) => !readOnly && !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
 
 /** The items in groups. `grouped`: a request stands above its calls, and those would keep it in the list. */
 export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped = false): RowItem[][] {

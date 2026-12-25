@@ -46,6 +46,8 @@ interface Props {
   /** False once nothing can come in any more. */
   canPause: boolean;
   version?: string;
+  /** Started with --shared: this page can only look. */
+  shared?: boolean;
   actions: MenuActions;
 }
 
@@ -68,6 +70,7 @@ export function TopBar({
   waiting,
   canPause,
   version,
+  shared,
   actions,
 }: Props) {
   const { mocksButton } = useSettings();
@@ -79,6 +82,11 @@ export function TopBar({
   return (
     <header>
       <h1 title="the network tab your server never had">netbridge</h1>
+      {shared && (
+        <span className="shared" title="started with --shared: nothing can be sent or mocked from here, and secrets are hidden">
+          read-only
+        </span>
+      )}
       {tabs}
       <div className="filter-box">
         <input
@@ -155,7 +163,7 @@ export function TopBar({
         </fieldset>
       )}
       <div className="actions">
-        {(mocksOn > 0 || mocksButton === 'always') && (
+        {!shared && (mocksOn > 0 || mocksButton === 'always') && (
           <button
             type="button"
             className={mocksOn ? 'mocks-on' : ''}
@@ -180,7 +188,7 @@ export function TopBar({
         >
           {pauseLabel(waiting)}
         </button>
-        <button type="button" className="not-narrow" title="clear the list" onClick={actions.onClear}>
+        <button type="button" className="not-narrow" title={shared ? 'clear the list in this tab, for nobody else' : 'clear the list'} onClick={actions.onClear}>
           Clear
         </button>
         <div className="copymenu" ref={more.rootRef}>
@@ -204,6 +212,7 @@ export function TopBar({
               canPause={canPause}
               shown={shownExport()}
               version={version}
+              shared={shared}
               onFilters={() => filters.setOpen(true)}
               onClose={() => {
                 more.setOpen(false);

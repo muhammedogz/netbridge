@@ -106,7 +106,7 @@ claude mcp add netbridge -- npx -y netbridge mcp
 ## Good to know
 
 - Everything stays on your machine, in memory. The UI listens on `127.0.0.1` only, and netbridge hides credentials in headers. It doesn't hide those in urls and bodies.
-- It's a tool for development. Keep it out of production.
+- It's a tool for development. Keep it out of production. For a dev or test server that your team shares, there is [`--shared`](https://github.com/muhammedogz/netbridge/blob/main/docs/shared.md), with a password and hidden secrets.
 - gRPC calls can't be mocked or sent again yet.
 - A request from the browser is only listed if your server made a call for it.
 

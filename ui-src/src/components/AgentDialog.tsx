@@ -33,7 +33,7 @@ function Snippet({ text }: { text: string }) {
  * How to hand the capture to an AI agent: the MCP server, which the agent
  * drives itself, or a briefing on the HTTP API to paste into its chat.
  */
-export function AgentDialog({ onClose }: { onClose: () => void }) {
+export function AgentDialog({ shared, onClose }: { shared?: boolean; onClose: () => void }) {
   const origin = window.location.origin;
   const port = window.location.port;
 
@@ -54,6 +54,11 @@ export function AgentDialog({ onClose }: { onClose: () => void }) {
           Tools: {MCP_TOOLS.join(', ')}. It finds the running netbridge on ports {DEFAULT_PORT}–
           {DEFAULT_PORT + PORT_RANGE - 1}. With several running it takes the one started in the agent's directory; pin this
           one with <code>NETBRIDGE_PORT={port}</code> in its environment.
+          {shared && (
+            <>
+              {' '}This one is shared: the MCP server needs its password in <code>NETBRIDGE_PASSWORD</code>, a tunnel to this machine, and can only read.
+            </>
+          )}
         </div>
 
         <h3>HTTP API: paste a briefing into the chat</h3>
@@ -65,7 +70,7 @@ export function AgentDialog({ onClose }: { onClose: () => void }) {
           <a href={`${origin}/api/requests`} target="_blank" rel="noreferrer">
             Open /api/requests ↗
           </a>
-          <CopyButton className="modal-send" label="Copy briefing" text={() => agentApiInstructions(origin)} />
+          <CopyButton className="modal-send" label="Copy briefing" text={() => agentApiInstructions(origin, shared)} />
         </div>
 
         <div className="modal-actions">

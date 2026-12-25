@@ -17,15 +17,19 @@
  *   GET/PUT/POST /api/mocks, DELETE /api/mocks/<id>   mock rules
  *   GET  /api/mocks/stream   rules feed for the app processes (token)
  *   *    /__mock/<id>   answers an http-module call a rule mocks (token)
+ *
+ * With a password (--shared) all but the app's own processes need it, every
+ * request but a GET is refused, and secrets are hidden before they are stored.
  */
 import * as http from 'http';
-import { PORT_RANGE, mergeEvent, overSocket, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
+import { PASSWORD_WANTED, PORT_RANGE, mergeEvent, overSocket, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
-import { isData, mockAskedFor, refusal, tokenMatches } from './guard';
+import { hasPassword, isData, mockAskedFor, refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
 import { BODY_LIMIT } from '../limits';
 import { packageVersion } from '../version';
 import { Ingest } from './ingest';
+import { maskEvent, maskText } from './mask';
 import { MockStore } from './mocks';
 import { executeResend, parseResend } from './resend';
 import { SseHub } from './sse';
@@ -67,6 +71,10 @@ export interface CollectorOptions {
   allowedHosts?: ReadonlySet<string>;
   /** Mock rules (and the --mocks file they are saved to). */
   mocks?: MockStore;
+  /** Shared with others: they need this password, can only read, and see no secrets (--shared). */
+  password?: string;
+  /** The address to listen on, 127.0.0.1 unless given. */
+  host?: string;
   /** What is being run, and where; lets a client tell collectors apart. */
   command?: string;
   cwd?: string;
@@ -129,6 +137,10 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
   const store = new RequestStore(options.bufferLimit);
   const hub = new SseHub();
   const mocks = options.mocks ?? new MockStore();
+  const { password, cwd } = options;
+  const shared = password !== undefined;
+  // Its arguments may have a secret, too.
+  const command = shared && options.command ? maskText(options.command) : options.command;
   mocks.onChange((rules) => hub.named('mocks', rules));
   // Ports the app processes listen on, by port: the pid that reported it.
   const ports = new Map<number, number>();
@@ -140,7 +152,8 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     startedAt: Date.now(),
     bufferLimit: store.maxBytes,
     version,
-    cwd: options.cwd,
+    cwd,
+    shared,
   });
   // The bound port, for the Origin check; set once listening.
   let listeningPort = 0;
@@ -157,7 +170,8 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
   }
 
   let hasCall = false;
-  function record(event: NetbridgeEvent): void {
+  function record(given: NetbridgeEvent): void {
+    const event = shared ? maskEvent(given) : given;
     const before = store.get(event.id);
     if (before) summaries.delete(before);
     if (store.record(event)) hub.event(event);
@@ -236,7 +250,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     const { pathname, searchParams } = parsed;
     const mock = mockAskedFor(parsed, req.headers['x-netbridge-mock'], options.token);
     if (mock !== undefined) return mocks.serve(mock, req, res);
-    const refused = refusal(req, pathname, listeningPort, options.token, options.allowedHosts);
+    const refused = refusal(req, pathname, listeningPort, options.token, shared ? 'any' : options.allowedHosts);
     if (refused) return jsonError(res, refused.status, refused.error);
 
     // Only the app processes netbridge launched hold the token.
@@ -257,6 +271,15 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     }
 
     if (method === 'POST' && url === '/ingest') return ingest.handle(req, res);
+    if (password !== undefined) {
+      if (!hasPassword(req.headers.authorization, password)) {
+        res.setHeader('www-authenticate', PASSWORD_WANTED);
+        return jsonError(res, 401, 'this netbridge is shared and needs its password: HTTP Basic, with any user name');
+      }
+      if (method !== 'GET') return jsonError(res, 403, 'this netbridge is shared, so it can only be read');
+      // nginx would hold back the events otherwise.
+      res.setHeader('x-accel-buffering', 'no');
+    }
     if (method === 'POST' && url === '/api/resend') return resend(req, res);
     if (method === 'POST' && url === '/api/clear') {
       store.clear();
@@ -267,7 +290,6 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     if (method === 'GET' && pathname === '/events') return hub.subscribe(req, res, store.values(), mocks.list(), [...unseen]);
     if (method === 'GET' && pathname === '/api/health') {
       const live = [...ports].filter(([, pid]) => alive(pid)).map(([port]) => port);
-      const { cwd, command } = options;
       const health: Health = { app: 'netbridge', version, requests: store.size, now: Date.now(), ports: live, unseen: [...unseen], cwd, command };
       return sendJson(res, 200, health);
     }
@@ -343,7 +365,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       };
       server.once('error', onError);
       server.once('listening', onListening);
-      server.listen(port, '127.0.0.1');
+      server.listen(port, options.host ?? '127.0.0.1');
     };
     tryListen(preferredPort);
   });

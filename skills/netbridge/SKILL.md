@@ -117,4 +117,4 @@ Check these before suspecting netbridge:
 - On Bun on Windows, in a Turborepo with Bun as its package manager: `turbo.json` needs `"globalPassThroughEnv": ["BUN_INSPECT_PRELOAD"]`.
 - It's browser traffic: that's the browser's own Network tab.
 
-netbridge binds to `127.0.0.1` and keeps captures in memory only. It is a development tool: run it around dev servers, scripts and tests, never around a production process.
+netbridge binds to `127.0.0.1` and keeps captures in memory only. It is a development tool: run it around dev servers, scripts and tests, never around a production process. On a dev or test server that people share, run it with `--shared` and a `NETBRIDGE_PASSWORD`. Such a netbridge can only be read, and needs the password: `curl -u "me:$NETBRIDGE_PASSWORD" …`.

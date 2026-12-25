@@ -180,6 +180,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     // Undefined takes out what a netbridge has set that this one runs under.
     NETBRIDGE_MOCKS_FILE: options.mocksFile,
     NETBRIDGE_OVERLAY: options.overlay ? '1' : undefined,
+    ...(options.shared ? { NETBRIDGE_REDACT: undefined } : {}),
     // For curl.sh: the program that the library was tried with, and the library.
     NETBRIDGE_CURL: library && curl,
     NETBRIDGE_CURL_LIBRARY: library,
@@ -219,6 +220,20 @@ function hasTerminal(): boolean {
   }
 }
 
+/** Shorter ones can be guessed: nothing slows down who tries. */
+const MIN_PASSWORD = 12;
+
+/** The password for --shared. It leaves the environment, so that the app doesn't get it. */
+function takePassword(isShared: boolean): string | undefined {
+  const password = process.env.NETBRIDGE_PASSWORD;
+  delete process.env.NETBRIDGE_PASSWORD;
+  if (!isShared) return undefined;
+  if (!password || password.length < MIN_PASSWORD) {
+    fail(`--shared needs a password of at least ${MIN_PASSWORD} characters in NETBRIDGE_PASSWORD. The UI asks for it, with any user name`, 1);
+  }
+  return password;
+}
+
 /** Time a child gets to end by a Ctrl+C that may have reached it already. */
 const SIGINT_GRACE_MS = 5000;
 
@@ -244,6 +259,7 @@ async function main(): Promise<void> {
   }
   if ('error' in options) fail(options.error, 1);
   const { mocksFile } = options;
+  const password = takePassword(options.shared);
 
   const surroundings = withLocalBins(process.env);
   const { command: toStart, said } = await commandToRun(options.command, process.cwd(), surroundings.PATH ?? '');
@@ -271,6 +287,8 @@ async function main(): Promise<void> {
     bufferLimit: sizeFromEnv('NETBRIDGE_BUFFER_LIMIT') || undefined,
     allowedHosts: parseAllowedHosts(process.env.NETBRIDGE_ALLOWED_HOSTS),
     mocks,
+    password,
+    host: options.host,
     command: shellCommand ?? command.join(' '),
     cwd: process.cwd(),
     onFirstCall: (call) => talks && say(`[netbridge] first call: ${call} → ${url}`),
@@ -307,6 +325,8 @@ async function main(): Promise<void> {
   if (said) say(`\n  running: ${said}`);
   say(`\n  netbridge v${packageVersion()}  UI  →  ${url}\n`);
   if (isClosed) say('  PHP may only open files in the folders of its setting open_basedir, so calls made in PHP will not show up.\n');
+  if (options.shared) say('  shared: it asks for the password, is read-only and hides secrets that it knows by their name\n');
+  if (options.host) say('  Other machines get to it too, without encryption. Put something with HTTPS in front of it.\n');
   if (options.open) openInBrowser(url);
   const rules = mocks.list();
   if (rules.length) {

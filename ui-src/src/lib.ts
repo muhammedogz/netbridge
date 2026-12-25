@@ -653,8 +653,11 @@ export function timingTitle(c: Pick<CapturedRequest, 'ts' | 'state' | 'ttfbMs' |
   return `${started}\nwaiting for headers ${c.ttfbMs} ms${body}`;
 }
 
-export function agentApiInstructions(origin: string): string {
-  return `netbridge is running at ${origin}. It captures the HTTP and gRPC calls that this app makes, as they happen: method, url, status, headers, full request/response bodies, timing and errors.
+export function agentApiInstructions(origin: string, shared = false): string {
+  const limits = shared
+    ? `This one is shared: every request needs its password, as in \`curl -u "netbridge:$NETBRIDGE_PASSWORD" ${origin}/api/requests\`. Ask me for it if that variable isn't set. It can only be read, so the POST and DELETE requests below answer 403. Secrets in urls, headers and bodies read «redacted», and binary bodies are left out.\n\n`
+    : '';
+  return `${limits}netbridge is running at ${origin}. It captures the HTTP and gRPC calls that this app makes, as they happen: method, url, status, headers, full request/response bodies, timing and errors.
 
 Read the capture:
 - GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|http2|grpc|undici|cache|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)

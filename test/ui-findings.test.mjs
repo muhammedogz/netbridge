@@ -70,7 +70,7 @@ describe('findings', () => {
     const once = /call could do/;
     assert.match(twice({}), /One call could do, with its answer shared, unless the code needs a fresh answer each time\.$/);
     assert.match(twice({ method: 'POST', gql: ['query Orders'] }), once);
-    for (const over of [{ method: 'POST' }, { method: 'PUT' }, { method: 'PATCH' }, { method: 'DELETE' }, { method: 'POST', source: 'grpc' }, { method: 'POST', gql: ['query A', 'mutation B'] }, { method: 'POST', gql: ['query A'], reqBody: '{"operationName":"A","extensions":{"persistedQuery":{}}}' }]) {
+    for (const over of [{ method: 'POST' }, { method: 'PUT' }, { method: 'PUT', gql: ['query A'] }, { method: 'PATCH' }, { method: 'DELETE' }, { method: 'POST', source: 'grpc' }, { method: 'POST', gql: ['query A', 'mutation B'] }, { method: 'POST', gql: ['query A'], reqBody: '{"operationName":"A","extensions":{"persistedQuery":{}}}' }]) {
       assert.doesNotMatch(twice(over), once);
       assert.match(twice(over), /These calls may change something each time/);
     }
@@ -113,6 +113,8 @@ describe('findings', () => {
     const alone = (calls, r = crashed) => failedAlone(r, buildTree([r, ...calls]));
     assert.equal(alone([call('a', 0, 1), call('b', 0, 1)]), 'Answered 500, but all 2 calls succeeded: look in your own code');
     assert.equal(alone([call('a', 0, 1)]), 'Answered 500, but its call succeeded: look in your own code');
+    // One that left the buffer may be the one that failed.
+    assert.equal(alone([call('a', 0, 1)], { ...crashed, callsDropped: 1 }), '');
     assert.equal(alone([call('a', 0, 1, { status: 503 })]), '');
     assert.equal(alone([]), '');
     assert.equal(alone([call('a', 0, 1)], page), '');

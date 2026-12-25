@@ -312,7 +312,6 @@ export function App({ config }: { config: ViewConfig }) {
           onSort={(on) => setSortedRuns((runs) => ({ ...runs, [tab]: on ? run : undefined }))}
           place={places[tab]}
           view={view}
-          latest={requests.at(-1)?.seq ?? 0}
           failed={isBad}
           menuFor={menuFor}
           onMenu={openMenu}

@@ -52,6 +52,18 @@ describe('the request table', () => {
     assert.deepEqual(store.values().map((e) => e.id), ['stream', 'b', 'c']);
   });
 
+  it('says of an open request how many of its calls were dropped, to those that load the table later, too', () => {
+    const store = new RequestStore(undefined, 2);
+    store.record(event('page', 'start', { source: 'inbound' }));
+    for (const id of ['a', 'b', 'c']) store.record(event(id, 'end', { parentId: 'page' }));
+    store.record(event('page', 'end', { source: 'inbound', status: 500 }));
+    assert.equal(store.get('page').callsDropped, 2);
+    const { state, ...entry } = store.get('page');
+    const later = new RequestStore();
+    later.record({ ...entry, phase: 'end' });
+    assert.equal(later.get('page').callsDropped, 2);
+  });
+
   it('forgets an open call it dropped for good', () => {
     const store = new RequestStore(undefined, 2);
     for (const id of ['a', 'b', 'c']) store.record(event(id, 'start'));

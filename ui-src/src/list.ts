@@ -122,26 +122,29 @@ export function sameCalls(r: CapturedRequest, calls: readonly CapturedRequest[])
 export interface Unseen {
   count: number;
   failed: number;
-  /** Rows up to this `seq` are no news any more. */
-  mark: number;
 }
 
+/** More ids than this are of calls that left the buffer long ago. */
+const MAX_KNOWN = 20_000;
+
 /**
- * The rows that came in below the ones in view. `inView` is how many rows
- * end above the lower edge, and `mark` what this returned the last time.
- * `latest` is the newest `seq` of all: numbers start over with a new session.
+ * The rows that came in below the ones in view. `inView` is how many rows end
+ * above the lower edge; from now on they are among the `known` ones. By id
+ * and not by age: with a filter such as "failed" a call gets its row when it
+ * ends, and one that started later can end before it.
  */
-export function unseen(
-  rows: readonly Row[],
-  inView: number,
-  mark: number,
-  latest: number,
-  failed: (r: CapturedRequest) => boolean
-): Unseen {
-  const known = latest < mark ? 0 : mark;
-  const news = rows.slice(inView).filter(({ r, context }) => r.seq > known && !context);
-  // Not the newest of all: with a filter such as "failed", a call gets its row when it ends.
-  if (news.length === 0) return { count: 0, failed: 0, mark: rows.reduce((max, { r }) => Math.max(max, r.seq), known) };
-  const first = news.reduce((min, { r }) => Math.min(min, r.seq), Number.POSITIVE_INFINITY);
-  return { count: news.length, failed: news.filter(({ r }) => failed(r)).length, mark: first - 1 };
+export function unseen(rows: readonly Row[], inView: number, known: Set<string>, failed: (r: CapturedRequest) => boolean): Unseen {
+  if (known.size > MAX_KNOWN) {
+    const kept = rows.filter(({ r }) => known.has(r.id));
+    known.clear();
+    for (const { r } of kept) known.add(r.id);
+  }
+  for (const { r } of rows.slice(0, inView)) known.add(r.id);
+  const news = newRows(rows, known);
+  return { count: news.length, failed: news.filter(({ r }) => failed(r)).length };
+}
+
+/** The rows that nobody saw yet. One that is only there for its calls is no news. */
+export function newRows(rows: readonly Row[], known: ReadonlySet<string>): Row[] {
+  return rows.filter(({ r, context }) => !context && !known.has(r.id));
 }

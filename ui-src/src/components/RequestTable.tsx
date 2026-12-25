@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { failedAlone, findings } from '../findings';
 import { isFailed } from '../filter';
-import { isInbound, sameCalls, unseen } from '../list';
+import { isInbound, newRows, sameCalls, unseen } from '../list';
 import { counted } from '../names';
 import type { Tab } from '../nav';
 import { drawnRange, type InView, keptTop, rowsAbove, shownTop, wholeRows } from '../scroll';
@@ -21,13 +21,13 @@ export interface Place {
   stick: boolean;
   /** The selection that was last brought into view. */
   shown: string | null;
-  /** Rows after this `seq` are new, see unseen(). */
-  mark: number;
-  /** The view that `mark` is for: another filter shows other rows, but no new ones. */
+  /** The ids of rows that are no news, see unseen(). */
+  known: Set<string>;
+  /** The view that `known` is for: another filter shows other rows, but no new ones. */
   view: string;
 }
 
-export const newPlace = (): Place => ({ inView: { ids: [], offset: 0 }, whole: [], stick: true, shown: null, mark: 0, view: '' });
+export const newPlace = (): Place => ({ inView: { ids: [], offset: 0 }, whole: [], stick: true, shown: null, known: new Set(), view: '' });
 
 /** Rows rendered beyond the viewport on each side, so fast scrolls don't flash. */
 const OVERSCAN = 20;
@@ -79,8 +79,6 @@ interface Props {
   place: Place;
   /** Changes with whatever chooses the rows: the filter, the order, the grouping. */
   view: string;
-  /** The newest `seq` of all entries. */
-  latest: number;
   /** What counts as failed in this tab. */
   failed: (r: CapturedRequest) => boolean;
   /** The entry whose menu is open. */
@@ -110,7 +108,6 @@ export function RequestTable({
   onSort,
   place: at,
   view,
-  latest,
   failed,
   menuFor,
   onMenu,
@@ -122,8 +119,8 @@ export function RequestTable({
   const listRef = useRef<HTMLElement>(null);
   const [port, setPort] = useState({ top: 0, height: 800 });
   const [news, setNews] = useState(NO_NEWS);
-  /** The rows that came in last, by `seq`: after `from`, up to `to`. */
-  const [fresh, setFresh] = useState<{ from: number; to: number } | null>(null);
+  /** The ids of the rows that came in last. */
+  const [fresh, setFresh] = useState<ReadonlySet<string> | null>(null);
   const foldsRef = useRef(collapsed);
   /** Where the list goes with the next change of its rows, rather than to stay. */
   const goRef = useRef<'top' | 'end' | null>(null);
@@ -143,10 +140,11 @@ export function RequestTable({
     setPort((v) => (v.top === top && v.height === height ? v : { top, height }));
     if (at.view !== view) {
       at.view = view;
-      at.mark = latest;
+      at.known = new Set(rows.map((row) => row.r.id));
+      // What is folded away is no news once it is unfolded.
+      for (const id of collapsed) for (const c of tree.children.get(id) ?? NO_CALLS) at.known.add(c.id);
     }
-    const { count, failed: bad, mark } = unseen(rows, rowsAbove(top + height, rowHeight), at.mark, latest, failed);
-    at.mark = mark;
+    const { count, failed: bad } = unseen(rows, rowsAbove(top + height, rowHeight), at.known, failed);
     setNews((n) => (n.count === count && n.failed === bad ? n : { count, failed: bad }));
   };
 
@@ -243,7 +241,7 @@ export function RequestTable({
   const toNewest = () => {
     const el = listRef.current;
     if (!el) return;
-    setFresh({ from: at.mark, to: latest });
+    setFresh(new Set(newRows(rows, at.known).map((row) => row.r.id)));
     goRef.current = 'end';
     if (sorted) onSort(false);
     else place();
@@ -344,7 +342,7 @@ export function RequestTable({
                   selected={r.id === selectedId}
                   kin={!requests && !grouped && r !== openCall && !!r.parentId && r.parentId === openCall?.parentId}
                   held={r.id === menuFor}
-                  fresh={fresh !== null && !context && r.seq > fresh.from && r.seq <= fresh.to}
+                  fresh={fresh !== null && fresh.has(r.id)}
                   collapsed={inbound && grouped && !requests ? collapsed.has(r.id) : undefined}
                   context={context}
                   inside={inside}

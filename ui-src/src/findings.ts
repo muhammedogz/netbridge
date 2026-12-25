@@ -52,7 +52,8 @@ export function failedCalls(request: CapturedRequest, tree: Tree): Finding | nul
 /** A request that failed although all of its calls went well: the cause is in the app. */
 export function failedAlone(request: CapturedRequest, tree: Tree): string {
   const calls = tree.children.get(request.id) ?? [];
-  if (calls.length === 0 || !isFailed(request) || calls.some((c) => c.state === 'pending' || isFailed(c))) return '';
+  // Of a call that left the buffer nobody knows how it went.
+  if (calls.length === 0 || request.callsDropped || !isFailed(request) || calls.some((c) => c.state === 'pending' || isFailed(c))) return '';
   const answer = statusOf(request) === undefined ? 'Failed' : `Answered ${statusName(request)}`;
   return `${answer}, but ${calls.length === 1 ? 'its call' : `all ${calls.length} calls`} succeeded: look in your own code`;
 }
@@ -90,7 +91,10 @@ function sequenceText(calls: readonly CapturedRequest[], now: number): string {
 
 /** Whether a call only reads, as far as that can be told: a gRPC call or a plain POST may do either. */
 export function onlyReads(r: CapturedRequest): boolean {
-  if (['GET', 'HEAD'].includes(r.method.toUpperCase())) return true;
+  const method = r.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return true;
+  // A PUT can have a field `query` of its own, such as a saved search.
+  if (method !== 'POST') return false;
   // One sent by its hash counts as a query in `gql` even if it is a mutation: its text isn't there.
   return !!r.gql?.length && r.gql.every((op) => op.startsWith('query ')) && !r.reqBody?.includes('"persistedQuery"');
 }

@@ -148,6 +148,9 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
     if (r) setAt({ r, x, y });
   }, []);
 
+  // Not of an entry that is gone: the buffer dropped it, or the list was cleared or started over.
+  const open = at && byId.get(at.r.id) === at.r ? at : null;
+
   const close = (back: boolean) => {
     setAt(null);
     // A dialog that opens now gives the focus back to the list, too.
@@ -205,14 +208,14 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
 
   const menu = (
     <>
-      {at && (
+      {open && (
         <Menu
-          key={`${at.r.id} ${at.x} ${at.y}`}
-          x={at.x}
-          y={at.y}
-          groups={rowItems(at.r, mocks, grouped)}
+          key={`${open.r.id} ${open.x} ${open.y}`}
+          x={open.x}
+          y={open.y}
+          groups={rowItems(open.r, mocks, grouped)}
           stopped={stopped}
-          onAction={(action) => void run(at.r, action)}
+          onAction={(action) => void run(open.r, action)}
           onClose={close}
         />
       )}
@@ -237,5 +240,5 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
       </div>
     </>
   );
-  return { menuFor: at?.r.id ?? null, openMenu, menu };
+  return { menuFor: open?.r.id ?? null, openMenu, menu };
 }

@@ -169,39 +169,43 @@ describe('the bars of a row', () => {
 describe('what is new', () => {
   const rows = (from, to, over = () => ({})) =>
     Array.from({ length: to - from + 1 }, (_, i) => ({ r: { id: `n${from + i}`, seq: from + i, state: 'done', status: 200, ...over(from + i) }, depth: 0 }));
-  const news = (list, inView, mark, latest = list.at(-1)?.r.seq ?? 0) => unseen(list, inView, mark, latest, isFailed);
+  const news = (list, inView, known) => unseen(list, inView, known, isFailed);
+  const ids = (from, to) => new Set(rows(from, to).map(({ r }) => r.id));
 
   it('is what came in below the rows in view', () => {
-    const before = news(rows(1, 20), 20, 0);
-    assert.deepEqual(before, { count: 0, failed: 0, mark: 20 });
+    const known = new Set();
+    assert.deepEqual(news(rows(1, 20), 20, known), { count: 0, failed: 0 });
     const list = rows(1, 29, (n) => (n === 25 ? { status: 503 } : {}));
-    assert.deepEqual(news(list, 20, before.mark), { count: 9, failed: 1, mark: 20 });
+    assert.deepEqual(news(list, 20, known), { count: 9, failed: 1 });
   });
 
   it('is not what was scrolled past, nor old rows further down', () => {
     const list = rows(1, 29);
-    assert.equal(news(list, 23, 20).count, 6);
-    assert.deepEqual(news(list, 29, 22), { count: 0, failed: 0, mark: 29 });
-    assert.equal(news(list, 5, 29).count, 0);
+    const known = ids(1, 20);
+    assert.equal(news(list, 23, known).count, 6);
     // Seen once, it stays seen after scrolling up again.
-    assert.equal(news(list, 5, news(list, 23, 20).mark).count, 6);
+    assert.equal(news(list, 5, known).count, 6);
+    assert.equal(news(list, 29, known).count, 0);
+    assert.equal(news(list, 5, known).count, 0);
   });
 
-  it('has a call that a filter lets in only once it failed', () => {
-    // 21 started, and is not in the list of the failed ones yet.
-    const { mark } = news(rows(1, 20), 20, 0, 21);
-    assert.equal(news(rows(1, 21), 20, mark).count, 1);
-  });
-
-  it('starts over with a new session', () => {
-    assert.equal(news(rows(1, 30), 20, 500).count, 10);
-    assert.deepEqual(news([], 20, 500), { count: 0, failed: 0, mark: 0 });
+  it('has a call that a filter lets in only once it failed, also after a later one', () => {
+    const known = ids(1, 20);
+    const list = rows(1, 22);
+    assert.equal(news([...list.slice(0, 20), list[21]], 20, known).count, 1);
+    assert.equal(news(list, 20, known).count, 2);
   });
 
   it('leaves out a request that is there for its calls only', () => {
     const list = rows(1, 22);
     list[20].context = true;
-    assert.equal(news(list, 20, 20).count, 1);
+    assert.equal(news(list, 20, ids(1, 20)).count, 1);
+  });
+
+  it('does not remember every id there ever was', () => {
+    const known = ids(1, 30_000);
+    assert.equal(news(rows(29_990, 30_005), 5, known).count, 5);
+    assert.ok(known.size < 20);
   });
 });
 

@@ -38,6 +38,8 @@ export interface NetbridgeEvent {
   replayOf?: string;
   /** The inbound request whose handling made this call. */
   parentId?: string;
+  /** How many calls of this request left the buffer before it did. RequestStore counts them. */
+  callsDropped?: number;
   /** That it went over HTTP/2, unless the source tells that already. See isHttp2(). */
   http2?: boolean;
   /** The mock rule that answered (or delayed, or failed) this call. */
@@ -282,6 +284,7 @@ const EVENT_FIELDS: readonly (keyof Entry)[] = [
   'url',
   'replayOf',
   'parentId',
+  'callsDropped',
   'http2',
   'mocked',
   'mockAction',

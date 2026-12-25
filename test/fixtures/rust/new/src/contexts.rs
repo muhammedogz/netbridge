@@ -168,8 +168,9 @@ pub fn forks() -> Result<()> {
     let mut children = vec![];
     for n in 0..12 {
         // A stack that there was not yet, so that its lines are to be found.
+        // Not with reqwest: that reads the proxies of the system, which macOS forbids after a fork.
         fn deep(n: u32) {
-            if n > 0 { std::hint::black_box(deep(n - 1)) } else { drop(reqwest::blocking::get(origin("/json", "before"))) }
+            if n > 0 { std::hint::black_box(deep(n - 1)) } else { drop(ureq::get(origin("/json", "before")).call()) }
         }
         deep(n);
         thread::sleep(Duration::from_millis(n as u64 * 4));

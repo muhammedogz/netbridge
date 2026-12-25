@@ -364,7 +364,7 @@ impl Link {
             state.waiting = state.waiting.saturating_sub(size);
             if state.queue.is_empty() && !state.is_closing {
                 drop(state);
-                quiet("warm_up", (), stack::warm_up);
+                stack::warm_up();
                 state = self.lock();
             }
             if is_last {
@@ -462,6 +462,10 @@ pub fn rest(time: Duration) -> bool {
         Ok((state, _)) => state.is_closing,
         Err(_) => true,
     }
+}
+
+pub fn is_closing() -> bool {
+    existing().map_or(true, |link| link.lock().is_closing)
 }
 
 /// Whether a message may still have a body. There is too much unsent if not.

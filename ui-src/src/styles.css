@@ -275,15 +275,17 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 .why .quiet { min-height: 20px; }
 .trace { margin-bottom: 8px; font-family: var(--mono); }
 .trace-row { display: grid; grid-template-columns: minmax(12px, max-content) var(--trace-status, 4ch) 7ch minmax(120px, 1fr) minmax(90px, 1.2fr); gap: 0 10px; align-items: center; width: 100%; height: 28px; padding: 0 16px; background: none; border: 0; border-radius: 0; text-align: left; }
-.trace-row:hover { background: var(--bg3); }
+.trace-row:hover { background: var(--bg2); }
 .trace-row:focus-visible { outline-offset: -2px; }
 .trace-row.step { box-shadow: inset 0 1px var(--border); }
-.trace-row.marked { background: var(--bg3); box-shadow: inset 3px 0 var(--yellow); }
+.trace-row.marked { background: var(--bg2); box-shadow: inset 3px 0 var(--yellow); }
 .trace-row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace-ms { text-align: right; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .trace-name { display: flex; align-items: center; gap: 8px; }
 .trace-name > * { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
-.trace-name > .dim { flex-shrink: 999; }
+/* Whole for as long as it fits: shrinking both would take a sliver from the name, and put an ellipsis there. */
+.trace-name > :first-child { flex-shrink: 0; max-width: 100%; }
+.trace-name > :first-child:has(+ .tag) { max-width: calc(100% - 70px); }
 .trace-name .tag { flex: none; margin: 0; }
 .track { position: relative; height: 8px; }
 .bar { position: absolute; top: 0; height: 8px; border-radius: 2px; overflow: hidden; --c: var(--fg-dim); background: color-mix(in srgb, var(--c) 50%, transparent); }

@@ -11,6 +11,7 @@ import {
   isGrpcCall,
 } from '../lib';
 import { formatForAgent, formatWithCalls } from '../requestText';
+import { canMock, canResend } from '../rowMenu';
 import { formatMswHandler, formatNock } from '../testcode';
 import type { Tree } from '../tree';
 import { useMenuKeys } from '../usePopup';
@@ -50,10 +51,6 @@ export function mainCopy(r: CapturedRequest): CopyItem {
   if (isGrpcCall(r)) return { label: 'copy as grpcurl', build: (c) => formatRequestGrpcurl(c) };
   return { label: 'copy as cURL', build: (c) => formatRequestCurl(c) };
 }
-
-const canResend = (r: CapturedRequest) => r.source !== 'inbound' && r.source !== 'grpc';
-const canMock = (r: CapturedRequest) => !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
-export { canResend };
 
 /** What the ⋯ of an open entry has. */
 export function PaneMenu({

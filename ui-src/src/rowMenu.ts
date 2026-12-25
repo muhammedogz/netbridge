@@ -16,7 +16,9 @@ export function mockOf(r: CapturedRequest, rules: readonly MockRule[]): MockRule
   return canMock(r) ? findMock(rules, r.method, r.url) : undefined;
 }
 
-const canMock = (r: CapturedRequest) => !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
+/** Whether netbridge can send it again: it has the HTTP of a call, but no gRPC client. */
+export const canResend = (r: CapturedRequest) => r.source !== 'inbound' && r.source !== 'grpc';
+export const canMock = (r: CapturedRequest) => !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
 
 /** The items in groups. `grouped`: a request stands above its calls, and those would keep it in the list. */
 export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped = false): RowItem[][] {
@@ -27,8 +29,8 @@ export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped
       { action: 'agent', label: 'Copy for an agent' },
     ],
     [
-      !inbound && r.source !== 'grpc' && { action: 'resend', label: 'Resend' },
-      !inbound && r.source !== 'grpc' && { action: 'edit', label: 'Edit and resend…' },
+      canResend(r) && { action: 'resend', label: 'Resend' },
+      canResend(r) && { action: 'edit', label: 'Edit and resend…' },
     ],
     [
       canMock(r) && (mockOf(r, rules) ? { action: 'unmock', label: 'Turn its mock off' } : { action: 'mock500', label: 'Mock as 500' }),

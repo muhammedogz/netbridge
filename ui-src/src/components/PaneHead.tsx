@@ -5,6 +5,7 @@ import { callsOf } from '../findings';
 import { fmtMs, fmtWaited, pathOf, timingTitle } from '../lib';
 import { counted, pathAndHost, times } from '../names';
 import { outcome, positionText } from '../paneText';
+import { canResend } from '../rowMenu';
 import { KIND_TITLE } from '../rowText';
 import { type Tree, madeAt, placesOfAll } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -12,7 +13,7 @@ import { useNow } from '../useNow';
 import { usePopup } from '../usePopup';
 import { CalledFrom } from './CodePlace';
 import { useCopied } from './CopyButton';
-import { PaneMenu, canResend, mainCopy } from './CopyMenu';
+import { PaneMenu, mainCopy } from './CopyMenu';
 
 /** A path that breaks behind a `/`, `?` or `&`, and within a word only when one is longer than the line. */
 function Breakable({ text }: { text: string }) {

@@ -5,9 +5,12 @@ the app sees in the cases of cases.py with what it sees otherwise.
 """
 import _socket
 import _thread
+import collections
 import faulthandler
+import gc
 import importlib
 import os
+import socket
 import sys
 import time
 import types
@@ -42,7 +45,37 @@ class Fault(Exception):
     pass
 
 
-class Busy(_socket.socket):
+#: What was read from connections last, by netbridge and by the app. Now and then an answer gets
+#: to this process and not to the client that waits for it. This is to say who took it.
+READS = collections.deque(maxlen=60)
+
+
+def note(*what):
+    READS.append((round(time.monotonic() * 1000, 1), _thread.get_ident() % 100000) + what)
+
+
+def noting(who, name):
+    original = getattr(_socket.socket, name)
+
+    def read(self, *args):
+        number = self.fileno()
+        note(who, name, number, self.gettimeout())
+        got = original(self, *args)
+        note(who, 'got', number, got if isinstance(got, int) else len(got))
+        return got
+    return read
+
+
+class Watched(_socket.socket):
+    recv = noting('netbridge', 'recv')
+
+
+for name in ('recv', 'recv_into'):
+    setattr(socket.socket, name, noting('app', name))
+getattr(gc, 'callbacks', []).append(lambda phase, info: info['generation'] and note('gc', phase, info['generation']))  # PyPy has none
+
+
+class Busy(Watched):
     """A connection that takes nothing at once, so that a thread has to write everything. On Windows that happens by itself."""
 
     def send(self, data, flags=0):
@@ -51,7 +84,7 @@ class Busy(_socket.socket):
         return super().send(data, flags)
 
 
-SOCKETS = {False: _socket, True: types.SimpleNamespace(**dict(vars(_socket), socket=Busy))}
+SOCKETS = {is_busy: types.SimpleNamespace(**dict(vars(_socket), socket=kind)) for is_busy, kind in ((False, Watched), (True, Busy))}
 
 
 def functions():
@@ -100,9 +133,11 @@ def native_threads():
 def more_on(case, begun):
     """For whoever has to find out why: how soon it went wrong, and whether it always does."""
     took = (time.monotonic() - begun) * 1000
+    reads = list(READS)
     native = native_threads()
     right = sum(cases.seen_in(case) == expected[case] for _ in range(5))
-    return 'after %d ms with %d threads and %s, then right %d times out of 5' % (took, _thread._count(), native, right)
+    return 'after %d ms with %d threads and %s, then right %d times out of 5. It began at %d, and what was read by then is %s' % (
+        took, _thread._count(), native, right, begun * 1000, reads)
 
 
 hits = 0

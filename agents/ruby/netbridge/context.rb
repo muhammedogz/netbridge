@@ -30,7 +30,7 @@ module Context
         thread.thread_variable_set(:netbridge_request, request) unless scheduled?
       end
 
-      # A thread that was just started.
+      # A thread that is about to start.
       def hand_to(thread)
         thread.thread_variable_set(:netbridge_request, current) if current
       end

@@ -54,7 +54,7 @@ The first run under netbridge compiles all the crates of your app once more, whi
 - Calls with ureq stand on their own, not under the request they were made for.
 - gRPC messages show up with the numbers of their fields, as the names aren't in the program.
 - The lines of a call come from the debug info. A build without it, such as `cargo run --release`, has calls without lines.
-- netbridge reads the debug info when the app is quiet. A call from a new place in your code waits if it goes out at that moment, usually for a few milliseconds. After 200 it goes out without its lines.
+- netbridge reads the debug info when the app is quiet. A call from a new place in your code waits if it goes out at that moment, usually for a few milliseconds. After 200 it goes out without its lines. So do the last calls of a program that ends while netbridge still reads the debug info.
 - A call shows up up to a second later than it was made, the first time it comes from that place. A program that ends by a signal or `abort` can miss its last calls.
 - A program that forks waits for the lines of a call if netbridge is just looking for them, which takes about a tenth of a second at most in a large program.
 - A task belongs to the request whose handler started it, for as long as it runs. If a handler starts one that then works for all requests, its calls stand under the first one. Calls from a thread of your own, made with `std::thread`, stand on their own.

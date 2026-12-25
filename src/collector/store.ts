@@ -93,6 +93,8 @@ export class RequestStore {
       break;
     }
     if (oldest === undefined) return;
+    const parent = this.entries.get(this.entries.get(oldest)?.parentId ?? '');
+    if (parent) parent.callsDropped = (parent.callsDropped ?? 0) + 1;
     this.forget(oldest);
     this.bytes -= this.sizes.get(oldest) ?? 0;
     this.sizes.delete(oldest);

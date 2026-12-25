@@ -39,38 +39,38 @@ export function AgentDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal label="connect an AI agent" className="agent-modal" onClose={onClose}>
-        <h3>connect an AI agent</h3>
+        <h2>Connect an AI agent</h2>
         <p className="agent-lead">
           Give a coding agent (Claude Code, Cursor, …) the traffic captured here, so it can check what your server
           sent and received while it debugs.
         </p>
 
-        <h4>MCP server: the agent reads the capture itself</h4>
+        <h3>MCP server: the agent reads the capture itself</h3>
         <div className="modal-label">Claude Code</div>
         <Snippet text="claude mcp add netbridge -- npx -y netbridge mcp" />
-        <div className="modal-label">other clients (Cursor, Claude Desktop, …): add to the MCP config</div>
+        <div className="modal-label">Other clients (Cursor, Claude Desktop, …): add to the MCP config</div>
         <Snippet text={MCP_JSON} />
         <div className="agent-note">
-          tools: {MCP_TOOLS.join(', ')}. It finds the running netbridge on ports {DEFAULT_PORT}–
+          Tools: {MCP_TOOLS.join(', ')}. It finds the running netbridge on ports {DEFAULT_PORT}–
           {DEFAULT_PORT + PORT_RANGE - 1}. With several running it takes the one started in the agent's directory; pin this
           one with <code>NETBRIDGE_PORT={port}</code> in its environment.
         </div>
 
-        <h4>HTTP API: paste a briefing into the chat</h4>
+        <h3>HTTP API: paste a briefing into the chat</h3>
         <div className="agent-note">
           For agents without MCP, or scripts: a short text with the endpoints of this collector, a curl example and
           how to read entries. After that the agent can fetch your traffic on its own.
         </div>
         <div className="modal-actions agent-api">
           <a href={`${origin}/api/requests`} target="_blank" rel="noreferrer">
-            open /api/requests ↗
+            Open /api/requests ↗
           </a>
-          <CopyButton className="modal-send" label="copy briefing" text={() => agentApiInstructions(origin)} />
+          <CopyButton className="modal-send" label="Copy briefing" text={() => agentApiInstructions(origin)} />
         </div>
 
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
-            close
+            Close
           </button>
         </div>
     </Modal>

@@ -7,8 +7,8 @@
 | Node `--experimental-network-inspection` | Shows the calls of one process in Chrome, through `chrome://inspect`. Node refuses the flag in `NODE_OPTIONS`, so you can't add it to `npm run dev` or `next dev`, only to a `node` command, which for Next.js is [a long one](#with-nextjs). For a child process or the workers of a cluster you add ports in Chrome by hand. There are no request bodies. Response bodies arrive still compressed, or empty for `fetch` on Node 22. The list doesn't say which request of your server led to a call. |
 | [node-network-devtools](https://github.com/GrinZero/node-network-devtools) | Shows the calls of a Node app in Chrome's Network panel, with HAR export and replay. `nnd dev` takes a file (`src/app.js`), not any command, and opens a tab for each process. It has no request bodies and misses the calls of worker threads and of `spawn('node')`. The other way is to call `register()` in the code of each process. With that, on Next.js 15 and 16, the `fetch` calls disappear from the panel once you save a file. The list is flat, without the page render or route behind each call. |
 | OpenTelemetry | Spans carry metadata, never bodies. You have to set up instrumentation and run a local trace backend. |
-| HTTP Toolkit / mitmproxy / Charles / Proxyman | You install an app and trust its CA certificate, or set `NODE_TLS_REJECT_UNAUTHORIZED=0`. Node ignores `HTTP_PROXY` unless you also set `NODE_USE_ENV_PROXY=1` (HTTP Toolkit sets Node up for you). A proxy can't tell which page render a call was made for. |
-| `console.log` | You always forget one, and it's gone on the next request. |
+| HTTP Toolkit / mitmproxy / Charles / Proxyman | You install an app and trust its CA certificate in each language your code runs on, or turn the check off. Not every client uses `HTTP_PROXY`: Node ignores it unless you also set `NODE_USE_ENV_PROXY=1` (HTTP Toolkit sets Node up for you). A proxy can't tell which page render a call was made for. |
+| `console.log`, `print` | You always forget one, and it's gone on the next request. |
 
 ## What other tools show of a Node app
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { REDACTED, asUtf8 } from '../../../src/protocol';
 import type { MockRule } from '../../../src/protocol';
 import { parseDurationMs } from '../filter';
@@ -57,9 +57,9 @@ export function draftFromEntry(r: CapturedRequest): Draft {
   }
   const res = messageOf(r, 'response');
   const notes: string[] = [];
-  if (res.truncated) notes.push(`the body was truncated at capture: below is only the ${cutNote(res)}`);
-  if (r.cache) notes.push('Next.js answered this call without sending it: a rule applies once the call goes out again');
-  if (r.gql) notes.push('a rule looks at the method and the url: every GraphQL operation sent there gets this answer');
+  if (res.truncated) notes.push(`The body was cut at capture: below is only the ${cutNote(res)}.`);
+  if (r.cache) notes.push('Next.js answered this call without sending it. A rule applies once the call goes out again.');
+  if (r.gql) notes.push('A rule looks at the method and the url: every GraphQL operation sent there gets this answer.');
   return {
     ...EMPTY,
     notes,
@@ -154,6 +154,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const isBinary = draft.bodyEncoding === 'base64';
+  const modes = useId();
 
   const submit = async () => {
     setPending(true);
@@ -169,11 +170,8 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
 
   return (
     <Modal label="mock rule" onClose={onClose}>
-        <h3>{draft.id ? `mock rule ${draft.id}` : 'new mock rule'}</h3>
-        <div className="modal-note">
-          matching calls from the app get this answer instead of reaching the backend — fetch, axios, got and
-          other http clients; takes effect immediately
-        </div>
+        <h2>{draft.id ? `Mock rule ${draft.id}` : 'New mock rule'}</h2>
+        <p className="modal-label">Matching calls get this answer and never reach the backend. It counts from the next call on.</p>
         {draft.notes?.map((note) => (
           <div key={note} className="modal-note">
             {note}
@@ -184,7 +182,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
             className="modal-method"
             list="mock-methods"
             value={draft.method}
-            placeholder="any"
+            placeholder="Any"
             onChange={(e) => set({ method: e.target.value })}
             aria-label="method"
           />
@@ -199,27 +197,27 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
             value={draft.url}
             onChange={(e) => set({ url: e.target.value })}
             aria-label="url pattern"
-            placeholder={draft.exact ? 'the whole url' : 'url contains… (or a pattern with *)'}
+            placeholder={draft.exact ? 'The whole url' : 'Part of the url, or a pattern with *'}
           />
         </div>
         <label className="modal-label">
-          <input type="checkbox" checked={draft.exact} onChange={(e) => set({ exact: e.target.checked })} /> only this exact
-          url, query included
+          <input type="checkbox" checked={draft.exact} onChange={(e) => set({ exact: e.target.checked })} /> Only this exact url,
+          query included
         </label>
         <div className="modal-row mock-modes" role="radiogroup" aria-label="what the rule does">
           {(
             [
-              ['respond', 'respond with'],
-              ['fail', 'fail (network error)'],
-              ['delay', 'pass through'],
+              ['respond', 'Respond with'],
+              ['fail', 'Fail (network error)'],
+              ['delay', 'Pass through'],
             ] as [Mode, string][]
           ).map(([mode, label]) => (
             <label key={mode} className="modal-label">
-              <input type="radio" checked={draft.mode === mode} onChange={() => set({ mode })} /> {label}
+              <input type="radio" name={modes} checked={draft.mode === mode} onChange={() => set({ mode })} /> {label}
             </label>
           ))}
-          <label className="modal-label">
-            delay
+          <label className="modal-label mock-delay">
+            Delay
             <input
               className="mock-num"
               value={draft.delayMs}
@@ -234,7 +232,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
         {draft.mode === 'respond' && (
           <>
             <label className="modal-label">
-              status
+              Status
               <input
                 className="mock-num"
                 value={draft.status}
@@ -244,7 +242,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
               />
             </label>
             <label className="modal-label" htmlFor="mock-headers">
-              headers — one "Key: value" per line
+              Headers, one "Key: value" per line
             </label>
             <textarea
               id="mock-headers"
@@ -254,13 +252,13 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
               onChange={(e) => set({ headersText: e.target.value })}
             />
             <label className="modal-label" htmlFor="mock-body">
-              body
+              Body
               {isBinary && (
                 <>
                   {' '}
-                  <span className="badge">binary — sent verbatim</span>
+                  <span className="badge">Binary, sent as it is</span>
                   <button type="button" className="iconbtn" onClick={() => set({ body: '', bodyEncoding: 'utf8' })}>
-                    clear body
+                    Clear body
                   </button>
                 </>
               )}
@@ -284,19 +282,19 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
           />
         )}
         {draft.mode === 'delay' && (
-          <div className="modal-label">the call goes to the real backend; its answer is held back by the delay</div>
+          <div className="modal-label">The call goes to the real backend, and its answer is held back by the delay.</div>
         )}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
           <label className="modal-label" style={{ marginRight: 'auto' }}>
             <input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} />{' '}
-            enabled
+            Enabled
           </label>
           <button type="button" disabled={pending} onClick={onClose}>
-            cancel
+            Cancel
           </button>
           <button type="button" className="modal-send" disabled={pending || !draft.url.trim()} onClick={submit}>
-            {pending ? 'saving…' : 'save'}
+            {pending ? 'Saving…' : 'Save'}
           </button>
         </div>
     </Modal>
@@ -316,12 +314,12 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
 
   return (
     <Modal label="mock rules" onClose={onClose}>
-        <h3>mock rules</h3>
+        <h2>Mock rules</h2>
         <div className="modal-label">
-          the first enabled rule that matches a call answers it. Tip: "mock" in a request's detail pane starts a rule
-          from its captured response.
+          The first enabled rule that matches a call answers it. "Mock this call…" in the ⋯ of an open call starts a rule from
+          its captured response.
         </div>
-        {rules.length === 0 && <div className="modal-label">no rules yet</div>}
+        {rules.length === 0 && <div className="modal-label">No rules yet.</div>}
         <div className="mock-list">
           {rules.map((rule) => (
             <div key={rule.id} className={`mock-item${rule.enabled ? '' : ' off'}`}>
@@ -332,17 +330,17 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
                 onChange={() => act(saveMock({ ...rule, enabled: !rule.enabled }))}
               />
               <span className="mock-id">{rule.id}</span>
-              <span className={`method ${rule.method}`}>{rule.method || 'any'}</span>
+              <span className={`method ${rule.method}`}>{rule.method || 'Any'}</span>
               <span className="mock-url" title={rule.exact ? `exactly ${rule.url}` : `urls with ${rule.url}`}>
                 {rule.exact && <span className="tag">exact</span>}
                 {rule.url}
               </span>
               <span className="mock-what">{ruleSummary(rule)}</span>
               <button type="button" className="iconbtn" onClick={() => setEditing(rule)}>
-                edit
+                Edit
               </button>
               <button type="button" className="iconbtn" onClick={() => act(deleteMock(rule.id))}>
-                delete
+                Delete
               </button>
             </div>
           ))}
@@ -353,15 +351,15 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
             <CopyButton
               className="modal-left"
               text={() => `${JSON.stringify(rules, null, 2)}\n`}
-              label="copy as a mocks file"
+              label="Copy as a mocks file"
               title="rules live in memory: keep them in a file and start with --mocks <file>"
             />
           )}
           <button type="button" onClick={() => setEditing({ ...EMPTY })}>
-            new rule
+            New rule
           </button>
           <button type="button" className="modal-send" onClick={onClose}>
-            close
+            Close
           </button>
         </div>
     </Modal>

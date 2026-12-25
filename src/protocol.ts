@@ -38,6 +38,8 @@ export interface NetbridgeEvent {
   replayOf?: string;
   /** The inbound request whose handling made this call. */
   parentId?: string;
+  /** How many calls of this request left the buffer before it did. RequestStore counts them. */
+  callsDropped?: number;
   /** That it went over HTTP/2, unless the source tells that already. See isHttp2(). */
   http2?: boolean;
   /** The mock rule that answered (or delayed, or failed) this call. */
@@ -282,6 +284,7 @@ const EVENT_FIELDS: readonly (keyof Entry)[] = [
   'url',
   'replayOf',
   'parentId',
+  'callsDropped',
   'http2',
   'mocked',
   'mockAction',
@@ -706,13 +709,43 @@ function fingerprint(text: string): string {
   return (h >>> 0).toString(36);
 }
 
+/** Headers that say who asks, for whom, or in which language: another value can get another answer. */
+const ASKER_HEADER =
+  /(?:authorization|cookie|token|secret|password|key)$|(?:^|[-_])(?:tenant|org|organi[sz]ation|account|user|customer|client|session|company|merchant|team|workspace|project|shop|store|site|realm|subject|language|locale|currency|region)(?:[-_]?(?:id|name|slug|code|domain))?$/;
+/** Claims that differ between two tokens of the same user. */
+const TOKEN_TIMES = new Set(['exp', 'iat', 'nbf', 'jti']);
+
+type AskerFields = Pick<Entry, 'reqHeaders' | 'reqTokens'>;
+
+/** The headers of ASKER_HEADER, in a fixed order. A JWT counts by its claims, which are known when its header is hidden, too. */
+function askerOf({ reqHeaders, reqTokens }: AskerFields): [string, unknown][] {
+  const out: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(reqHeaders ?? {})) {
+    const name = key.toLowerCase();
+    // `accept-language: *` is what fetch adds on its own.
+    if (!ASKER_HEADER.test(name) || value === '*') continue;
+    const tokens = reqTokens?.filter((t) => t.header === name) ?? [];
+    const claims = tokens.map((t) => Object.entries(t.claims).filter(([claim]) => !TOKEN_TIMES.has(claim)).sort(([a], [b]) => (a < b ? -1 : 1)));
+    out.push([name, claims.length > 0 ? claims : value]);
+  }
+  return out.sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/** Whether a header that callKey() goes by was hidden at capture: two calls can differ in it, and nothing here shows that. */
+export function hidesAsker(e: AskerFields): boolean {
+  return askerOf(e).some(([, value]) => typeof value === 'string' && value.includes(REDACTED));
+}
+
 /**
- * What makes two calls the same call: method, url and request body. The body
- * counts, so GraphQL-style POSTs to one endpoint aren't all "duplicates". Of
- * one that was cut (a long prompt) the length counts too.
+ * What makes two calls the same call: method, url, request body, and the
+ * headers that say who asks. The body counts, so GraphQL-style POSTs to one
+ * endpoint aren't all "duplicates". Of one that was cut (a long prompt) the
+ * length counts too.
  */
-export function callKey(e: Pick<Entry, 'method' | 'url'> & { reqBody?: string; reqBodySize?: number }): string {
-  return `${e.method} ${e.url}${e.reqBody ? ` #${fingerprint(e.reqBody)}${e.reqBodySize ? `/${e.reqBodySize}` : ''}` : ''}`;
+export function callKey(e: Pick<Entry, 'method' | 'url'> & AskerFields & { reqBody?: string; reqBodySize?: number }): string {
+  const asker = askerOf(e);
+  const body = e.reqBody ? ` #${fingerprint(e.reqBody)}${e.reqBodySize ? `/${e.reqBodySize}` : ''}` : '';
+  return `${e.method} ${e.url}${body}${asker.length > 0 ? ` @${fingerprint(JSON.stringify(asker))}` : ''}`;
 }
 
 /**
@@ -744,33 +777,42 @@ function stepSlack(durationMs: number): number {
   return Math.min(20, Math.max(2, durationMs * 0.5));
 }
 
+type Timed = Pick<Entry, 'ts' | 'durationMs' | 'state'> & { source?: Source };
+
 /**
- * Sequential steps: runs of calls that overlap in time. Five calls in five
- * steps waited on each other; five in one step ran in parallel. A pending
- * call counts as still running. One answered from a cache is no step: it
- * takes no time worth saving.
+ * The step each call ran in, from 1. Calls that overlap in time share one:
+ * five calls in five steps waited on each other, five in one step ran in
+ * parallel. A pending call counts as still running. One answered from a cache
+ * is in no step: it takes no time worth saving.
  */
-export function callSteps(calls: readonly (Pick<Entry, 'ts' | 'durationMs' | 'state'> & { source?: Source })[]): number {
+export function stepOfEach<T extends Timed>(calls: readonly T[]): Map<T, number> {
   const spans = calls
     .filter((c) => c.source !== 'cache')
-    .map((c) => {
-      const start = startedAt(c);
-      return { start, end: c.state === 'pending' ? Number.POSITIVE_INFINITY : start + (c.durationMs ?? 0) };
+    .map((call) => {
+      const start = startedAt(call);
+      return { call, start, end: call.state === 'pending' ? Number.POSITIVE_INFINITY : start + (call.durationMs ?? 0) };
     })
     .sort((a, b) => a.start - b.start);
-  let steps = 0;
+  const steps = new Map<T, number>();
+  let step = 0;
   let end = Number.NEGATIVE_INFINITY;
   let slack = 0;
   for (const s of spans) {
     // A call recorded as ending a moment after the next one starts still
     // came first (see stepSlack).
-    if (s.start >= end - slack) steps += 1;
+    if (s.start >= end - slack) step += 1;
+    steps.set(s.call, step);
     if (s.end > end) {
       end = s.end;
       slack = stepSlack(s.end - s.start);
     }
   }
   return steps;
+}
+
+/** How many steps the calls ran in, see stepOfEach(). */
+export function callSteps(calls: readonly Timed[]): number {
+  return Math.max(0, ...stepOfEach(calls).values());
 }
 
 // ---------------------------------------------------------------------------

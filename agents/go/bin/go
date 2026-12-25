@@ -29,7 +29,7 @@ if [[ $NETBRIDGE_PORT && $NETBRIDGE_NODE && $1 =~ ^(run|build|test)$ && -f $nb_s
   # The variables that load netbridge into Node are for the programs of the user.
   while IFS= read -r -d '' nb_arg; do
     if [[ $nb_pid ]]; then nb_args+=("$nb_arg"); else nb_pid=$nb_arg; fi
-  done < <(NODE_OPTIONS= BUN_INSPECT_PRELOAD= exec /bin/sh -c 'printf "%s\0" $$; exec "$@"' sh "$NETBRIDGE_NODE" "$nb_script" "$nb_go" "$@" </dev/null)
+  done < <(NODE_OPTIONS= BUN_INSPECT_PRELOAD= /bin/sh -c 'printf "%s\0" $$; exec "$@"' sh "$NETBRIDGE_NODE" "$nb_script" "$nb_go" "$@" </dev/null)
   trap - HUP INT TERM
   # The last one says that all of them are there.
   nb_last=$((${#nb_args[@]} - 1))

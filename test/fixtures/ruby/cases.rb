@@ -525,12 +525,20 @@ Later = Struct.new(:urls) do
   end
 end
 
+# A thread that is at work before the one that started it goes on. That can happen with any.
+class Eager < Thread
+  def initialize(*)
+    super
+    sleep(0.02)
+  end
+end
+
 def app_for(url)
   lambda do |env|
     case env['PATH_INFO']
     when '/now' then [200, { 'content-type' => 'text/plain', 'x-two' => 'a, b' }, [Net::HTTP.get(url['/json'])]]
     when '/later' then [200, { 'content-type' => 'text/plain' }, Later.new([url['/json'], url['/terse']])]
-    when '/in-a-thread' then [200, { 'content-type' => 'text/plain' }, [Thread.new { Net::HTTP.get(url['/gzip']) }.value]]
+    when '/in-a-thread' then [200, { 'content-type' => 'text/plain' }, [Eager.new { Net::HTTP.get(url['/gzip']) }.value]]
     end
   end
 end

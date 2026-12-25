@@ -39,9 +39,9 @@ const MAX_LINES = 5;
 /** The code of netbridge itself. Deno has a url for every file. */
 const OURS = [HOME, pathToFileURL(HOME).href];
 /** Code of packages and package managers, also where Turbopack has it in a file of its own, and in the caches of Deno and Bun. */
-const PACKAGE = /(?:^|[\\/])(?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.|npm[\\/]registry\.npmjs\.org[\\/]|\.bun[\\/]install[\\/]cache[\\/])/;
+export const PACKAGE = /(?:^|[\\/])(?:node_modules[\\/_]|corepack[\\/]|\.yarn[\\/]|\.pnp\.|npm[\\/]registry\.npmjs\.org[\\/]|\.bun[\\/]install[\\/]cache[\\/])/;
 /** Packages that send what others ask them to. In development Next.js runs edge code in here, through two of its own. */
-const HTTP_CLIENT =
+export const HTTP_CLIENT =
   /[\\/](?:node_modules|registry\.npmjs\.org|cache)[\\/](?:undici|axios|got|ky|ofetch|node-fetch|node-fetch-native|cross-fetch|isomorphic-fetch|superagent|needle|request|follow-redirects|http2-wrapper|@grpc[\\/]grpc-js|nice-grpc(?:-common)?|@connectrpc[\\/]connect(?:-node)?|[\w-]+-proxy-agent|next[\\/]dist[\\/](?:compiled[\\/]edge-runtime|server[\\/]web[\\/]sandbox))(?:@[^\\/]*)?[\\/]/;
 /** What loads modules. Further down the stack is who imported one, not who made the call. */
 const LOADER = /^node:internal\/modules\/|[\\/](?:webpack-runtime|\[turbopack\]_runtime)\.js$/;

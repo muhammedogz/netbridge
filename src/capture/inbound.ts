@@ -19,6 +19,7 @@ import { lookAtFetch } from './cached';
 import { now } from './clock';
 import { type InboundContext, runInbound } from './context';
 import { urlOfStream, withoutPseudo } from './http2';
+import { takeRequest, takeUpgrade } from './metro';
 import { serverAction } from './next';
 import { asTrailers, config, emit, headerBlock, nextId, sanitizeHeaders, withoutCredentials } from './shared';
 import { send } from './transport';
@@ -311,6 +312,10 @@ function patchEmit(proto: netType.Server): void {
       if (event === 'listening') {
         const address = this.address();
         if (address && typeof address === 'object') reportPort(address.port);
+      } else if (event === 'request' && args[1] && takeRequest(args[0], args[1])) {
+        return true;
+      } else if (event === 'upgrade' && takeUpgrade(args[0], args[1])) {
+        return true;
       } else {
         ctx = contextFor(this, event, args);
       }

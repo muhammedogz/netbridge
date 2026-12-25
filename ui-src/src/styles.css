@@ -133,7 +133,7 @@ tr.selected { --fg-dim: var(--fg); --red: var(--red-strong); --yellow: var(--yel
 #list tr.spacer td { padding: 0; }
 
 .c-status { width: 59px; }
-.c-method { width: 60px; }
+.c-method { width: 62px; }
 .c-time { width: 68px; }
 .c-bar { width: 110px; }
 .c-size { width: 90px; }
@@ -194,8 +194,8 @@ tr.context .tl { opacity: 0.5; }
 /* Columns give way as the list narrows, for an open entry or in a small window.
    Four always stay: status, method, time and name. */
 @container (max-width: 1000px) { .c-request { display: none; } .c-code { width: 24%; } }
-@container (max-width: 760px) { .c-size { display: none; } }
-@container (max-width: 640px) { .c-bar { display: none; } }
+@container (max-width: 860px) { .c-size { display: none; } }
+@container (max-width: 700px) { .c-bar { display: none; } }
 @container (max-width: 600px) {
   .c-code, .c-calls, .nm > .host { display: none; }
   .c-status { width: 54px; }

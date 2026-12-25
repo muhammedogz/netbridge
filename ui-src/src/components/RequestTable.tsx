@@ -3,6 +3,7 @@ import { startedAt } from '../../../src/protocol';
 import type { CodeLine, InboundKind } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
 import { cutNote, fmtBytes, fmtMs, fmtWaited, isGrpcCall, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
+import { type InView, ROW_HEIGHT, keptTop } from '../scroll';
 import { type Row, type Tree, madeAt } from '../tree';
 import type { Connection } from '../useRequests';
 import type { CapturedRequest } from '../types';
@@ -121,10 +122,11 @@ function Timeline({ r, parent, spanEnd, now }: { r: CapturedRequest; parent: Cap
   );
 }
 
-/** Row height in px; every row is one line (see `tbody tr` in styles.css). */
-const ROW_HEIGHT = 24;
 /** Rows rendered beyond the viewport on each side, so fast scrolls don't flash. */
 const OVERSCAN = 20;
+
+/** Whether the list is scrolled to its end, give or take two rows. */
+const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 60;
 
 /** Stands in for the rows outside the rendered window. */
 function Spacer({ height }: { height: number }) {
@@ -336,14 +338,16 @@ export function RequestTable({
   const listRef = useRef<HTMLElement>(null);
   const stickRef = useRef(true);
   const [view, setView] = useState({ top: 0, height: 800 });
-  /** The rows in view, and how far the first one is scrolled out of it. */
-  const inViewRef = useRef<{ ids: string[]; offset: number }>({ ids: [], offset: 0 });
+  const inViewRef = useRef<InView>({ ids: [], offset: 0 });
   /** The selection that was last brought into view. */
   const shownRef = useRef<string | null>(null);
+  const foldsRef = useRef(collapsed);
+  /** Whether a call is open; one that left the buffer no longer is. */
+  const open = selectedId !== null && byId.has(selectedId);
 
   const look = () => {
     const el = listRef.current;
-    if (!el) return;
+    if (!el || el.clientHeight === 0) return;
     const top = el.scrollTop;
     const first = Math.floor(top / ROW_HEIGHT);
     const count = Math.ceil(el.clientHeight / ROW_HEIGHT) + 1;
@@ -351,35 +355,44 @@ export function RequestTable({
     setView((v) => (v.top === top && v.height === el.clientHeight ? v : { top, height: el.clientHeight }));
   };
 
+  /** After the rows or the size of the list changed. */
+  const place = (reading: string | null) => {
+    const el = listRef.current;
+    if (!el) return;
+    if (el.clientHeight === 0) {
+      // On a narrow screen the open call covers the list, which comes back to where it was.
+      if (inViewRef.current.ids.length > 0) stickRef.current = false;
+      return;
+    }
+    if (stickRef.current && !open) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      const top = keptTop(rows.map((row) => row.r.id), inViewRef.current, reading);
+      if (top !== undefined) el.scrollTop = top;
+    }
+    // Rows that came in below an open call may have left the end far away.
+    stickRef.current = atEnd(el);
+    look();
+  };
+  const placeRef = useRef(place);
+  placeRef.current = place;
+
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const update = () => {
-      if (stickRef.current) el.scrollTop = el.scrollHeight;
-      setView({ top: el.scrollTop, height: el.clientHeight });
-    };
-    update();
-    const ro = new ResizeObserver(update);
+    const ro = new ResizeObserver(() => placeRef.current(null));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  // Follow new rows while the user is at the bottom. Anywhere else, what they
-  // are looking at stays put when rows above it come (the list is grouped) or
-  // go (the buffer is full).
+  // Follow new rows while the user is at the bottom and has no call open. If
+  // not, what they are looking at stays put when rows above it come (the list
+  // is grouped) or go (the buffer is full): the open call if it is in view.
+  // Around a fold it is the first row, so the caret stays under the pointer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run whenever the rows change
   useLayoutEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    if (stickRef.current) {
-      el.scrollTop = el.scrollHeight;
-    } else {
-      const { ids, offset } = inViewRef.current;
-      const at = new Map(rows.map((row, i) => [row.r.id, i]));
-      const kept = ids.findIndex((id) => at.has(id));
-      if (kept >= 0) el.scrollTop = ((at.get(ids[kept]) as number) - kept) * ROW_HEIGHT + offset;
-    }
-    look();
+    place(foldsRef.current === collapsed ? selectedId : null);
+    foldsRef.current = collapsed;
   }, [rows]);
 
   // A selection made elsewhere (a link in the detail pane) scrolls into view,
@@ -387,7 +400,7 @@ export function RequestTable({
   // biome-ignore lint/correctness/useExhaustiveDependencies: only on a new selection, or until its row shows up
   useLayoutEffect(() => {
     const el = listRef.current;
-    if (!el || shownRef.current === selectedId) return;
+    if (!el || el.clientHeight === 0 || shownRef.current === selectedId) return;
     const idx = selectedId ? rows.findIndex((row) => row.r.id === selectedId) : -1;
     if (idx < 0 && selectedId) return;
     shownRef.current = selectedId;
@@ -434,8 +447,8 @@ export function RequestTable({
       aria-label="requests: ↑ ↓ to move, ? for all keys"
       onScroll={() => {
         const el = listRef.current;
-        if (!el) return;
-        stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        if (!el || el.clientHeight === 0) return;
+        stickRef.current = atEnd(el);
         look();
       }}
     >

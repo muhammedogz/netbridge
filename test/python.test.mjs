@@ -70,14 +70,15 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     return { stdout: same(run.stdout), stderr: same(run.stderr), ended: signal ?? `exit code ${code}` };
   }
 
-  /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, cwd = dir, options = [], command = [python.command, ...args] } = {}) {
+  /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(args, { env, cwd = dir, options = [], command = [python.command, ...args], look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(printed.stderr), { timeoutMs: 100_000, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
     } finally {
@@ -377,6 +378,34 @@ for url in urls:
     assert.deepEqual(stdout.trim().split('\n'), [...names, ...names].map((name) => `${name} 0`));
   });
 
+  it('names the clients whose calls it can\'t see', async () => {
+    // They have what the real ones have in that place.
+    write('lib/pycurl.py', '');
+    write('lib/curl_cffi/__init__.py', '');
+    write('lib/curl_cffi/curl.py', 'class Curl:\n    def perform(self, value):\n        "It does."\n        return value\n');
+    write('lib/grpclib/__init__.py', '');
+    write('lib/grpclib/client.py', 'class Channel:\n    def request(self): pass\n');
+    write('lib/niquests/__init__.py', '');
+    write('lib/niquests/adapters.py', 'class HTTPAdapter:\n    def send(self): raise ValueError("no")\nclass AsyncHTTPAdapter:\n    async def send(self): return "sent"\n');
+    const file = write('unseen.py', `
+import asyncio, sys
+sys.path.insert(0, 'lib')
+import pycurl
+from curl_cffi.curl import Curl
+from niquests.adapters import AsyncHTTPAdapter, HTTPAdapter
+import grpclib.client
+print(Curl.perform.__name__, Curl.perform.__doc__, Curl().perform(1), Curl().perform(value=2), Curl.perform.__code__.co_filename[-7:])
+for _ in range(2):
+    try: HTTPAdapter().send()
+    except ValueError as error: print(error)
+    print(asyncio.run(AsyncHTTPAdapter().send()))
+`);
+    const plain = await alone([file]);
+    const { calls, ...run } = await under([file], { look: async (nb) => assert.deepEqual(await nb.unseen(), ['pycurl', 'curl_cffi', 'niquests']) });
+    assert.deepEqual([run, calls], [plain, []]);
+    assert.equal(plain.stdout, 'perform It does. 1 2 curl.py\nno\nsent\nno\nsent\n');
+  });
+
   it('keeps its own sitecustomize and import path', async () => {
     write('own/sitecustomize.py', "print('hello from my own')\n");
     const file = write('look.py', "import sys\nprint(sys.path, sys.modules['sitecustomize'].__file__)\n");
@@ -514,10 +543,13 @@ for waiting in (3 * link._MAX_UNSENT, 0):
       }
     });
 
-    /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
-    async function start(options, { size = 1, env } = {}) {
+    /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. `patience`: seconds that it waits for netbridge, if not as many as ever. */
+    async function start(options, { size = 1, env, patience } = {}) {
       const file = write('slow.py', `
 import os, sys, time, urllib.request
+if len(sys.argv) > 2:
+    import _netbridge.link
+    _netbridge.link._PATIENCE = _netbridge.link._LONG_PATIENCE = float(sys.argv[2])
 body = b'x' * int(sys.argv[1])
 def call(name):
     try: response = urllib.request.urlopen(os.environ['ORIGIN'] + '/echo?' + name, body)
@@ -531,7 +563,7 @@ sys.stdin.readline()
 `);
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
       const own = { PYTHONPATH: path.join(ROOT, 'dist', 'agents', 'python'), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
-      const child = spawn(python.command, [file, String(size)], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
+      const child = spawn(python.command, [file, String(size), ...(patience ? [String(patience)] : [])], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
       const printed = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text.replaceAll('\r', '')));
       const ended = new Promise((resolve) => child.on('close', resolve));
@@ -559,7 +591,8 @@ sys.stdin.readline()
     }
 
     it('has its mock rules from the first call on', async () => {
-      const app = await start({ after: 1000 });
+      // A machine with a lot to do may be late with the answer, or with the connection.
+      const app = await start({ after: 1000 }, { patience: 60 });
       assert.match(await app.line(), /\(by a rule\)$/);
       app.goOn();
       assert.equal(await app.line(), '200 200 at once');

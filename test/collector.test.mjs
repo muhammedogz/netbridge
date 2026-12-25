@@ -95,7 +95,7 @@ describe('the live feed', () => {
     const hub = new SseHub();
     store.record(event('large', 'end', { resBody: 'x'.repeat(1024 * 1024) }));
     store.record(event('open', 'start'));
-    hub.subscribe(req, res, store.values(), [{ id: 'm1' }]);
+    hub.subscribe(req, res, store.values(), [{ id: 'm1' }], ['one']);
     // Its first part is on the way when the other entry moves on.
     for (const e of [event('open', 'response', { status: 200 }), event('open', 'end', { status: 200, resBody: 'text' })]) {
       store.record(e);
@@ -105,15 +105,36 @@ describe('the live feed', () => {
       await sleep(5);
       res.emit('drain');
     }
-    await waitFor(() => written.length === 5, { label: 'all that was written' });
+    await waitFor(() => written.length === 6, { label: 'all that was written' });
     req.emit('close');
     // As text it could wait for a 'drain' that never comes, see writeText.
     assert.ok(written.every(Buffer.isBuffer));
-    const [mocks, first, second, ...live] = written.map((text) => [/^event: (.*)$/m.exec(text)?.[1], JSON.parse(/^data: (.*)$/m.exec(text)[1])]);
-    assert.deepEqual(mocks, ['mocks', [{ id: 'm1' }]]);
+    const [mocks, unseen, first, second, ...live] = written.map((text) => [/^event: (.*)$/m.exec(text)?.[1], JSON.parse(/^data: (.*)$/m.exec(text)[1])]);
+    assert.deepEqual([mocks, unseen], [['mocks', [{ id: 'm1' }]], ['unseen', ['one']]]);
     assert.deepEqual([first[0], first[1].map((e) => e.id)], ['snapshot', ['large']]);
     assert.deepEqual([second[0], second[1].map((e) => [e.id, e.state, e.status])], ['snapshot', [['open', 'pending', undefined]]]);
     assert.deepEqual(live.map(([name, e]) => [name, e.phase]), [[undefined, 'response'], [undefined, 'end']]);
+  });
+});
+
+describe('clients whose calls can\'t be seen', () => {
+  it('are named once each, whatever becomes of the list', async () => {
+    const told = [];
+    const collector = await startCollector(0, { token: TOKEN, onUnseen: (client) => told.push(client) });
+    const api = `http://127.0.0.1:${collector.port}`;
+    const unseen = async () => (await (await fetch(`${api}/api/health`)).json()).unseen;
+    const say = (...clients) => fetch(`${api}/ingest`, { method: 'POST', headers: { 'x-netbridge-token': TOKEN }, body: clients.map((client) => `${JSON.stringify({ kind: 'unseen', client })}\n`).join('') });
+    try {
+      assert.deepEqual(await unseen(), []);
+      await say('Reactor Netty', 'Reactor Netty', '', 7, 'x'.repeat(81), 'pycurl');
+      await fetch(`${api}/api/clear`, json({}));
+      assert.deepEqual(await unseen(), ['Reactor Netty', 'pycurl']);
+      assert.deepEqual([told, collector.unseen(), collector.size()], [['Reactor Netty', 'pycurl'], told, 0]);
+      await say(...Array.from({ length: 30 }, (_, i) => `client ${i}`));
+      assert.equal((await unseen()).length, 20);
+    } finally {
+      await collector.close();
+    }
   });
 });
 

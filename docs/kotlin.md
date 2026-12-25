@@ -39,6 +39,6 @@ Ktor's client makes a call in a coroutine of its own. So the list has the name o
 
 What doesn't work yet:
 
-- Ktor's client engines CIO and Apache5, and its server engines CIO and Netty, aren't captured.
+- Ktor's client engines CIO and Apache5, and its server engines CIO and Netty, aren't captured. When a call goes through one of those clients, netbridge names it above the list.
 - Kotlin/Native and Kotlin/JS run without this agent. Kotlin/JS on Node is covered by [the one for Node](node.md).
 - The [limits of Java](java.md) apply here too.

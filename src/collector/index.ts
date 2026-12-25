@@ -6,7 +6,7 @@
  *   GET  /events        SSE stream of capture events (backlog + live)
  *   POST /ingest        NDJSON capture events from preloaded app processes
  *   GET  /api/health    discovery: { app: "netbridge", version, requests, now,
- *                       ports, cwd, command }
+ *                       ports, unseen, cwd, command }
  *   GET  /api/requests  JSON dump of the merged request table; optional query:
  *                       parent=<id> source=<s> since=<ms> q=<text> limit=<n>
  *                       summary=1
@@ -37,10 +37,15 @@ const MAX_JSON_BYTES = Math.max(4 * 1024 * 1024, 8 * BODY_LIMIT);
 /** How long close() waits for the last events, coming in and going out. */
 const CLOSE_MS = 500;
 
+/** Names of clients to keep, more than any app has. */
+const MAX_UNSEEN = 20;
+
 export interface CollectorHandle {
   port: number;
   /** Requests in the buffer. */
   size(): number;
+  /** Clients that the app has made calls with, but whose calls can't be seen. */
+  unseen(): string[];
   /** Whether a process of the app has listened for requests. */
   hasServer(): boolean;
   /** Take in what the app's processes still have to say, pass it on, and stop. */
@@ -50,6 +55,8 @@ export interface CollectorHandle {
 export interface CollectorOptions {
   /** Told once, of the first call that the app makes: its method, and its url without the query. */
   onFirstCall?: (call: string) => void;
+  /** Told once of each client that the app makes calls with, but whose calls can't be seen. */
+  onUnseen?: (client: string) => void;
   /** `--hide` patterns the UI seeds its filter box with (view only). */
   exclude?: string[];
   /** Secret the preloaded processes send with /ingest (x-netbridge-token). */
@@ -160,12 +167,22 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     }
   }
 
+  // They stay when the list is cleared, as they are about the app and not about a call.
+  const unseen = new Set<string>();
+  function onUnseen(client: string): void {
+    if (unseen.has(client) || unseen.size >= MAX_UNSEEN) return;
+    unseen.add(client);
+    hub.named('unseen', [...unseen]);
+    options.onUnseen?.(client);
+  }
+
   const ingest = new Ingest({
     store,
     mocks,
     cwd: options.cwd ?? process.cwd(),
     record,
     onListen: (port, pid) => ports.set(port, pid),
+    onUnseen,
   });
 
   async function resend(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -238,11 +255,11 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       res.writeHead(204).end();
       return;
     }
-    if (method === 'GET' && pathname === '/events') return hub.subscribe(req, res, store.values(), mocks.list());
+    if (method === 'GET' && pathname === '/events') return hub.subscribe(req, res, store.values(), mocks.list(), [...unseen]);
     if (method === 'GET' && pathname === '/api/health') {
       const live = [...ports].filter(([, pid]) => alive(pid)).map(([port]) => port);
       const { cwd, command } = options;
-      const health: Health = { app: 'netbridge', version, requests: store.size, now: Date.now(), ports: live, cwd, command };
+      const health: Health = { app: 'netbridge', version, requests: store.size, now: Date.now(), ports: live, unseen: [...unseen], cwd, command };
       return sendJson(res, 200, health);
     }
     if (method === 'GET' && pathname === '/api/requests') {
@@ -313,7 +330,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         server.removeListener('error', onError);
         const address = server.address();
         listeningPort = address && typeof address === 'object' ? address.port : port;
-        resolve({ port: listeningPort, size: () => store.size, hasServer: () => ports.size > 0, close });
+        resolve({ port: listeningPort, size: () => store.size, unseen: () => [...unseen], hasServer: () => ports.size > 0, close });
       };
       server.once('error', onError);
       server.once('listening', onListening);

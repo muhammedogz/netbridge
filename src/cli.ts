@@ -41,6 +41,7 @@ import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
 import { rustEnv } from './rust';
 import { packageVersion } from './version';
+import { LIMITS_URL } from './protocol';
 import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
 
@@ -220,8 +221,6 @@ function hasTerminal(): boolean {
 
 /** Time a child gets to end by a Ctrl+C that may have reached it already. */
 const SIGINT_GRACE_MS = 5000;
-/** What netbridge can't see, and why. */
-const MISSING = 'https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md#what-it-cant-do';
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -275,6 +274,7 @@ async function main(): Promise<void> {
     command: shellCommand ?? command.join(' '),
     cwd: process.cwd(),
     onFirstCall: (call) => talks && say(`[netbridge] first call: ${call} → ${url}`),
+    onUnseen: (client) => talks && say(`[netbridge] the app makes calls with ${client}, which netbridge can't see yet: ${LIMITS_URL}`),
   });
   const url = `http://localhost:${collector.port}`;
   const { preload, env } = captureEnv(options, collector.port, token);
@@ -377,8 +377,8 @@ async function main(): Promise<void> {
       return;
     }
     await collector.close();
-    if (talks && interactive && keepOpen === undefined && isScript && collector.size() === 0) {
-      say(`\n[netbridge] no HTTP calls seen. If there were some: ${MISSING}`);
+    if (talks && interactive && keepOpen === undefined && isScript && collector.size() === 0 && collector.unseen().length === 0) {
+      say(`\n[netbridge] no HTTP calls seen. If there were some: ${LIMITS_URL}`);
     }
     process.exit(code);
   });

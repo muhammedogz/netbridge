@@ -83,14 +83,15 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     return { stdout: same(run.stdout), stderr: same(run.stderr), ended: signal ?? `exit code ${code}` };
   }
 
-  /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, app, command = commandOf(args, app), options = [], cli, timeoutMs = 100_000 } = {}) {
+  /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(args, { env, app, command = commandOf(args, app), options = [], cli, timeoutMs = 100_000, look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd: dir, cli });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(printed.stderr), { timeoutMs, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
     } finally {
@@ -426,7 +427,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const of = (...clients) => clients.flatMap((client) => CASES.map((name) => client + name));
       const runs = [
         ['javax', ...of('url', 'ok'), 'okEnqueue', 'okWebSocket', 'secureUrl', 'secureOkHttp'],
-        ['javax', ...of('hc4', 'hc5'), 'secureApache4', 'secureApache5', 'httpServersPool', 'httpServersFails'],
+        ['javax', ...of('hc4', 'hc5'), 'unseenApache5', 'secureApache4', 'secureApache5', 'httpServersPool', 'httpServersFails'],
         ['grpc', 'grpcUnary', 'grpcStreams', 'grpcRefused', 'grpcCancelled'],
         ['javax', 'tomcat9Pool', 'tomcat9Async', 'tomcat9Fails', 'tomcat9Timer', 'tomcat9Chain', 'jetty9Dispatch', 'jetty9Fork', ...(version >= 11 ? ['jdkAsync', 'jdkWebSocket', 'jdkSecure', 'jdkBadRequests', ...of('jdk')] : [])],
       ];
@@ -447,6 +448,14 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         }
       }));
     });
+  });
+
+  it('names a client whose calls it can\'t see', async () => {
+    const args = ['Cases', 'unseen*'];
+    const plain = await alone(args);
+    assert.equal(plain.stdout.match(/"route":"json"/g)?.length, 2, plain.stdout);
+    const { calls, ...run } = await under(args, { look: async (nb) => assert.deepEqual(await nb.unseen(), ["Apache's async client"]) });
+    assert.deepEqual([run, calls], [plain, []]);
   });
 
   it('is not harmed by a netbridge that is broken', async () => {

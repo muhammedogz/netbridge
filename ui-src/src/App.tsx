@@ -13,6 +13,7 @@ import { MocksDialog } from './components/Mocks';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Tabs } from './components/Tabs';
 import { TopBar } from './components/TopBar';
+import { UnseenClients } from './components/UnseenClients';
 import { hostOf, statusName } from '../../src/protocol';
 import { failedAlone } from './findings';
 import { exported, failedIn, isInbound, listedIn, matchingIn, ranked, slowestFirst } from './list';
@@ -42,7 +43,7 @@ function idFromHash(): string | null {
 }
 
 export function App({ config }: { config: ViewConfig }) {
-  const { requests, connection, clearAll, mocks } = useRequests(config.bufferLimit);
+  const { requests, connection, clearAll, mocks, unseen } = useRequests(config.bufferLimit);
   const { grouped } = useSettings();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [showMocks, setShowMocks] = useState(false);
@@ -242,6 +243,7 @@ export function App({ config }: { config: ViewConfig }) {
           netbridge isn't running any more: this is what it had captured, and export still saves it. Once it runs again, the list starts over.
         </div>
       )}
+      <UnseenClients clients={unseen} />
       <main className={selected ? 'has-detail' : ''}>
         <RequestTable
           key={tab}

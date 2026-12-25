@@ -226,10 +226,15 @@ export interface Health {
   now: number;
   /** Ports the captured app processes listen on; tells collectors apart. */
   ports?: number[];
+  /** Clients that the app has made calls with, but whose calls netbridge can't see. */
+  unseen?: string[];
   /** Where netbridge was started, and the command it runs. */
   cwd?: string;
   command?: string;
 }
+
+/** What netbridge can't see, and why. */
+export const LIMITS_URL = 'https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md#what-it-cant-do';
 
 /** The first port the collector tries, and how many it goes through. */
 export const DEFAULT_PORT = 4499;

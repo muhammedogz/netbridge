@@ -1,3 +1,4 @@
+import { LIMITS_URL } from '../../../src/protocol';
 import type { Connection } from '../useRequests';
 
 /** What the list says before the first request: how to get one, and what to check when none comes. */
@@ -32,6 +33,12 @@ export function FirstRun({ connection, grouped, onHelp }: { connection: Connecti
           the app has to run under netbridge: <code>npx netbridge &lt;your dev command&gt;</code>
         </li>
         <li>only the server's calls show here; the browser's own are in its DevTools</li>
+        <li>
+          some languages and HTTP clients{' '}
+          <a href={LIMITS_URL} target="_blank" rel="noreferrer">
+            don't work yet
+          </a>
+        </li>
         <li>
           a shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code> or{' '}
           <code>DOTNET_STARTUP_HOOKS</code> can leave netbridge out; have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}

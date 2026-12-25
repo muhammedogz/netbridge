@@ -41,8 +41,8 @@ export function FirstRun({ connection, grouped, onHelp }: { connection: Connecti
           .
         </li>
         <li>
-          A shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code> or{' '}
-          <code>DOTNET_STARTUP_HOOKS</code> can leave netbridge out. Have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}
+          A shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code>,{' '}
+          <code>DOTNET_STARTUP_HOOKS</code>, <code>JAVA_TOOL_OPTIONS</code> or <code>PHP_INI_SCAN_DIR</code> can leave netbridge out. Have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}
           <code>PYTHONPATH="src:$PYTHONPATH"</code>, <code>RUBYOPT="-W0 $RUBYOPT"</code>.
         </li>
       </ul>

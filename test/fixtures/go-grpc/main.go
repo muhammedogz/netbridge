@@ -147,7 +147,7 @@ func main() {
 	left.Send(&pb.StreamingInputCallRequest{Payload: payload("f")})
 	conn.Close()
 	_, err = left.CloseAndRecv()
-	fmt.Println("left open", show(nil, err))
+	fmt.Println("left open", err != nil) // whether it is the call or the connection that ends first
 	rpcs.Stop()
 
 	nobody, _ := grpc.NewClient("127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))

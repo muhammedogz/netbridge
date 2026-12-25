@@ -58,6 +58,7 @@ switch ($argv[1]) {
         try {
             while (true) {
                 $get('again');
+                usleep(500); // or the list gets so long that it lets go of the first call
             }
         } catch (RuntimeException $error) {
             echo $error->getMessage(), "\n";

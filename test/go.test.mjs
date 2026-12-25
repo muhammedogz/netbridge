@@ -569,7 +569,7 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         'grpc POST /StreamingOutputCall {"response_parameters":[{"size":1},{"size":2}]} > 200 0 [{"payload":{"body":"MA=="}},{"payload":{"body":"MQ=="}}]',
         'grpc POST /StreamingInputCall [{"payload":{"body":"YWJj"}},{"payload":{"body":"ZGU="}}] > 200 0 {"aggregated_payload_size":5}',
         /^grpc POST \/StreamingOutputCall \{"response_parameters":\[\{\},\{\},\{\}\]\} > 200 1 context canceled \[.*\] cancelled$/,
-        'grpc POST /StreamingInputCall [{"payload":{"body":"Zg=="}}] > 1 grpc: the client connection is closing grpc: the client connection is closing',
+        /^grpc POST \/StreamingInputCall \[\{"payload":\{"body":"Zg=="\}\}\] > (1 grpc: the client connection is closing grpc: the client connection|14 transport is closing transport) is closing$/,
         refused,
         ...Array(2).fill('http POST /h2c ab > 201 HTTP/2.0 ab'),
       ];

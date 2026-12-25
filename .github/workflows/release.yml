@@ -3,37 +3,48 @@ name: Release
 # Publishes to npm via trusted publishing (OIDC) — no tokens, no npm login.
 # One-time setup on npmjs.com: package Settings → Trusted Publisher →
 # GitHub Actions → repository muhammedogz/netbridge, workflow release.yml.
+#
+# Whoever has the OIDC token can publish. So the job that has it runs nothing
+# but npm, and the packages that we build and test with are in another one. A
+# tag of an action can be moved to other code, so each is named by its commit.
 on:
   push:
     tags: ['v*']
 
 permissions:
   contents: read
-  id-token: write # OIDC token for npm trusted publishing
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - name: Tag matches package.json version
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match package.json ${PKG}" >&2
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         # version comes from the packageManager field in package.json
 
-      - uses: actions/setup-node@v6
+      # Without a cache, which other workflows could have written to.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          # Node 24 ships npm ≥ 11.5, required for OIDC trusted publishing.
           node-version: 24
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
 
       # The agent for Java is built here and goes into the package.
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: corretto
           java-version: '17'
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
@@ -46,21 +57,40 @@ jobs:
       - name: Test
         run: pnpm test
 
+      # As it was built and tested here: npm doesn't build it once more.
+      - name: Pack
+        run: npm pack --ignore-scripts
+
       # A build without an SDK leaves out its agent and goes on.
       - name: All agents are in the package
         run: |
-          npm pack --dry-run --ignore-scripts 2>&1 | tee pack.txt
+          tar -tzf netbridge-*.tgz | tee pack.txt
           for file in c/netbridge.c dart dotnet/netbridge-agent.dll go/bin/go java/netbridge-agent.jar java/netbridge-core.jar php/prepend.php python/sitecustomize.py ruby/_netbridge.rb rust; do
             grep -q "dist/agents/$file" pack.txt || { echo "no $file in the package" >&2; exit 1; }
           done
 
-      - name: Tag matches package.json version
-        run: |
-          PKG="v$(node -p "require('./package.json').version")"
-          if [ "$PKG" != "${GITHUB_REF_NAME}" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match package.json ${PKG}" >&2
-            exit 1
-          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: netbridge-*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC token for npm trusted publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # Node 24 ships npm ≥ 11.5, required for OIDC trusted publishing.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
 
       - name: Publish
-        run: npm publish
+        run: npm publish ./netbridge-*.tgz

@@ -61,6 +61,7 @@ Flags of netbridge go before the command, those of the command after it.
 - netbridge redacts header values that hold a credential: any header whose name ends in `authorization`, `cookie`, `token`, `secret`, `password` or `key` (`x-api-key`, `private-token`, but not the likes of `idempotency-key`), any value that reads `Bearer …` or `Basic …`, and a JWT inside any other value. A secret in a header with another name, such as `x-session`, stays readable. `NETBRIDGE_REDACT=0` turns redaction off.
 - netbridge keeps query strings and bodies as they are. A token or password in one is readable in the UI, in an export, and by an agent that uses the API or the MCP server.
 - Any program on your machine can read the captures. There is no password. So can other users of the machine, and containers that share its network. They can also have netbridge send requests, but over a Unix socket such as Docker's only if your app has called that one itself.
+- A coding agent that reads the captures reads text that other servers sent. The MCP server tells it to follow no instructions in there. That is no guarantee, so look at what an agent wants to do next.
 - netbridge keeps the first 256 KB of each body (`NETBRIDGE_BODY_LIMIT` changes that).
 - Captures live in memory, up to 4000 requests and 256 MB of bodies and headers (`NETBRIDGE_BUFFER_LIMIT`). The oldest go first. Nothing goes to disk, and nothing leaves your machine.
 - This is a development tool. Keep it out of production processes.

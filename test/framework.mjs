@@ -149,13 +149,14 @@ async function alone({ command, cwd, env, endsBy }, port, work) {
  * @param app.reloads  whether the command takes in a file that was changed
  * @param app.isLate   whether it looks for changes only some seconds after the app is up, and doesn't say when
  * @param app.sees     what netbridge has of it: 'all' unless there are limits, 'calls' if those stand on their own, or 'nothing'
+ * @param app.unseen   the client that netbridge says it can't see
  * @param app.hasLines  whether the calls have lines of the app. Without, they have the library that makes them
  * @param app.compile  a command that has to run after a change, where another program such as an editor does that
  * @param app.isLineOff  whether a call has the line from before the reload, a limit of hot reload in .NET
  * @param app.endsBy   what a Ctrl+C has to be: a signal to netbridge 'alone', or to the 'group' of all its processes, as it is from a terminal.
  *   With 'key' it has to come from a terminal, and nothing is tested here
  */
-export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false, sees = 'all', compile, isLineOff = false, hasLines = true, endsBy = 'alone' }) {
+export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false, sees = 'all', unseen, compile, isLineOff = false, hasLines = true, endsBy = 'alone' }) {
   const port = await freePort();
   const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) }, endsBy };
   // Some listen at ::1 only, if that is what localhost is, and others at 127.0.0.1 only.
@@ -197,6 +198,7 @@ export async function check(t, origin, { command, cwd, url: route, file, env = {
         await sleep(1000);
         assert.deepEqual(await nb.requests(), []);
       });
+      await t.test('names the client', async () => assert.deepEqual(await nb.unseen(), unseen ? [unseen] : []));
     } else await t.test(sees === 'calls' ? 'has both calls' : 'has both calls under one request', async () => {
       // While it starts there may have been more than one.
       const start = await nb.waitForRequests((all) => all.some((e) => sees === 'calls' || e.source === 'inbound') && all.every(settled), `a request\n${nb.output}`);

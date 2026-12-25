@@ -9,7 +9,7 @@ import { processEnded, startedAt } from '../protocol';
 import type { NetbridgeEvent } from '../protocol';
 import { AgentReader } from './agents';
 import type { MockStore } from './mocks';
-import { type RequestStore, isEvent, isLast, isListen } from './store';
+import { type RequestStore, isEvent, isLast, isListen, isUnseen } from './store';
 
 const NEWLINE = 10;
 
@@ -57,6 +57,7 @@ export interface IngestOptions {
   cwd: string;
   record: (event: NetbridgeEvent) => void;
   onListen: (port: number, pid: number) => void;
+  onUnseen: (client: string) => void;
 }
 
 export class Ingest {
@@ -67,7 +68,7 @@ export class Ingest {
   constructor(private readonly options: IngestOptions) {}
 
   handle(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const { record, onListen, mocks, cwd } = this.options;
+    const { record, onListen, onUnseen, mocks, cwd } = this.options;
     const open = new Set<string>();
     const take = (event: NetbridgeEvent) => {
       if (isLast(event)) open.delete(event.id);
@@ -85,6 +86,7 @@ export class Ingest {
         return; // skip malformed lines
       }
       if (isListen(message)) onListen(message.port, message.pid);
+      else if (isUnseen(message)) onUnseen(message.client);
       else if (agent) agent.read(message);
       else if (isEvent(message)) take(message);
     });

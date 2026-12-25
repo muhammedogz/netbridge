@@ -69,6 +69,10 @@ button.theme svg { width: 14px; height: 14px; display: block; }
 
 /* netbridge can't be reached; a moment's delay, so a mere reconnect doesn't flash it */
 #lost { padding: 6px 12px; background: var(--bg2); border-bottom: 1px solid var(--yellow); color: var(--yellow); flex-shrink: 0; animation: appear 1s steps(1) backwards; }
+#unseen { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; background: var(--bg2); border-bottom: 1px solid var(--yellow); color: var(--fg-dim); flex-shrink: 0; }
+#unseen b { color: var(--yellow); font-weight: normal; }
+#unseen a, #empty a { color: var(--accent); }
+#unseen button { background: none; border: 0; padding: 0 4px; color: inherit; cursor: pointer; }
 @keyframes appear { from { visibility: hidden; margin-bottom: -28px; } }
 
 /* structured filter chips */

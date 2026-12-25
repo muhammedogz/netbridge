@@ -52,8 +52,8 @@ const APPS = {
     },
     // The servers of these two are built on Netty, and so are their own clients.
     ...[
-      { name: 'Quarkus', folder: 'quarkus', command: ['mvn', '-B', 'quarkus:dev'], env: { QUARKUS_ANALYTICS_DISABLED: 'true' } },
-      { name: 'Micronaut', folder: 'micronaut', command: ['mvn', '-B', 'mn:run'] },
+      { name: 'Quarkus', folder: 'quarkus', command: ['mvn', '-B', 'quarkus:dev'], unseen: 'the client of Vert.x', env: { QUARKUS_ANALYTICS_DISABLED: 'true' } },
+      { name: 'Micronaut', folder: 'micronaut', command: ['mvn', '-B', 'mn:run'], unseen: 'the client of Micronaut' },
     ].flatMap((app) => [
       { ...app, name: `${app.name} with its own client`, url: '/checkout', file: 'src/main/java/shop/Checkout.java', sees: 'nothing' },
       { ...app, name: `${app.name} with the client of the JDK`, url: '/plain', file: 'src/main/java/shop/Plain.java', sees: 'calls' },
@@ -71,10 +71,10 @@ const APPS = {
     ...[
       ['netty', 'okhttp', 'calls'],
       ['cio', 'java', 'calls'],
-      ['netty', 'cio', 'nothing'],
-      ['cio', 'apache5', 'nothing'],
+      ['netty', 'cio', 'nothing', 'the CIO engine of Ktor'],
+      ['cio', 'apache5', 'nothing', "Apache's async client"],
       ['tomcat', 'okhttp', 'all'],
-    ].map(([server, client, sees]) => ({
+    ].map(([server, client, sees, unseen]) => ({
       name: `Ktor on ${server} with ${client}`,
       folder: 'ktor',
       command: [...GRADLE, 'run'],
@@ -83,6 +83,7 @@ const APPS = {
       url: '/checkout',
       file: 'src/main/kotlin/shop/App.kt',
       sees,
+      unseen,
       // Its client goes on in a coroutine of its own, away from the code that asked for the call.
       hasLines: false,
     })),

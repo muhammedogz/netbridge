@@ -397,6 +397,11 @@ describe('in a terminal', { skip: process.platform !== 'linux' || spawnSync('scr
     const none = terminal([process.execPath, '-e', '0']);
     assert.equal(await none.exited, 0);
     assert.match(none.output, /no HTTP calls seen/);
+    const message = `JSON.stringify({ kind: "unseen", client: "pycurl" })`;
+    const unseen = terminal([process.execPath, '-e', `fetch("http://127.0.0.1:" + process.env.NETBRIDGE_PORT + "/ingest", { method: "POST", headers: { "x-netbridge-token": process.env.NETBRIDGE_TOKEN }, body: ${message} })`]);
+    assert.equal(await unseen.exited, 0);
+    assert.match(unseen.output, /the app makes calls with pycurl, which netbridge can't see yet: https:/);
+    assert.doesNotMatch(unseen.output, /no HTTP calls seen/);
     const server = terminal([process.execPath, '-e', 'const s = require("http").createServer().listen(0, () => fetch(process.env.ORIGIN + "/json").then((r) => r.text()).then(() => setTimeout(() => process.exit(0), 300)))']);
     assert.equal(await server.exited, 0);
     assert.doesNotMatch(server.output, /until Ctrl/);

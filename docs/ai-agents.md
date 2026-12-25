@@ -36,7 +36,7 @@ The endpoints, all on `127.0.0.1`:
 |---|---|
 | `GET /api/requests` | every captured request as a JSON array, with headers, full bodies, timing, source lines (`stack`) and errors. Optional query: `q=<text>` (in the url, headers, bodies or error), `parent=<id>` (the calls one inbound request made), `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` (no headers or bodies) |
 | `GET /api/requests/<id>` | one entry |
-| `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, cwd, command }`, so scripts can find a running collector. `now` is its clock, `ports` are the ones the app listens on, and `cwd` and `command` say what was started where |
+| `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, unseen, cwd, command }`, so scripts can find a running collector. `now` is its clock, `ports` are the ones the app listens on, `unseen` names the HTTP clients that the app uses but netbridge can't see, and `cwd` and `command` say what was started where |
 | `GET /events` | SSE stream: the mock rules (`mocks`), the capture so far in one or more `snapshot` events, then live capture events |
 | `POST /api/clear` | empties the capture buffer |
 | `POST /api/resend` | re-sends a captured request. `{"id"}` sends it as it was; add `method`, `url`, `headers` or `body` to edit it first. `headers` go on top of the captured ones: `null` leaves one out, and `"replaceHeaders": true` sends only yours. `"body": null` sends none. Needs `content-type: application/json`. Returns the finished replay entry |

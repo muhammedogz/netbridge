@@ -84,6 +84,7 @@ Each of these is in [reference.md](reference.md):
 
 Check these before suspecting netbridge:
 
+- The app makes them with a client that netbridge can't see. `unseen` in `/api/health` names it.
 - The app was started outside netbridge, or this is a different netbridge run (check `/api/health`'s `ports` against the app's port).
 - The code didn't run: a function under `'use cache'` or `unstable_cache`, or a whole page on an ISR hit, makes no `fetch` while its result is cached. In development, request the page with `cache-control: no-cache` to run everything again. A plain `fetch` that the cache answered is listed, with `source: "cache"`.
 - It ran in Edge code of Next.js (Edge middleware / route handlers) and the cache answered it. What such code sends is listed, as `source: "undici"` and without a `stack`.

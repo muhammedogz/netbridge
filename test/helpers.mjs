@@ -252,6 +252,10 @@ export async function runCli({ args = [], command, env = {}, cwd, waitForUrl = t
       const res = await fetch(`${handle.base}/api/requests`);
       return res.json();
     },
+    /** The clients that it can't see. */
+    async unseen() {
+      return (await (await fetch(`${handle.base}/api/health`)).json()).unseen;
+    },
     /** Poll /api/requests until `predicate(list)` holds. */
     async waitForRequests(predicate, label = 'captured requests') {
       return waitFor(

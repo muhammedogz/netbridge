@@ -1,0 +1,49 @@
+package netbridge;
+
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Clients whose calls the agent can't tell about, as they do their own reading and writing in event loops. The
+ * collector hears which of them the app uses, once it makes a call with one. Else its list would just stay empty.
+ */
+final class Unseen extends Hook {
+    private static final Set<String> TOLD = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+    private final String client;
+
+    private Unseen(String client) {
+        this.client = client;
+    }
+
+    /** What each of them goes through for a call. What is not in one of the versions is no trouble. */
+    static void addTo(Weaver weaver) {
+        String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client";
+        add(weaver, "Reactor Netty (WebClient)", "reactor/netty/http/client/HttpClientConnect$MonoHttpConnect", "subscribe");
+        add(weaver, "the client of Vert.x", "io/vertx/core/http/impl/HttpClientImpl", "request");
+        add(weaver, "the client of Micronaut", "io/micronaut/http/client/netty/DefaultHttpClient", "sendRequestWithRedirects", "exchange");
+        add(weaver, "the CIO engine of Ktor", "io/ktor/client/engine/cio/CIOEngine", "execute");
+        add(weaver, "AsyncHttpClient", "org/asynchttpclient/DefaultAsyncHttpClient", "execute");
+        add(weaver, "Armeria", "com/linecorp/armeria/client/HttpClientDelegate", "execute");
+        add(weaver, jetty, "org/eclipse/jetty/client/HttpDestination", "send");
+        add(weaver, jetty, "org/eclipse/jetty/client/transport/HttpDestination", "send");
+        add(weaver, apache, "org/apache/http/impl/nio/client/InternalHttpAsyncClient", "execute");
+        add(weaver, apache, "org/apache/http/impl/nio/client/MinimalHttpAsyncClient", "execute");
+        add(weaver, apache, "org/apache/hc/client5/http/impl/async/InternalAbstractHttpAsyncClient", "doExecute");
+        add(weaver, apache, "org/apache/hc/client5/http/impl/async/AbstractMinimalHttpAsyncClientBase", "doExecute");
+        add(weaver, aws, "software/amazon/awssdk/http/nio/netty/NettyNioAsyncHttpClient", "execute");
+        add(weaver, aws, "software/amazon/awssdk/http/crt/AwsCrtAsyncHttpClient", "execute");
+        add(weaver, "the AWS SDK's CRT client", "software/amazon/awssdk/http/crt/AwsCrtHttpClient", "prepareRequest");
+    }
+
+    private static void add(Weaver weaver, String client, String type, String... methods) {
+        for (String method : methods) weaver.add(type, method, "", new Unseen(client));
+    }
+
+    @Override
+    Object before(Object self, Object[] args) {
+        if (!TOLD.contains(client) && !Agent.isForBuild() && TOLD.add(client)) Link.send(new Message().add("kind", "unseen").add("client", client));
+        return null;
+    }
+}

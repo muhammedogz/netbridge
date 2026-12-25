@@ -77,6 +77,11 @@ function named({ port, health }: Running): string {
   return cwd || command ? `${port} (${what.filter(Boolean).join(', ')})` : String(port);
 }
 
+/** Why calls of the app may be missing from a list. */
+function unseenBy({ health: { unseen } }: Running): string {
+  return unseen?.length ? `(the app also makes calls with ${unseen.join(' and ')}. netbridge can't see those, so they are missing here)\n` : '';
+}
+
 function within(dir: string, parent: string): boolean {
   const rel = path.relative(parent, dir);
   return !path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..';
@@ -100,14 +105,14 @@ function distance({ health }: Running): number {
  * To change something (`writes`) it has to be: another project's app may be
  * the only one running.
  */
-async function collector(args: Args, writes = false): Promise<{ base: string; note: string; cwd?: string }> {
+async function collector(args: Args, writes = false): Promise<{ base: string; note: string; unseen: string; cwd?: string }> {
   const at = (port: number) => `http://127.0.0.1:${port}`;
   // NETBRIDGE_PORT in the MCP server's env pins the collector.
   const pinned = args.port || process.env.NETBRIDGE_PORT;
   if (pinned) {
     const port = Number(pinned);
     const it = await probe(port);
-    if (it) return { base: at(port), note: '', cwd: it.health.cwd };
+    if (it) return { base: at(port), note: '', unseen: unseenBy(it), cwd: it.health.cwd };
     const others = await running();
     const from = args.port ? '' : ' (from NETBRIDGE_PORT)';
     const hint = others.length ? `. Running: ${others.map(named).join('; ')}. Pass "port" to use one of them` : '';
@@ -131,7 +136,7 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
   } else if (best.health.cwd && distance(best) === 3) {
     note = `(collector ${named(best)}, which is not this directory)\n`;
   }
-  return { base: at(best.port), note, cwd: best.health.cwd };
+  return { base: at(best.port), note, unseen: unseenBy(best), cwd: best.health.cwd };
 }
 
 async function api<T>(base: string, path: string, init?: RequestInit): Promise<T> {
@@ -388,7 +393,7 @@ const tools: Tool[] = [
     },
     annotations: READS,
     async run(args) {
-      const { base, note, cwd = '' } = await collector(args);
+      const { base, note, unseen, cwd = '' } = await collector(args);
       const q = new URLSearchParams({ summary: '1' });
       if (args.parent) q.set('parent', String(args.parent));
       if (args.source) q.set('source', String(args.source));
@@ -405,9 +410,9 @@ const tools: Tool[] = [
       const total = list.length;
       const limit = Number(args.limit) > 0 ? Number(args.limit) : 50;
       list = list.slice(-limit);
-      if (total === 0) return `${note}no matching requests`;
+      if (total === 0) return `${note}${unseen}no matching requests`;
       const head = total > list.length ? `showing the newest ${list.length} of ${total}\n` : '';
-      return note + head + list.map((e) => line(e, `  ${clock(startedAt(e))}`)).join('\n');
+      return note + unseen + head + list.map((e) => line(e, `  ${clock(startedAt(e))}`)).join('\n');
     },
   },
   {
@@ -417,9 +422,9 @@ const tools: Tool[] = [
     inputSchema: { type: 'object', properties: { ...PORT_PROP } },
     annotations: READS,
     async run(args) {
-      const { base, note } = await collector(args);
+      const { base, note, unseen } = await collector(args);
       const stats = hostStats(await api<EntrySummary[]>(base, '/api/requests?summary=1'));
-      if (stats.length === 0) return `${note}no outbound calls captured yet`;
+      if (stats.length === 0) return `${note}${unseen}no outbound calls captured yet`;
       const rows = stats.map((h) =>
         [
           h.host,
@@ -432,7 +437,7 @@ const tools: Tool[] = [
           .filter(Boolean)
           .join('  ')
       );
-      return note + rows.join('\n');
+      return note + unseen + rows.join('\n');
     },
   },
   {

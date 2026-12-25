@@ -41,7 +41,7 @@ It groups the calls of a server under the request they were made for. Spring Boo
 
 A few things don't work, or work differently:
 
-- Calls through clients built on Netty don't show up yet. That is `WebClient`, `AsyncHttpClient`, Vert.x and the async clients of AWS. Neither do those of the Jetty client and of Apache's async client. The requests that a WebFlux app gets don't show up either, so its calls stand on their own.
+- Calls through clients built on Netty don't show up yet. That is `WebClient`, `AsyncHttpClient`, Vert.x and the async clients of AWS. Neither do those of the Jetty client and of Apache's async client. The requests that a WebFlux app gets don't show up either, so its calls stand on their own. netbridge names a client that it can't see, once your app makes a call with it.
 - netbridge gets into Java through `JAVA_TOOL_OPTIONS`, and each JVM prints a line on stderr that starts with `Picked up JAVA_TOOL_OPTIONS`. When npm or another program on Node sets that variable for your app, netbridge adds its option to the new value. In a Makefile or a shell file it can't, and the list stays empty. Write `JAVA_TOOL_OPTIONS="-Xmx1g $JAVA_TOOL_OPTIONS"` there, or `$$JAVA_TOOL_OPTIONS` in a Makefile.
 - Native images of GraalVM run without it.
 - An app that has a class archive of its own (`-XX:SharedArchiveFile`, `-XX:AOTCache`) starts without the archive, and the JVM prints a warning. With `-XX:AOTMode=on` the JVM doesn't start at all, so leave that option out.

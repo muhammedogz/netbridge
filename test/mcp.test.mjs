@@ -209,6 +209,20 @@ describe('netbridge mcp', () => {
     assert.equal((await nb.requests()).length, 0);
   });
 
+  it('says whose calls are missing from its lists', async () => {
+    const collector = await startCollector(0, { token: 'token' });
+    try {
+      const body = ['pycurl', 'curl_cffi'].map((client) => `${JSON.stringify({ kind: 'unseen', client })}\n`).join('');
+      await fetch(`http://127.0.0.1:${collector.port}/ingest`, { method: 'POST', headers: { 'x-netbridge-token': 'token' }, body });
+      for (const tool of ['list_requests', 'list_hosts']) {
+        assert.match((await mcp.tool(tool, { port: collector.port })).text, /^\(the app also makes calls with pycurl and curl_cffi\. netbridge can't see those.*\)\nno /);
+      }
+      assert.doesNotMatch((await mcp.tool('list_requests')).text, /can't see/);
+    } finally {
+      await collector.close();
+    }
+  });
+
   it('reports a missing collector as a tool error', async () => {
     const { text, isError } = await mcp.tool('list_requests', { port: 1 });
     assert.equal(isError, true);

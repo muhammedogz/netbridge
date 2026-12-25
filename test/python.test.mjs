@@ -70,14 +70,15 @@ describe('an app on Python', { skip: !python && !given && 'not installed', concu
     return { stdout: same(run.stdout), stderr: same(run.stderr), ended: signal ?? `exit code ${code}` };
   }
 
-  /** The same under netbridge, with the calls it has in the end. */
-  async function under(args, { env, cwd = dir, options = [], command = [python.command, ...args] } = {}) {
+  /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+  async function under(args, { env, cwd = dir, options = [], command = [python.command, ...args], look } = {}) {
     const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd });
     try {
       const { printed } = nb;
       const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
       await waitFor(() => end.test(printed.stderr), { timeoutMs: 100_000, label: `the end of the command\n${nb.output}` });
       const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+      await look?.(nb);
       const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
       return { stdout: same(printed.stdout), stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
     } finally {
@@ -375,6 +376,34 @@ for url in urls:
     assert.deepEqual([stderr, ended, calls], ['', 'exit code 0', []]);
     const names = ['urllib', ...python.packages.filter((name) => ['requests', 'httpx', 'aiohttp'].includes(name))];
     assert.deepEqual(stdout.trim().split('\n'), [...names, ...names].map((name) => `${name} 0`));
+  });
+
+  it('names the clients whose calls it can\'t see', async () => {
+    // They have what the real ones have in that place.
+    write('lib/pycurl.py', '');
+    write('lib/curl_cffi/__init__.py', '');
+    write('lib/curl_cffi/curl.py', 'class Curl:\n    def perform(self, value):\n        "It does."\n        return value\n');
+    write('lib/grpclib/__init__.py', '');
+    write('lib/grpclib/client.py', 'class Channel:\n    def request(self): pass\n');
+    write('lib/niquests/__init__.py', '');
+    write('lib/niquests/adapters.py', 'class HTTPAdapter:\n    def send(self): raise ValueError("no")\nclass AsyncHTTPAdapter:\n    async def send(self): return "sent"\n');
+    const file = write('unseen.py', `
+import asyncio, sys
+sys.path.insert(0, 'lib')
+import pycurl
+from curl_cffi.curl import Curl
+from niquests.adapters import AsyncHTTPAdapter, HTTPAdapter
+import grpclib.client
+print(Curl.perform.__name__, Curl.perform.__doc__, Curl().perform(1), Curl().perform(value=2), Curl.perform.__code__.co_filename[-7:])
+for _ in range(2):
+    try: HTTPAdapter().send()
+    except ValueError as error: print(error)
+    print(asyncio.run(AsyncHTTPAdapter().send()))
+`);
+    const plain = await alone([file]);
+    const { calls, ...run } = await under([file], { look: async (nb) => assert.deepEqual(await nb.unseen(), ['pycurl', 'curl_cffi', 'niquests']) });
+    assert.deepEqual([run, calls], [plain, []]);
+    assert.equal(plain.stdout, 'perform It does. 1 2 curl.py\nno\nsent\nno\nsent\n');
   });
 
   it('keeps its own sitecustomize and import path', async () => {

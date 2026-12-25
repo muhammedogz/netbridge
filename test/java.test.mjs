@@ -639,7 +639,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
     async function start(options, { what = 'slow', size = 1, option, env } = {}) {
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
-      const own = { JAVA_TOOL_OPTIONS: javaOptions(AGENT, option), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' };
+      const own = { JAVA_TOOL_OPTIONS: javaOptions(AGENT, option), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
       const [file, ...args] = commandOf(['Others', what, String(size)]);
       const child = spawn(file, args, { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
       const printed = { stdout: '', stderr: '' };

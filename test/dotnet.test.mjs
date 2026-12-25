@@ -576,7 +576,7 @@ app.Run();
     /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
     async function start(options, { size = 1, env } = {}) {
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
-      const own = { DOTNET_STARTUP_HOOKS: HOOK, NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' };
+      const own = { DOTNET_STARTUP_HOOKS: HOOK, NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
       const child = spawn(dotnet, [APP, 'slow', String(size)], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
       const printed = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text.replaceAll('\r', '')));

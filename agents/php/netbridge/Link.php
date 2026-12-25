@@ -42,7 +42,6 @@ final class Link
     /** How many bytes have come in. */
     private static int $count = 0;
     private static array $rules = [];
-    private static bool $hasAnnounced = false;
 
     public static function send(array $message): void
     {
@@ -189,7 +188,6 @@ final class Link
         do {
             if (self::read(\max(0.0, $until - self::now()))) {
                 self::$isKnown = true;
-                self::announce();
                 return true;
             }
         } while (self::$socket && self::now() < $until);
@@ -276,15 +274,5 @@ final class Link
             }
         }
         self::forget();
-    }
-
-    /** For a person at a terminal only: a program that runs this one may read what it prints. */
-    private static function announce(): void
-    {
-        if (self::$hasAnnounced || \PHP_SAPI !== 'cli' || !\defined('STDERR') || Agent::setting('quiet') === '1' || !\stream_isatty(\STDERR)) {
-            return;
-        }
-        self::$hasAnnounced = true;
-        \fwrite(\STDERR, '[netbridge] capturing HTTP in pid ' . \getmypid() . " \u{2192} http://localhost:" . Agent::setting('port') . "\n");
     }
 }

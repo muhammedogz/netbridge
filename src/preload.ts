@@ -16,7 +16,6 @@
 import * as fs from 'fs';
 import { createRequire } from 'module';
 import * as path from 'path';
-import { isatty } from 'tty';
 import { pathForTasks, takeOut } from './front';
 import { settingsIn } from './handover';
 import { quoteNodeOption, takeRequires } from './quote';
@@ -158,11 +157,6 @@ try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     else if (self && !deno) require('./children').keepInChildren(self);
     if (/\/turbo\/bin\/turbo$/.test(main) && process.env.PATH) process.env.PATH = pathForTasks(process.env.PATH);
-    // For a person at a terminal only: a program that runs this one may read
-    // what it prints.
-    if (setting('NETBRIDGE_QUIET') !== '1' && isatty(2)) {
-      say(`[netbridge] capturing server-side HTTP in pid ${process.pid} → http://localhost:${port}`);
-    }
   }
 } catch (err) {
   say(`[netbridge] failed to initialize capture: ${(err as Error).message}`);

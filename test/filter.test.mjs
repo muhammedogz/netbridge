@@ -129,6 +129,7 @@ eq(visible('host:=api.example.com'), ['users', 'created', 'deleted'], 'host:= ta
 eq(visible('-host:=localhost:4318'), allBut('traces', 'metrics'), 'host:= can be negated');
 eq(visible('path:/v1/'), ['traces', 'metrics'], 'path: matches the path');
 eq(visible('path:page=2'), ['users'], 'path: includes the query string');
+eq(visible('path:=/users'), ['users'], 'path:= takes the path whatever its query');
 eq(visible('path:localhost'), [], 'path: does not look at the host');
 eq(visible('url:localhost:4318'), ['traces', 'metrics'], 'url: ignores bodies');
 eq(visible('method:post'), ['traces', 'metrics', 'created'], 'method: matches the method');

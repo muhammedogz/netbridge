@@ -30,7 +30,7 @@ Options, which go before the command:
   -p, --port <n>       port of the UI (${DEFAULT_PORT}, or the next free one)
   --hide <text>        start with the calls hidden that have this in their url
   --mocks <file>       load mock rules from this file, and save them there
-  --overlay            show a bubble on the pages of the app
+  --overlay            show a bubble on the pages of the app (servers on Node)
   --keep-open          keep the UI when the command ends, until Ctrl+C. In a
                        terminal that is so for scripts that have made calls.
   --no-keep-open       always end with the command
@@ -41,7 +41,7 @@ Examples:
   netbridge next dev --turbopack
   netbridge --open python manage.py runserver
   netbridge --hide localhost:4318 pnpm dev
-  netbridge --mocks api.mocks.json node import.js
+  netbridge --mocks api.mocks.json go run .
 
 Environment variables and more: https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md`);
 }

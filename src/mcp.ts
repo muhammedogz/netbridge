@@ -122,7 +122,7 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
   const [best, next] = found;
   if (!best) {
     throw new ToolError(
-      `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first, e.g. \`npx netbridge next dev\`.`
+      `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first: \`npx netbridge <its usual dev command>\`.`
     );
   }
   if (writes && distance(best) === 3) {

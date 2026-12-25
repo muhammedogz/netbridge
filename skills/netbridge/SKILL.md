@@ -1,11 +1,11 @@
 ---
 name: netbridge
-description: netbridge captures the outbound HTTP and gRPC calls that a server, script or test makes, with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the page render or API route that made it. No code changes. Works for Node.js, Next.js, Bun, Deno, Python, Ruby, .NET, Java, Kotlin, PHP, Go, Rust and Dart with their usual clients and frameworks, for React Native, Expo and Flutter apps on a phone or emulator, and on Linux for curl in shell scripts and C or C++ with libcurl. Use when you need to see what an app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per page, tell a cached Next.js fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
+description: netbridge captures the outbound HTTP and gRPC calls that a server, script or test makes, with full decoded bodies, headers, status, timing and the source line each call came from, grouped under the request it was made for. No code changes. Works for Node.js, Next.js, Bun, Deno, Python, Ruby, .NET, Java, Kotlin, PHP, Go, Rust and Dart with their usual clients and frameworks, for React Native, Expo and Flutter apps on a phone or emulator, and on Linux for curl in shell scripts and C or C++ with libcurl. Use when you need to see what an app actually sent or received, debug a backend call (4xx/5xx, wrong payload, missing auth), find which code makes a call, find request waterfalls or repeated calls per request, tell a cached Next.js fetch from a real one, mock or slow down a backend without code changes, or wire netbridge into an agent over MCP.
 ---
 
 # netbridge
 
-Browser DevTools shows browser → server traffic. netbridge shows the other half: what the server process itself sends **out**, with request and response bodies, and which inbound request (page render, API route, server action) each call belongs to. No code changes: it preloads into the process through `NODE_OPTIONS` (`BUN_INSPECT_PRELOAD` for Bun, `PYTHONPATH` for Python, `RUBYOPT` for Ruby, `DOTNET_STARTUP_HOOKS` for .NET, `JAVA_TOOL_OPTIONS` for Java, `PHP_INI_SCAN_DIR` for PHP). Go and Rust programs load nothing at startup, so there it gets in while `go` or `cargo` builds them.
+Browser DevTools shows browser → server traffic. netbridge shows the other half: what the server process itself sends **out**, with request and response bodies, and which inbound request (a page, an API route, a gRPC method) each call belongs to. No code changes: it gets into the process through a variable that the language reads at startup (`NODE_OPTIONS` for Node and Deno, `BUN_INSPECT_PRELOAD` for Bun, `PYTHONPATH` for Python, `RUBYOPT` for Ruby, `DOTNET_STARTUP_HOOKS` for .NET, `JAVA_TOOL_OPTIONS` for Java, `PHP_INI_SCAN_DIR` for PHP). Go and Rust programs load nothing at startup, so there it gets in while `go` or `cargo` builds them.
 
 ## 1. Run the app through it
 
@@ -57,7 +57,7 @@ Reading entries:
 - `source`: `fetch`, `http` (the `http`/`https` modules: axios, got, node-fetch…, and every HTTP call of an app in another language), `http2` (the `http2` module), `grpc`, `undici`, `cache` (Next.js answered it, no request went out), `replay` (a resend), or `inbound` (a request **your server received**).
 - `stack` lists the lines of the app's code that led to the call, the innermost first: `{ file, line, column, name }`, with `file` relative to where netbridge was started. The first is often a shared API helper; the page or component is further down. **Open that file instead of searching for the url.** It names a file in `node_modules`, `site-packages` or `gems` when only a package was on the stack. It is missing for clients that send later (got, superagent), for Edge code, and under `next start` when the build made no source maps for the server (webpack builds without `experimental.serverSourceMaps`).
 - `cache` on a `source: "cache"` entry: `hit` means the Next.js cache had the answer (`cacheReason` says why: `revalidate: 60`, `force-cache`), `shared` means it was given the response to an equal call of the same render, or its error. The body is what the app got.
-- `parentId` links a call to the `inbound` entry it was made for. Summaries of inbound entries carry `kind` (`page`, `navigation`, `prefetch`, `action`, `api`), and a Next.js server action carries `serverAction: { id, name, file }`. `GET /api/requests?parent=<inbound id>` lists one page render's calls. An inbound request appears only once it made an outbound call. `http2: true` says that it came over HTTP/2. A call of source `http` can have it too.
+- `parentId` links a call to the `inbound` entry it was made for. Summaries of inbound entries carry `kind` (`page`, `navigation`, `prefetch`, `action`, `api`), and a Next.js server action carries `serverAction: { id, name, file }`. `GET /api/requests?parent=<inbound id>` lists the calls of one request. An inbound request appears only once it made an outbound call. `http2: true` says that it came over HTTP/2. A call of source `http` can have it too.
 - Response bodies are decompressed (gzip/br/deflate); a compressed request body is kept as it is. Binary bodies are base64 (`reqBodyEncoding` / `resBodyEncoding: "base64"`); text that wasn't UTF-8 on the wire names its charset (`reqBodyCharset` / `resBodyCharset`); bodies over the cap set `reqBodyTruncated` / `resBodyTruncated`. Redacted header values read `«redacted»`.
 - `mocked` names the mock rule that applied to the call, `mockAction` what it did: `response` and `fail` replaced the backend's answer, `delay` only held it back.
 - `cancelled: true`: the app stopped reading before the body ended. A long body it never reads leaves the entry `pending`, with a `status`. `hops`: the requests of a redirect that was followed.
@@ -77,7 +77,7 @@ Each of these is in [reference.md](reference.md):
 
 - **Mock a backend**: canned response, network failure, or added latency for matching calls, live in a running app, no code change.
 - **Resend** a captured request as-is or edited (method, url, headers, body).
-- **Waterfalls and repeated calls**: what one page render called, in what order, and which calls ran more than once.
+- **Waterfalls and repeated calls**: what one request called, in what order, and which calls ran more than once.
 - **MCP server**: `npx netbridge mcp` gives an agent the same abilities as tools.
 
 ## When a call seems missing
@@ -86,11 +86,11 @@ Check these before suspecting netbridge:
 
 - The app makes them with a client that netbridge can't see. `unseen` in `/api/health` names it.
 - The app was started outside netbridge, or this is a different netbridge run (check `/api/health`'s `ports` against the app's port).
-- The code didn't run: a function under `'use cache'` or `unstable_cache`, or a whole page on an ISR hit, makes no `fetch` while its result is cached. In development, request the page with `cache-control: no-cache` to run everything again. A plain `fetch` that the cache answered is listed, with `source: "cache"`.
-- It ran in Edge code of Next.js (Edge middleware / route handlers) and the cache answered it. What such code sends is listed, as `source: "undici"` and without a `stack`.
-- It was a `fetch` that a mock library inside the app (MSW, nock) answered.
+- On Next.js: the code didn't run. A function under `'use cache'` or `unstable_cache`, or a whole page on an ISR hit, makes no `fetch` while its result is cached. In development, request the page with `cache-control: no-cache` to run everything again. A plain `fetch` that the cache answered is listed, with `source: "cache"`.
+- On Next.js: it ran in Edge code (Edge middleware / route handlers) and the cache answered it. What such code sends is listed, as `source: "undici"` and without a `stack`.
+- A mock library inside the app answered it, such as MSW, nock or Python's `responses`.
 - It went over a WebSocket: of that you see the handshake at most.
-- The app's `NODE_OPTIONS` was replaced where netbridge can't add to it: under `deno task`, in a shell file, a Makefile or a `bun run` script that something else than netbridge starts, or on Windows under `bun run`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
+- On Node and Deno: `NODE_OPTIONS` was replaced where netbridge can't add to it: under `deno task`, in a shell file, a Makefile or a `bun run` script that something else than netbridge starts, or on Windows under `bun run`. Write `NODE_OPTIONS="$NODE_OPTIONS …"` there.
 - It came from a program in a language that netbridge doesn't know, such as Elixir or Swift.
 - It was made by `curl`, or by a C or C++ program: that works on Linux with glibc and `cc` only, and not for `/usr/bin/curl`, `sudo curl`, wget, a static libcurl or a script that sets a new `PATH`. `NETBRIDGE_DEBUG=1 npx netbridge …` says why the library was left out.
 - On Python: `PYTHONPATH` was replaced in a Makefile, a Procfile or a shell file. Write `PYTHONPATH="src:$PYTHONPATH"` there, or `$$PYTHONPATH` in a Makefile.

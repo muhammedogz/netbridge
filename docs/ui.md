@@ -117,7 +117,7 @@ Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS 
 
 Under `next start` a call has its line if the build made source maps for your server code. Next.js 16 makes them with Turbopack, its default bundler. For a webpack build, the default in older versions, set `experimental: { serverSourceMaps: true }` in `next.config.js`.
 
-Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. The Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent, got and Connect's client for Node do that too, and their calls have no line. Neither has a request that an undici `Pool` held back until one of its connections was free.
+Sometimes your code isn't on the stack when a call is made. A telemetry exporter runs on a timer of its own, so the list names the package. On Node, the Stripe and Anthropic SDKs send from a later tick and show up the same way. superagent, got and Connect's client for Node do that too, and their calls have no line. Neither has a request that an undici `Pool` held back until one of its connections was free.
 
 ## Filtering
 

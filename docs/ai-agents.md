@@ -19,7 +19,7 @@ claude mcp add netbridge -- npx -y netbridge mcp
 | `list_requests` | lists captures with the lines of code that made them, filtered by url, text in headers or bodies, method, status, source, code, age, or the inbound request that made the calls |
 | `list_hosts` | calls, failures and p50/p95/max duration per backend host |
 | `get_request` | one request with its source lines, headers and decoded bodies |
-| `get_call_tree` | one page render's calls with timing, repeats and sequential steps |
+| `get_call_tree` | the calls of one inbound request with timing, repeats and sequential steps |
 | `resend_request` | re-sends a capture, optionally edited |
 | `clear_requests` | empties the buffer before the agent triggers something |
 | `list_mocks`, `set_mock`, `delete_mock` | stub a backend while the agent works |

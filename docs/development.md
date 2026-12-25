@@ -52,6 +52,9 @@ netbridge next dev
         │  for .NET DOTNET_STARTUP_HOOKS, for Java JAVA_TOOL_OPTIONS,
         │  for PHP PHP_INI_SCAN_DIR; Go and Rust programs are built with it)
         │
+        ├─ in other languages an agent runs in the process: it does the same
+        │  as the preload, for the clients and servers of that language
+        │
         └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
            (Next.js workers included; env vars propagate where CLI flags can't)
              ├─ wraps globalThis.fetch       → fetch, ky, …
@@ -65,7 +68,7 @@ netbridge next dev
              └─ streams events to the collector (fire-and-forget)
 ```
 
-- The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
+- On Node, the preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
 - If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
 - In every other language an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. In Java it adds a few instructions to the classes of the clients and servers as the JVM loads them. In PHP it changes the calls in the source as PHP loads a file. Go and Rust compile changed copies of their HTTP libraries. [docs/agents.md](agents.md) describes what an agent has to do, for anyone who'd like to add a language.
 - netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.

@@ -382,9 +382,9 @@ const tools: Tool[] = [
         source: {
           type: 'string',
           enum: ['fetch', 'http', 'http2', 'grpc', 'undici', 'cache', 'replay', 'inbound'],
-          description: 'what made it. cache: answered by Next.js without a request, from its cache or along with an equal call',
+          description: 'what made it. http: the http module of Node, and every HTTP call of an app in another language. cache: answered by Next.js without a request, from its cache or along with an equal call',
         },
-        from: { type: 'string', description: 'only calls made from this code: a file path or a part of one, a line such as "app/page.tsx:12", or a function name' },
+        from: { type: 'string', description: 'only calls made from this code: a file path or a part of one, a line such as "app/page.tsx:12" or "shop/views.py:12", or a function name' },
         parent: { type: 'string', description: 'only calls made while handling this inbound request id' },
         sinceSeconds: { type: 'number', description: 'only requests active in the last N seconds, or still running' },
         limit: { type: 'number', description: 'newest N matches (default 50)' },
@@ -465,7 +465,7 @@ const tools: Tool[] = [
   {
     name: 'get_call_tree',
     description:
-      'The outbound calls one inbound request (a page render, an API route) made, as a timeline: start offset, duration, status, duplicated calls and how many sequential steps they took. Omit id for the latest inbound request.',
+      'The outbound calls one inbound request (for a page, an API route, …) made, as a timeline: start offset, duration, status, duplicated calls and how many sequential steps they took. Omit id for the latest inbound request.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', description: 'inbound request id' }, ...PORT_PROP },
@@ -537,7 +537,7 @@ const tools: Tool[] = [
   {
     name: 'set_mock',
     description:
-      'Add a mock rule, or replace the rule with the same id. Matching calls from the app (fetch, axios, got, …) get the canned response, a delay, or a network failure, with no change to the app. Takes effect immediately. The first enabled rule that matches wins.',
+      'Add a mock rule, or replace the rule with the same id. Matching HTTP calls of the app get the canned response, a delay, or a network failure, in any language and with no change to the app. It does not work for gRPC calls. Takes effect immediately. The first enabled rule that matches wins.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -608,7 +608,7 @@ const META = 'io.modelcontextprotocol';
 const CACHE = { ttlMs: 300_000, cacheScope: 'public' };
 
 const INSTRUCTIONS =
-  'netbridge captures the outbound HTTP calls of a server-side app started through it (`npx netbridge <dev command>`), with full bodies. Use list_requests to see traffic, get_request for bodies, get_call_tree for what one page render or API route called, resend_request to replay, and set_mock to stub a backend.';
+  'netbridge captures the outbound HTTP and gRPC calls of a server, script or mobile app started through it (`npx netbridge <dev command>`), in most languages and with full bodies. Use list_requests to see traffic, get_request for bodies, get_call_tree for what one inbound request called, resend_request to replay, and set_mock to stub a backend.';
 
 type Id = number | string;
 type Params = Record<string, any>;

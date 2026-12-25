@@ -9,7 +9,7 @@ npx netbridge --keep-open cargo test
 npx netbridge sh -c "cargo build && ./target/debug/shop"
 ```
 
-This works on Linux and macOS, from Rust 1.75 on. A call shows up with its headers, its bodies and the lines of your code it came from. Mock rules apply to all calls but gRPC.
+This works on Linux and macOS, from Rust 1.79 on. With an older one your app runs without netbridge. A call shows up with its headers, its bodies and the lines of your code it came from. Mock rules apply to all calls but gRPC.
 
 netbridge captures:
 

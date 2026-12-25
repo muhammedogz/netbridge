@@ -346,7 +346,7 @@ jobs:
         apps: ['new,old']
         include:
           - os: ubuntu-latest
-            rust: '1.75.0'
+            rust: '1.79.0'
             apps: old
     steps:
       - uses: actions/checkout@v6

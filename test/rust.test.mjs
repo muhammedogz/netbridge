@@ -34,6 +34,9 @@ if (!missing && !given) {
   else if (spawnSync('cargo', ['-V']).status !== 0) missing = 'there is no cargo';
 }
 
+/** Older ones build without netbridge, as they don't tell `cargo install` apart from the rest. */
+const isOldCargo = !missing && Number(/^cargo 1\.(\d+)/.exec(spawnSync('cargo', ['-V'], { encoding: 'utf8' }).stdout)?.[1]) < 79;
+
 /** Run a command to its end. */
 async function run(command, { cwd, env, input } = {}) {
   const child = spawn(command[0], command.slice(1), { cwd, env: { ...process.env, ...env }, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
@@ -55,7 +58,7 @@ const contentOf = (folder) => Object.fromEntries(fs.readdirSync(folder, { recurs
 }));
 
 for (const app of (given ?? 'new,old').split(',')) {
-  describe(`an app in Rust, built with the ${app} crates`, { skip: missing }, () => {
+  describe(`an app in Rust, built with the ${app} crates`, { skip: missing || (isOldCargo && 'netbridge needs Rust 1.79') }, () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nb-rust-')));
     const project = path.join(APPS, app);
     const target = path.join(TARGETS, app);
@@ -635,13 +638,13 @@ describe('the wrapper for rustc', () => {
     };
     const [built, put] = [path.join(project, 'target', 'debug', 'tool'), path.join(root, 'bin', 'tool')];
     const to = ['--path', '.', '--root', root];
-    assert.equal(await has(['build'], built), true);
+    assert.equal(await has(['build'], built), !isOldCargo);
     assert.equal(await has(['install', '--debug', ...to], put), false);
-    assert.equal(await has(['build'], built), true, 'the build after an install');
+    assert.equal(await has(['build'], built), !isOldCargo, 'the build after an install');
     assert.equal(await has(['--color', 'never', 'install', '--debug', '--force', ...to], put), false);
     fs.rmSync(path.join(project, 'target'), { recursive: true });
     assert.equal(await has(['put-it', ...to], put), false);
-    assert.equal(await has(['make'], built), true);
+    assert.equal(await has(['make'], built), !isOldCargo);
     assert.equal(await has(['put-it', ...to], put), false);
     assert.equal(await has(['build'], built, { CARGO_TARGET_DIR: env.CARGO_TARGET_DIR, CARGO_NET_OFFLINE: 'true' }), false);
   });

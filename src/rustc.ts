@@ -57,6 +57,13 @@ function folderOfCargo(): string | undefined {
 }
 
 /**
+ * Whether this cargo asks the wrapper for the version, see rustc.sh. The ones
+ * before 1.79 ask rustc itself. With them `cargo install` would take the crates
+ * of a build that has netbridge in it.
+ */
+const isNewCargo = () => Number(/^cargo 1\.(\d+)/.exec(spawnSync(process.env.CARGO || 'cargo', ['-V'], { encoding: 'utf8' }).stdout ?? '')?.[1]) >= 79;
+
+/**
  * Whether cargo builds something that may have netbridge in it. Not if the
  * command is unknown: it may be another name for `install`.
  */
@@ -114,6 +121,11 @@ function prepare(args: string[]): string[] | undefined {
   if (valuesOf(args, '--crate-name')[0] !== name.replace(/-/g, '_')) return undefined;
   // What runs in a browser has no sockets, nor the functions of C that the agent calls.
   if (valuesOf(args, '--target').some((target) => target.startsWith('wasm'))) return undefined;
+
+  if (!isNewCargo()) {
+    debug(`${name} ${version} stays as it is: netbridge needs Rust 1.79 or later`);
+    return undefined;
+  }
 
   const changed = patchCrate(name, version, (file) => {
     try {

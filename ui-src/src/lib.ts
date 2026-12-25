@@ -425,7 +425,7 @@ function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The same, but only for what a shell reads anything into. */
+/** The same, but only for what a shell reads anything into. A method is such a word, too: `GET|$SHELL&` is a valid one. */
 const shellWord = (s: string) => (/^[\w./:@%+=,-]+$/.test(s) ? s : shellQuote(s));
 
 export function formatRequestCurl(r: CapturedRequest): string {
@@ -440,7 +440,7 @@ export function formatRequestCurl(r: CapturedRequest): string {
   const body = textBody(r);
   if (method === 'HEAD') parts.push('--head');
   // A body alone would make it a POST.
-  else if (method !== 'GET' || body !== undefined) parts.push(`-X ${method}`);
+  else if (method !== 'GET' || body !== undefined) parts.push(`-X ${shellWord(method)}`);
 
   const headers = codeHeaders(r, ['accept-encoding']);
   for (const [name, value] of headers) parts.push(`-H ${shellQuote(value ? `${name}: ${value}` : `${name};`)}`);

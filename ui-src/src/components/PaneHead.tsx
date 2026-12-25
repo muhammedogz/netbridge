@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { codePlace, hasRedacted, startedAt } from '../../../src/protocol';
 import { callsOf } from '../findings';
 import { fmtMs, fmtWaited, pathOf, timingTitle } from '../lib';
-import { counted, pathAndHost, times } from '../names';
+import { STOPPED, counted, pathAndHost, times } from '../names';
 import { outcome, positionText } from '../paneText';
 import { canResend } from '../rowMenu';
 import { KIND_TITLE } from '../rowText';
@@ -32,6 +32,8 @@ export interface HeadProps {
   original: CapturedRequest | null;
   tree: Tree;
   inside: boolean;
+  /** netbridge has stopped: nothing can be sent or mocked. */
+  stopped: boolean;
   /** Whether a resend of this entry is on its way. */
   resending: boolean;
   onResend: () => void;
@@ -52,7 +54,7 @@ function resendNotes(r: CapturedRequest): string {
     .join('; ');
 }
 
-function Actions({ r, tree, resending, onResend, onEdit, onMock }: HeadProps) {
+function Actions({ r, tree, stopped, resending, onResend, onEdit, onMock }: HeadProps) {
   const { open, setOpen, rootRef, buttonRef } = usePopup();
   const [copied, copy] = useCopied();
   const main = mainCopy(r);
@@ -66,9 +68,10 @@ function Actions({ r, tree, resending, onResend, onEdit, onMock }: HeadProps) {
         <button
           type="button"
           className="quiet"
-          title={`send this call again, unchanged${notes && `: ${notes}`}`}
+          title={stopped ? STOPPED : `send this call again, unchanged${notes && `: ${notes}`}`}
+          aria-disabled={stopped}
           disabled={resending}
-          onClick={onResend}
+          onClick={() => stopped || onResend()}
         >
           {resending ? 'Sending…' : 'Resend'}
         </button>
@@ -90,6 +93,7 @@ function Actions({ r, tree, resending, onResend, onEdit, onMock }: HeadProps) {
           <PaneMenu
             r={r}
             tree={tree}
+            stopped={stopped}
             onCopy={copy}
             onEdit={onEdit}
             onMock={onMock}

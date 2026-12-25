@@ -31,6 +31,9 @@ export function pathAndHost(url: string): { path: string; host: string } {
   return host === url ? { path: url, host: '' } : { path: pathOf(url), host };
 }
 
+/** Why what netbridge itself would do is not on offer. */
+export const STOPPED = "netbridge isn't running any more";
+
 /** `1 call`, `6 calls`. */
 export const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** `twice`, `3 times`. */

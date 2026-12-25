@@ -5,7 +5,7 @@ import { readableBody, startedAt } from '../../../src/protocol';
 import { contentType, cutNote, downloadBody, fmtBytes, fmtWaited, headersText, messageOf, numbersNote } from '../lib';
 import type { Message } from '../lib';
 import { counted } from '../names';
-import { failureText, headersLabel, noBodyText, piecesText, timingText, tokenTitle } from '../paneText';
+import { failureText, headersLabel, noBodyText, piecesText, receivedText, tokenTitle } from '../paneText';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
 import { CopyIcon } from './CopyButton';
@@ -121,7 +121,7 @@ function SideHead({
   asText: boolean;
   onAsText: () => void;
 }) {
-  const timing = kind === 'response' ? timingText(r) : '';
+  const timing = kind === 'response' ? receivedText(r) : '';
   return (
     <div className="side-head">
       <h3>{kind === 'response' ? 'Received' : 'Sent'}</h3>
@@ -152,7 +152,7 @@ function SideHead({
         </>
       )}
       {timing && (
-        <small title="until the response headers were in, then until the body was">{timing}</small>
+        <small title="until the response headers were in, then until the body was; the size of the body">{timing}</small>
       )}
     </div>
   );

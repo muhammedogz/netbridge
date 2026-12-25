@@ -45,7 +45,7 @@ export function usePopup(): {
   return { open, setOpen: change, rootRef, buttonRef };
 }
 
-/** Arrows, Home and End in a menu, which has the focus on its first item when it opens. Tab leaves it. */
+/** Arrows, Home and End in a menu, which has the focus on its first item when it opens, or on the one with `data-first`. Tab leaves it. */
 export function useMenuKeys(onClose: () => void): {
   ref: RefObject<HTMLDivElement | null>;
   onKeyDown: (e: ReactKeyboardEvent) => void;
@@ -55,7 +55,7 @@ export function useMenuKeys(onClose: () => void): {
   const items = () => [...(ref.current?.querySelectorAll('button') ?? [])].filter((b) => b.offsetParent);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when it opens
-  useEffect(() => items()[0]?.focus(), []);
+  useEffect(() => (items().find((b) => b.dataset.first) ?? items()[0])?.focus(), []);
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key === 'Tab') onClose();

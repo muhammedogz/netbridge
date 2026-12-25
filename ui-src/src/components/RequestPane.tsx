@@ -18,7 +18,18 @@ function WithCode({ text }: { text: string }) {
 }
 
 /** The calls of a request that the app received: what stands out, then each on the time axis. */
-export function RequestPane({ r, tree, onOpenCall }: { r: CapturedRequest; tree: Tree; onOpenCall: (id: string) => void }) {
+export function RequestPane({
+  r,
+  tree,
+  came,
+  onOpenCall,
+}: {
+  r: CapturedRequest;
+  tree: Tree;
+  /** The call that led here, if one did. */
+  came: string | null;
+  onOpenCall: (id: string) => void;
+}) {
   const [open, setOpen] = useState<Finding['kind'] | null>(null);
   const calls = tree.children.get(r.id) ?? [];
   const now = useNow(open === 'sequence' && calls.some((c) => c.state === 'pending'));
@@ -54,7 +65,7 @@ export function RequestPane({ r, tree, onOpenCall }: { r: CapturedRequest; tree:
         </p>
       )}
       <h3 className="sr-only">Calls</h3>
-      <Waterfall parent={r} tree={tree} onSelect={onOpenCall} marked={shown && shown.kind !== 'sequence' ? shown.calls : undefined} />
+      <Waterfall parent={r} tree={tree} came={came} onSelect={onOpenCall} marked={shown && shown.kind !== 'sequence' ? shown.calls : undefined} />
       <div className="side">
         {r.error && <pre className="bad">{r.error}</pre>}
         <TokenFolds tokens={fromHeaders(r.reqTokens)} at={startedAt(r)} />

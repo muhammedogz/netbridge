@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { createElement } = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-const { failureText, headersLabel, noBodyText, originText, outcome, piecesText, positionText, timingText, tokenTitle } = loadUi('paneText.ts');
+const { failureText, headersLabel, noBodyText, originText, outcome, piecesText, positionText, receivedText, timingText, tokenTitle } = loadUi('paneText.ts');
 const { formatForAgent, formatWithCalls } = loadUi('requestText.ts');
 const { findings } = loadUi('findings.ts');
 const { buildTree } = loadUi('tree.ts');
@@ -65,6 +65,8 @@ describe('the words of the pane', () => {
   });
 
   it('sum up timing, pieces, headers and place', () => {
+    assert.equal(receivedText(call({ size: 1229 })), '129 ms waiting, 1 ms body, 1.2 KB');
+    assert.equal(receivedText(call({ size: 0, ttfbMs: undefined })), '');
     assert.equal(timingText(call()), '129 ms waiting, 1 ms body');
     assert.equal(timingText(call({ state: 'pending', durationMs: undefined })), '129 ms waiting, body still arriving');
     assert.equal(timingText(call({ ttfbMs: undefined })), '');
@@ -123,7 +125,7 @@ describe('the pane', () => {
   const draw = (r, { all = [r], ...over } = {}) =>
     renderToStaticMarkup(
       createElement(DetailPane, {
-        r, parent: null, original: null, tree: buildTree(all), inside: false,
+        r, parent: null, original: null, tree: buildTree(all), inside: false, came: null, stopped: false,
         onClose: noop, onOpenRequest: noop, onOpenCall: noop, onSelectEntry: noop, onSend: () => noop, ...over,
       })
     )
@@ -148,6 +150,18 @@ describe('the pane', () => {
     const html = draw(call({ gql: ['query GetUser'], reqHeaders: { 'content-type': 'application/graphql' }, reqBody: 'query GetUser { me }' }));
     assert.match(html, /1 header query GetUser query GetUser { me }/);
     assert.ok(!html.includes('JSON as sent'));
+  });
+
+  it('says why nothing can be sent once netbridge has stopped', () => {
+    const html = renderToStaticMarkup(createElement(loadUi('components/PaneHead.tsx').PaneHead, { r: call(), parent: null, original: null, tree: buildTree([]), stopped: true }));
+    assert.match(html, /<button[^>]*title="netbridge isn&#x27;t running any more"[^>]*aria-disabled="true"[^>]*>Resend/);
+  });
+
+  it('marks the call that led to a request', () => {
+    const calls = [call({ id: 'a', parentId: 'page' }), call({ id: 'b', parentId: 'page', ts: 1300 })];
+    const row = (came) => renderToStaticMarkup(createElement(loadUi('components/Waterfall.tsx').Waterfall, { parent: page(), tree: buildTree([page(), ...calls]), came })).match(/came/g)?.length;
+    assert.equal(row('b'), 2);
+    assert.equal(row('elsewhere'), undefined);
   });
 
   it('links to the request, and back to it from inside', () => {

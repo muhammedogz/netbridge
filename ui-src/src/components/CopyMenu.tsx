@@ -1,3 +1,5 @@
+import { type ButtonHTMLAttributes, type ReactNode, useState } from 'react';
+import { STOPPED } from '../names';
 import type { CapturedRequest } from '../types';
 import {
   downloadEntry,
@@ -24,25 +26,26 @@ interface CopyItem {
 
 const URL_ITEM: CopyItem = { label: 'Copy url', build: (r) => r.url };
 
-const CALL_ITEMS: CopyItem[] = [
-  { label: 'Copy for agent', hint: 'with a task', build: (r) => formatRequestPrompt(r) },
-  URL_ITEM,
-  { label: 'Copy as Markdown', build: (r) => formatRequestMarkdown(r, false) },
-  { label: 'Copy as Markdown', hint: 'with headers', build: (r) => formatRequestMarkdown(r, true) },
-  { label: 'Copy as JSON', build: (r) => formatRequestJSON(r, false) },
-  { label: 'Copy as JSON', hint: 'with headers', build: (r) => formatRequestJSON(r, true) },
-];
-
-const HTTP_ITEMS: CopyItem[] = [
-  { label: 'Copy as fetch', hint: 'JavaScript', build: (r) => formatRequestFetch(r) },
-  { label: 'Copy as requests', hint: 'Python', build: (r) => formatRequestPython(r) },
-  { label: 'Copy as MSW handler', hint: 'test mock', build: (r) => formatMswHandler(r) },
-  { label: 'Copy as nock', hint: 'test mock', build: (r) => formatNock(r) },
-];
+const CALL_ITEMS: CopyItem[] = [{ label: 'Copy for agent', hint: 'with a task', build: (r) => formatRequestPrompt(r) }, URL_ITEM];
 
 const INBOUND_ITEMS: CopyItem[] = [
   { label: 'Copy for agent', hint: 'with a task', build: (r, tree) => formatForAgent(r, tree) },
   URL_ITEM,
+];
+
+/** Behind "Copy as…". */
+const FORMATS: CopyItem[] = [
+  { label: 'Markdown', build: (r) => formatRequestMarkdown(r, false) },
+  { label: 'Markdown', hint: 'with headers', build: (r) => formatRequestMarkdown(r, true) },
+  { label: 'JSON', build: (r) => formatRequestJSON(r, false) },
+  { label: 'JSON', hint: 'with headers', build: (r) => formatRequestJSON(r, true) },
+];
+
+const HTTP_FORMATS: CopyItem[] = [
+  { label: 'fetch', hint: 'JavaScript', build: (r) => formatRequestFetch(r) },
+  { label: 'requests', hint: 'Python', build: (r) => formatRequestPython(r) },
+  { label: 'MSW handler', hint: 'test mock', build: (r) => formatMswHandler(r) },
+  { label: 'nock', hint: 'test mock', build: (r) => formatNock(r) },
 ];
 
 /** What the Copy button copies, and what it says about that. */
@@ -52,47 +55,115 @@ export function mainCopy(r: CapturedRequest): CopyItem {
   return { label: 'copy as cURL', build: (c) => formatRequestCurl(c) };
 }
 
-/** What the ⋯ of an open entry has. */
-export function PaneMenu({
-  r,
-  tree,
-  onCopy,
-  onEdit,
-  onMock,
-  onClose,
-}: {
+interface MenuProps {
   r: CapturedRequest;
   tree: Tree;
+  /** netbridge has stopped: nothing can be sent or mocked. */
+  stopped: boolean;
   onCopy: (text: string) => void;
   onEdit: () => void;
   onMock: () => void;
   onClose: () => void;
-}) {
-  const { ref, onKeyDown } = useMenuKeys(onClose);
-  const item = (label: string, run: () => void, hint = '') => (
-    <button
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      key={label + hint}
-      onClick={() => {
-        onClose();
-        run();
-      }}
-    >
-      {label} <small>{hint}</small>
+}
+
+/** What the ⋯ of an open entry has. The formats to copy it in take the place of the rest. */
+export function PaneMenu(props: MenuProps) {
+  const [formats, setFormats] = useState<'shown' | 'left' | null>(null);
+  return formats === 'shown' ? (
+    <Formats {...props} onBack={() => setFormats('left')} />
+  ) : (
+    <Main {...props} back={formats === 'left'} onFormats={() => setFormats('shown')} />
+  );
+}
+
+function Item({ hint = '', off, children, ...rest }: { hint?: string; off?: string | false; children: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type="button" role="menuitem" tabIndex={-1} title={off || undefined} aria-disabled={off ? true : undefined} {...rest} onClick={off ? undefined : rest.onClick}>
+      {children} <small>{hint}</small>
     </button>
   );
-  const copies = r.source === 'inbound' ? INBOUND_ITEMS : [...CALL_ITEMS, ...(isGrpcCall(r) ? [] : HTTP_ITEMS)];
+}
 
+const POP = 'copymenu-pop right more-pop pane-pop';
+
+/** `back`: the formats were open, and the focus returns to what opened them. */
+function Main({ r, tree, stopped, back, onCopy, onEdit, onMock, onFormats, onClose }: MenuProps & { back: boolean; onFormats: () => void }) {
+  const { ref, onKeyDown } = useMenuKeys(onClose);
+  const off = stopped && STOPPED;
+  const then = (run: () => void) => () => {
+    onClose();
+    run();
+  };
   return (
-    <div className="copymenu-pop right more-pop pane-pop" role="menu" aria-label="more" ref={ref} onKeyDown={onKeyDown}>
-      {canResend(r) && item('Edit and resend…', onEdit)}
-      {canMock(r) && item('Mock this call…', onMock)}
+    <div
+      className={POP}
+      role="menu"
+      aria-label="more"
+      ref={ref}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowRight' && e.target instanceof Element && e.target.ariaHasPopup) onFormats();
+        else onKeyDown(e);
+      }}
+    >
+      {canResend(r) && (
+        <Item off={off} onClick={then(onEdit)}>
+          Edit and resend…
+        </Item>
+      )}
+      {canMock(r) && (
+        <Item off={off} onClick={then(onMock)}>
+          Mock this call…
+        </Item>
+      )}
       {canResend(r) && <hr />}
-      {copies.map(({ label, hint, build }) => item(label, () => onCopy(build(r, tree)), hint))}
+      {(r.source === 'inbound' ? INBOUND_ITEMS : CALL_ITEMS).map(({ label, hint, build }) => (
+        <Item key={label} hint={hint} onClick={then(() => onCopy(build(r, tree)))}>
+          {label}
+        </Item>
+      ))}
+      {r.source !== 'inbound' && (
+        <Item hint="▸" aria-haspopup="menu" data-first={back || undefined} onClick={onFormats}>
+          Copy as…
+        </Item>
+      )}
       <hr />
-      {item('Download', () => downloadEntry(r), 'JSON')}
+      <Item hint="JSON" onClick={then(() => downloadEntry(r))}>
+        Download
+      </Item>
+    </div>
+  );
+}
+
+function Formats({ r, tree, onCopy, onBack, onClose }: MenuProps & { onBack: () => void }) {
+  const { ref, onKeyDown } = useMenuKeys(onClose);
+  return (
+    <div
+      className={POP}
+      role="menu"
+      aria-label="copy as"
+      ref={ref}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') onBack();
+        else onKeyDown(e);
+      }}
+    >
+      <Item aria-label="back" onClick={onBack}>
+        ‹ Copy as
+      </Item>
+      <hr />
+      {[...FORMATS, ...(isGrpcCall(r) ? [] : HTTP_FORMATS)].map(({ label, hint, build }, i) => (
+        <Item
+          key={label + hint}
+          hint={hint}
+          data-first={i === 0 || undefined}
+          onClick={() => {
+            onClose();
+            onCopy(build(r, tree));
+          }}
+        >
+          {label}
+        </Item>
+      ))}
     </div>
   );
 }

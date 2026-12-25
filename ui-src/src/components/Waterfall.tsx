@@ -26,12 +26,15 @@ export function Waterfall({
   tree,
   onSelect,
   marked,
+  came = null,
 }: {
   parent: CapturedRequest;
   tree: Tree;
   onSelect: (id: string) => void;
   /** Calls that the open explanation is about. */
   marked?: readonly CapturedRequest[];
+  /** The call that led here. */
+  came?: string | null;
 }) {
   const calls = callsOf(parent, tree);
   const now = useNow([parent, ...calls].some((c) => c.state === 'pending'));
@@ -62,9 +65,9 @@ export function Waterfall({
           <button
             type="button"
             key={c.id}
-            className={`trace-row${first && step > 1 ? ' step' : ''}${marked?.includes(c) ? ' marked' : ''}`}
+            className={`trace-row${first && step > 1 ? ' step' : ''}${marked?.includes(c) ? ' marked' : ''}${c.id === came ? ' came' : ''}`}
             onClick={() => onSelect(c.id)}
-            title={c.stack ? `${c.method} ${c.url}\n${stackText(c.stack)}` : `${c.method} ${c.url}`}
+            title={[c.id === came && 'the call you came from', `${c.method} ${c.url}`, c.stack && stackText(c.stack)].filter(Boolean).join('\n')}
           >
             <span className="dim" title={first ? `step ${step}` : undefined}>
               {first && step}

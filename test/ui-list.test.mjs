@@ -11,7 +11,7 @@ const { exported, failedIn, listedIn, matchingIn, ranked, sameCalls, slowestFirs
 const nav = loadUi('nav.ts');
 const { codeParts, madeFor, nameTitle, rowName, statusText, tagsOf } = loadUi('rowText.ts');
 const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, termText, withTerm, withoutTerm } = loadUi('filter.ts');
-const { rowsAbove, shownTop, HEAD_HEIGHT } = loadUi('scroll.ts');
+const { rowsAbove, shownTop, wholeRows, HEAD_HEIGHT } = loadUi('scroll.ts');
 const { rowItems } = loadUi('rowMenu.ts');
 const { buildTree, toRows } = loadUi('tree.ts');
 
@@ -196,6 +196,11 @@ describe('what is open', () => {
     assert.equal(openId(walk(inCalls, calls, 1)), 'coupons');
     assert.equal(openId(walk(inCalls, calls, -1)), 'me');
     assert.equal(walk(START, [], 1), START);
+    // Nothing is open: from what is in view, not from the other end of the list.
+    assert.equal(openId(walk(START, calls, 1, ['fine', 'beat'])), 'fine');
+    assert.equal(openId(walk(START, calls, -1, ['me', 'coupons'])), 'coupons');
+    assert.equal(openId(walk(inCalls, calls, 1, ['fine', 'beat'])), 'coupons');
+    assert.equal(openId(walk(START, calls, 1, ['gone'])), 'me');
     const requests = listedIn('requests', all, false);
     const among = walked(inCart, requests, tree, byId);
     assert.equal(ids(among), 'me coupons');
@@ -231,6 +236,15 @@ describe('what is open', () => {
       assert.deepEqual([after.tab, openId(after), after.wanted], ['requests', null, null]);
     }
     assert.equal(arrived({ ...START, wanted: 'gone' }, byId, false).wanted, 'gone');
+  });
+
+  it('knows which call led to a request', () => {
+    const linked = arrived({ ...inCalls, wanted: 'cart' }, byId, false);
+    assert.equal(linked.came, 'me');
+    assert.equal(settled(linked, byId, false, true).came, 'me');
+    assert.equal(back(openCall(linked, 'coupons')).came, 'coupons');
+    assert.equal(click(openCall(linked, 'coupons'), 'cart').came, 'coupons');
+    assert.equal(click(linked, 'broken').came, null);
   });
 
   it('gives way to a replay only if it is still what was open when that was sent', () => {
@@ -374,5 +388,8 @@ describe('a row that is selected', () => {
     assert.equal(rowsAbove(HEAD_HEIGHT + 280, 28), 10);
     assert.equal(rowsAbove(HEAD_HEIGHT + 279, 28), 9);
     assert.equal(rowsAbove(0, 28), 0);
+    const rows = Array.from({ length: 50 }, (_, i) => i);
+    assert.deepEqual([wholeRows(rows, 0, height, row)[0], wholeRows(rows, 0, height, row).at(-1)], [0, 9]);
+    assert.deepEqual([wholeRows(rows, 30, height, row)[0], wholeRows(rows, 30, height, row).at(-1)], [2, 10]);
   });
 });

@@ -84,10 +84,21 @@ export function madeAt({ stack }: CapturedRequest, tree: Tree): CodeLine | undef
   return stack[at < 0 ? stack.length - 1 : at];
 }
 
-/** The lines that equal calls are made from, see madeAt(). One line for calls in a loop. */
+/**
+ * The lines that equal calls are made from. One line, see madeAt(), if they
+ * all took the same way there, as in a loop. If not, the innermost lines at
+ * which the ways part: a helper that all of them go through tells nothing.
+ */
 export function placesOfAll(calls: readonly CapturedRequest[], tree: Tree): string[] {
-  const lines = calls.map((c) => madeAt(c, tree)).filter((line) => line !== undefined);
-  return [...new Set(lines.map((line) => codePlace(line)))];
+  const known = calls.filter((c) => c.stack?.length);
+  const ways = known.map((c) => (c.stack ?? []).map((line) => codePlace(line)));
+  const deepest = Math.max(0, ...ways.map((way) => way.length));
+  for (let i = 0; i < deepest; i++) {
+    // One that ends here is told apart by its last line.
+    if (ways.some((way) => way[i] !== ways[0][i])) return [...new Set(ways.map((way) => way[i] ?? way[way.length - 1]))];
+  }
+  const line = known[0] && madeAt(known[0], tree);
+  return line ? [codePlace(line)] : [];
 }
 
 /**

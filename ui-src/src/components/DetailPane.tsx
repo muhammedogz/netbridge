@@ -23,6 +23,10 @@ interface Props {
   tree: Tree;
   /** The call was opened from within its request, and closing it leads back there. */
   inside: boolean;
+  /** What was open before the request, see Nav. */
+  came: string | null;
+  /** netbridge has stopped: nothing can be sent or mocked. */
+  stopped: boolean;
   onClose: () => void;
   /** Show a request, or go back to it when `inside`. */
   onOpenRequest: (id: string) => void;
@@ -97,7 +101,7 @@ function OpenEntry(props: Props) {
           <MockNote r={r} onRule={(rule) => setDialog({ of: r.id, kind: 'mock', initial: rule })} />
           {r.cache && <p className="pane-note">{sentence(cacheText(r))}</p>}
           {r.source === 'inbound' ? (
-            <RequestPane r={r} tree={tree} onOpenCall={onOpenCall} />
+            <RequestPane r={r} tree={tree} came={props.came} onOpenCall={onOpenCall} />
           ) : (
             <div className={`sides${isFailed(r) ? ' failed' : ''}`}>
               <Sent r={r} />

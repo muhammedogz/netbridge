@@ -114,6 +114,7 @@ header .filters-pop .filters-clear { align-self: flex-start; color: var(--accent
 
 main { flex: 1; display: flex; min-height: 0; }
 /* The list keeps its own place when rows come and go (see RequestTable.tsx). */
+.list-box { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 #list { position: relative; flex: 1; overflow-y: auto; overflow-anchor: none; min-width: 0; container-type: inline-size; }
 /* Fixed: columns don't move with what the rows in view have in them. The name gets what the others leave. */
 #list table { width: 100%; table-layout: fixed; border-collapse: collapse; }
@@ -201,23 +202,31 @@ tr.context .tl { opacity: 0.5; }
 
 /* Columns give way as the list narrows, for an open entry or in a small window.
    Four always stay: status, method, time and name. */
-@container (max-width: 1000px) { .c-request { display: none; } .c-code { width: 24%; } }
+.c-code.alone { display: none; }
+@container (max-width: 1000px) { .c-request { display: none; } .c-code, .c-code.alone { display: table-cell; width: 24%; } }
 @container (max-width: 860px) { .c-size { display: none; } }
 @container (max-width: 700px) { .c-bar { display: none; } }
 @container (max-width: 600px) {
-  .c-code, .c-calls, .what > .host { display: none; }
+  .c-code, .c-code.alone, .c-calls, .what > .host { display: none; }
   .c-status { width: 54px; }
   .c-method { width: 60px; }
   .c-time { width: 62px; }
   tr.child .nm { padding-left: 14px; }
   /* The red status already says it, and the name needs the room. */
   .said, .unit { display: none; }
+  /* So it does before any tag. One that no longer fits wraps out of sight, the first one because of the empty box in front. */
+  .nm > .tags { flex: 0 99999 auto; min-width: 0; max-width: none; margin-left: -8px; }
+  .nm > .tags::before { content: ''; height: 16px; }
 }
-@container (max-width: 300px) { .c-status { width: 48px; } .c-method { width: 48px; } #list :is(th, td):last-child { padding-right: 8px; } }
+@container (max-width: 300px) { .c-status { width: 54px; } .c-method { width: 52px; } #list :is(th, td):last-child { padding-right: 8px; } }
 
-/* New rows below the ones in view. It takes no room, so nothing moves when it comes. */
-.news { position: sticky; bottom: 14px; height: 0; z-index: 2; display: flex; align-items: flex-end; justify-content: center; }
-.news button { min-height: 28px; padding: 0 14px; border: 0; border-radius: 14px; background: var(--accent); color: var(--bg); font: 600 12px var(--sans); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+/* New rows below the ones in view. Under the list and not over it, where it would hide a row. */
+.news { flex: none; display: flex; justify-content: center; padding: 5px; border-top: 1px solid var(--border); }
+.news button { min-height: 26px; padding: 0 14px; border: 0; border-radius: 13px; background: var(--accent); color: var(--bg); font: 600 12px var(--sans); }
+/* The rows that it led to. */
+#list tr.fresh { animation: fresh 0.6s; }
+@keyframes fresh { from { background: var(--selected); } }
+@media (prefers-reduced-motion: reduce) { #list tr.fresh { animation: none; } }
 .news button:focus-visible { outline-offset: 2px; }
 
 /* The switch between Calls and Requests. */
@@ -250,12 +259,14 @@ html[data-method-colors='on'] #root .method.DELETE { color: var(--red); }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
 /* the open entry: the list keeps its width, the pane takes the rest */
-main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; max-width: calc(100% - 320px); }
-@media (max-width: 1000px) { main.has-detail #list { flex-basis: var(--list-width, 270px); } }
+main.has-detail .list-box { flex: 0 0 var(--list-width, 340px); min-width: 180px; max-width: calc(100% - 320px); }
+@media (max-width: 1000px) { main.has-detail .list-box { flex-basis: var(--list-width, 270px); } }
 .resizer { width: 8px; margin: 0 -4px; flex-shrink: 0; cursor: col-resize; z-index: 4; touch-action: none; }
 .resizer:hover, .resizer.dragging { background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat; }
 #detail { flex: 1; min-width: 0; border-left: 1px solid var(--border); background: var(--bg); overflow-y: auto; container-type: inline-size; font-family: var(--sans); line-height: 1.45; }
 #detail:focus { outline: 0; }
+/* Only after a key: a link that leads elsewhere puts the focus here, too. */
+#detail:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* App.tsx draws these two when an entry can't be shown. */
 #detail .inner { padding: 12px; overflow-wrap: anywhere; }
 #detail .close { float: right; }
@@ -263,6 +274,7 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 /* A button that is text until the pointer or the focus is on it. */
 .quiet { min-height: 28px; padding: 0 9px; border-color: transparent; background: none; font-family: inherit; white-space: nowrap; }
 .quiet:hover { background: var(--bg3); border-color: transparent; }
+.quiet[aria-disabled='true'] { border-color: transparent; background: none; }
 .quiet[aria-expanded='true'], .quiet[aria-pressed='true'] { background: var(--bg3); }
 .quiet:disabled { color: var(--fg-dim); cursor: default; }
 .quiet.icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; padding: 0; flex: none; color: var(--fg-dim); }
@@ -356,6 +368,8 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 .trace-row:focus-visible { outline-offset: -2px; }
 .trace-row.step { box-shadow: inset 0 1px var(--border); }
 .trace-row.marked { background: var(--bg2); box-shadow: inset 3px 0 var(--yellow); }
+.trace-row.came { box-shadow: inset 3px 0 var(--mark); }
+.trace-row.came.step { box-shadow: inset 3px 0 var(--mark), inset 0 1px var(--border); }
 .trace-row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace-ms { text-align: right; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .trace-name { display: flex; align-items: center; gap: 8px; }
@@ -380,7 +394,7 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 @container (max-width: 480px) { .trace-row { padding: 0 12px; } .trace-name > .dim { display: none; } }
 /* A phone: the pane covers the list, and an arrow leads back. */
 @media (max-width: 700px) {
-  main.has-detail #list, .resizer, .pane-actions .pane-close { display: none; }
+  main.has-detail .list-box, .resizer, .pane-actions .pane-close { display: none; }
   #detail { border-left: 0; }
   .pane-back { display: inline-flex; }
   .pane-title { flex-wrap: wrap; }
@@ -410,7 +424,8 @@ main.has-detail #list { flex: 0 0 var(--list-width, 340px); min-width: 180px; ma
 /* what a button opens */
 .copymenu-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; min-width: 190px; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; gap: 2px; }
 .copymenu-pop button { text-align: left; background: transparent; color: var(--fg); border: 0; border-radius: 4px; padding: 6px 10px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
-.copymenu-pop button:hover { background: var(--bg3); color: var(--accent); }
+.copymenu-pop button[aria-disabled='true'] { color: var(--fg-dim); cursor: default; }
+.copymenu-pop button:hover:not([aria-disabled='true']) { background: var(--bg3); color: var(--accent); }
 /* menus near the right edge (header export) anchor to the right instead */
 .copymenu-pop.right { left: auto; right: 0; }
 

@@ -93,6 +93,20 @@ describe('calls that repeat', () => {
     assert.deepEqual(placesOfAll(tree.repeats.get(calls[0].id), tree), ['app/layout.tsx:5', 'app/page.tsx:12']);
   });
 
+  it('name the innermost lines at which the ways to them part, helpers included', () => {
+    const calls = [
+      call('/me', ['lib/api.js:6 getJson', 'app/layout.js:3 Layout', 'app/products/page.js:5 Page']),
+      call('/me', ['lib/api.js:6 getJson', 'app/products/page.js:5 Page']),
+      call('/cart', ['app/layout.js:3 Layout', 'app/cart/page.js:5 Cart'], { parentId: 'another' }),
+    ];
+    const tree = buildTree([page, ...calls]);
+    assert.equal(madeAt(calls[0], tree).file, 'app/products/page.js');
+    assert.deepEqual(placesOfAll(calls.slice(0, 2), tree), ['app/layout.js:3', 'app/products/page.js:5']);
+    // One way goes on where the other one starts.
+    const inner = call('/me', ['lib/api.js:6 getJson']);
+    assert.deepEqual(placesOfAll([calls[1], inner], tree), ['app/products/page.js:5', 'lib/api.js:6']);
+  });
+
   it('name a line once, however often it ran', () => {
     const calls = [call('/me', ['app/page.tsx:12']), call('/me', ['app/page.tsx:12']), call('/me')];
     const tree = buildTree([page, ...calls]);

@@ -27,6 +27,8 @@ export interface RowProps {
   kin: boolean;
   /** Its menu is open. */
   held: boolean;
+  /** Came in just now, and lights up for a moment. */
+  fresh: boolean;
   /** The columns of Requests. */
   requests: boolean;
   depth: 0 | 1;
@@ -74,6 +76,8 @@ function TimeCell({ r, now }: { r: CapturedRequest; now: number }) {
 }
 
 function CodeCell({ r, line }: { r: CapturedRequest; line?: CodeLine }) {
+  // Its tag says what made it.
+  if (r.source === 'replay') return <td className="c-code" />;
   const via = `${r.source || ''}${r.pid ? ` #${r.pid}` : ''}`;
   if (!line)
     return (
@@ -98,9 +102,13 @@ function RequestCell({ r, parent, note, depth }: Pick<RowProps, 'r' | 'parent' |
   if (depth === 1) return <td className="c-request" />;
   if (note !== undefined)
     return (
-      <td className="c-request" title={note}>
-        {note}
-      </td>
+      <>
+        {/* A request has no line of code. That column is there without this one in a narrower list. */}
+        <td className="c-request" colSpan={2} title={note}>
+          {note}
+        </td>
+        <td className="c-code alone" />
+      </>
     );
   const { text, title } = madeFor(r, parent);
   return (
@@ -164,12 +172,13 @@ function NameCell({ r, context, inside, collapsed, repeats, failed, alone, onTog
 
 /** One row. Moving the selection or a new call leaves the others alone. */
 export const ListRow = memo(function ListRow(props: RowProps) {
-  const { r, index, selected, kin, held, requests, depth, context, note, line, parent, size, bars, barsOf, barsEnd, now, onSelect } = props;
+  const { r, index, selected, kin, held, fresh, requests, depth, context, note, line, parent, size, bars, barsOf, barsEnd, now, onSelect } = props;
   const inbound = r.source === 'inbound';
   const cls = [
     selected && 'selected',
     kin && 'kin',
     held && 'held',
+    fresh && 'fresh',
     inbound && 'inbound',
     depth === 1 && 'child',
     r.cache && 'cached',
@@ -201,7 +210,7 @@ export const ListRow = memo(function ListRow(props: RowProps) {
             </td>
           )}
           <RequestCell r={r} parent={parent} note={note} depth={depth} />
-          {inbound ? <td className="c-code" /> : <CodeCell r={r} line={line} />}
+          {!inbound && <CodeCell r={r} line={line} />}
         </>
       )}
     </tr>

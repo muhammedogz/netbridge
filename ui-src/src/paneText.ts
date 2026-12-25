@@ -52,6 +52,9 @@ export function timingText({ state, ttfbMs, durationMs }: CapturedRequest): stri
   return [`${ttfbMs} ms waiting`, body].filter(Boolean).join(', ');
 }
 
+/** The same, and how big the body was: `153 ms waiting, 7 ms body, 1.2 KB`. */
+export const receivedText = (r: CapturedRequest) => [timingText(r), r.size ? fmtBytes(r.size) : ''].filter(Boolean).join(', ');
+
 /** `24 pieces, 3.4 KB, the first after 80 ms, the last after 840 ms`. */
 export function piecesText(r: CapturedRequest): string {
   const chunks = r.resChunks;

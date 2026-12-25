@@ -4,6 +4,7 @@ const KEYS: [string, string][] = [
   ['/', 'go to the filter'],
   ['↑ ↓  or  k j', 'move through the list with the pane following; in a call opened from its request, through the calls of that request'],
   ['n', 'the next one that failed'],
+  ['Enter', 'into the pane of the selected row, to scroll it or Tab to its buttons'],
   ['Esc', 'leave the filter, close a menu, a dialog or what is open; from a call opened in its request, back to the request'],
   ['m', 'the menu of the selected row, as a right click opens it: copy, resend, mock, hide'],
   ['?', 'this help'],

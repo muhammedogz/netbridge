@@ -2,7 +2,7 @@
 
 The list has two tabs. **Calls** has every call your app made: its status, method, time and name, the request it was made for, and the line of code that made it. **Requests** has the requests your server answered, each with [what stands out about its calls](#calls-per-request). A script that answers no requests gets no tabs. `1 failed` in red next to **Requests** counts requests that failed although all their calls went well, since nothing in Calls shows those.
 
-Both tabs are in the order things came. A click on **Time** puts the slowest first, and another click takes that back. The list follows new traffic while you're scrolled to the bottom. With a row open, or when you scrolled up, the rows in view stay where they are, and a button at the bottom says what came in: `↓ 12 new, 3 failed`. Click it to go there.
+Both tabs are in the order things came. A click on **Time** puts the slowest first, and another click takes that back. The list follows new traffic while you're scrolled to the bottom. With a row open, or when you scrolled up, the rows in view stay where they are, and a button below the list says what came in: `↓ 12 new, 3 failed`. Click it to go there; the new rows light up for a moment.
 
 Click a row to open [it](#a-call) next to the list, which then keeps the status, method, time and name. In Calls, a grey bar on the left marks the other calls of the same request. Each tab remembers what you had open and where you were. The address of the page has the open entry in it, so a copied link leads back to it as long as netbridge has it.
 
@@ -10,8 +10,9 @@ A right click on a row copies it, resends it, answers its url with a 500 from no
 
 | Key | Does |
 |---|---|
-| `↑` `↓` or `k` `j` | walk the list, with the pane following. In a call that you opened from its request, they walk the calls of that request |
+| `↑` `↓` or `k` `j` | walk the list, with the pane following. With nothing open they start at the rows in view. In a call that you opened from its request, they walk the calls of that request |
 | `n` | goes to the next one that failed |
+| `Enter` | goes into the pane of the selected row, so that the keys scroll it and `Tab` reaches its buttons |
 | `m` | opens the menu of the selected row |
 | `/` | goes to the filter box |
 | `Esc` | leaves the filter box or closes a menu. From a call that you opened from its request it goes back to the request, and then closes that |
@@ -29,19 +30,19 @@ The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#
 
 **Clear** empties the list. On a phone-sized screen it is in the ⋯ menu too, as is Filters.
 
-netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
+netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. Resending and mocking need a running netbridge. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
 
 ## A call
 
 The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
 
-The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Requests. The call is still open in Calls when you go back.
+The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Requests. There a grey bar marks the call you came from, and it is still open in Calls when you go back.
 
 **Copy** copies the call as cURL, or a gRPC call as `grpcurl`. **Resend** [sends it again](#replay). The **⋯** next to them has the rest:
 
 - Edit the call and resend it, or [mock](mocks.md) it, starting from the captured response.
-- Copy it for an agent, or as Markdown, JSON, `fetch` or Python `requests`.
-- Copy a test double: an MSW handler or a nock scope that answers with the captured status, headers and body.
+- Copy it for an agent, or its url.
+- **Copy as…** has Markdown, JSON, `fetch` and Python `requests`, and test doubles: an MSW handler or a nock scope that answers with the captured status, headers and body.
 - Download the entry as JSON.
 
 Drag the line between the list and the pane to give either more room, or focus it and press `←` and `→`. A double-click takes the default back. On a phone the pane covers the list, and the arrow on top leads back.
@@ -56,8 +57,8 @@ Drag the line between the list and the pane to give either more room, or focus i
 | Row height | 28 px, 24 px | 28 px |
 | Method colours: a colour of its own for GET, POST and so on | on, off | off |
 | Group calls: each call [under the request that made it](#calls-per-request) | on, off | off |
-| Time as a bar, next to the time: when a call ran within its request, and in Requests when each of its calls ran | on, off | off |
-| Size column, in Calls: how big each response was | on, off | off |
+| Time as a bar, next to the time: when a call ran within its request, and in Requests when each of its calls ran. Needs a wide list, so it goes while a call is open | on, off | off |
+| Size column, in Calls: how big each response was. Needs a wide list, too | on, off | off |
 | Mocks button: when the top bar has it | While a rule is on, Always | While a rule is on |
 
 **Reset to defaults** takes back all of them.
@@ -127,7 +128,7 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 | `op:GetUser` `op:mutation` | sent a GraphQL operation with that name or type. `operation:` works too |
 | `kind:action` | inbound requests of that kind: `page`, `navigation`, `prefetch`, `action` or `api` |
 
-A term with an unknown key is plain text, so you can type `localhost:4318` as it is. With a filter on, the counter next to the box reads `3 of 24`, and its tooltip says how many are hidden.
+A term with an unknown key is plain text, so you can type `localhost:4318` as it is. While a filter hides something, the counter next to the box reads `3 of 24`, and its tooltip says how many are hidden.
 
 The filter counts for both tabs. In Requests, a request matches if it or one of its calls does, so `status:503` finds the pages that a 503 was part of. What a `-` turns away has to be missing from the request itself.
 
@@ -155,7 +156,7 @@ The UI then opens with `-url:localhost:4318` in the filter box. `--hide` is repe
 
 ## Timing and streams
 
-The time of a call has two parts: waiting for the response headers, then receiving the body. The pane has both next to Received: `129 ms waiting, 1 ms body`. The waterfall draws the wait solid and the body lighter. A long wait means a slow server. A short wait and a long body mean a big or streamed download.
+The time of a call has two parts: waiting for the response headers, then receiving the body. The pane has both next to Received, with the size of the body: `129 ms waiting, 1 ms body, 1.2 KB`. The waterfall draws the wait solid and the body lighter. A long wait means a slow server. A short wait and a long body mean a big or streamed download.
 
 A response whose body is still coming after 100 ms shows up early, with its status and headers, and is complete when the last byte is in. That is what an LLM call looks like while it streams. If the app stops reading before the end, the status says `cut`, the pane says `cut short`, and the body is what had arrived by then. If the app never reads a longer body, the call stays open in the list, as it does on the wire, until the app lets go of it.
 

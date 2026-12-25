@@ -36,6 +36,11 @@ export function rowsAbove(bottom: number, rowHeight: number): number {
   return Math.max(0, Math.floor((bottom - HEAD_HEIGHT) / rowHeight));
 }
 
+/** The rows that all of is in view: from the first one below the header up to the end. */
+export function wholeRows<T>(rows: readonly T[], top: number, height: number, rowHeight: number): readonly T[] {
+  return rows.slice(Math.ceil(top / rowHeight), rowsAbove(top + height, rowHeight));
+}
+
 /**
  * The scroll position that brings a row into view. The next one that ↑ ↓ go
  * to moves the list by a row; one from further away comes with rows around

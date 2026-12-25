@@ -34,6 +34,8 @@ import {
 import { useSettings } from './settings';
 import type { ViewConfig } from './types';
 
+const focusList = () => document.getElementById('list')?.focus({ preventScroll: true });
+
 function idFromHash(): string | null {
   try {
     return decodeURIComponent(location.hash.slice(1)) || null;
@@ -137,6 +139,7 @@ export function App({ config }: { config: ViewConfig }) {
     mocks,
     grouped: grouped && tab === 'calls',
     bothTabs: hasRequests,
+    stopped: connection === 'lost',
     onHide: (r, term) => {
       setFilterText(withTerm(filterText, term));
       if (nav.selected[tab] === r.id) go((n) => back({ ...n, inner: null }));
@@ -157,6 +160,8 @@ export function App({ config }: { config: ViewConfig }) {
         active.blur();
         return;
       }
+      // What closes would take the focus with it.
+      if (active?.closest('#detail') && openId(back(navRef.current)) === null) focusList();
       close();
     };
     document.addEventListener('keydown', onKey);
@@ -164,7 +169,7 @@ export function App({ config }: { config: ViewConfig }) {
   }, [close]);
 
   // Keyboard: ↑/↓ (or k/j) walk the list or the calls of the open request, n goes to the next
-  // failure, m opens a menu, / jumps to the filter, ? shows them all. Typing in a field and
+  // failure, Enter into the pane, m opens a menu, / jumps to the filter, ? shows them all. Typing in a field and
   // open dialogs keep their keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -182,6 +187,15 @@ export function App({ config }: { config: ViewConfig }) {
         setShowHelp(true);
         return;
       }
+      if (e.key === 'Enter') {
+        // A button of the list has its own use for it.
+        if (t?.closest('button, a, [role="separator"], #detail')) return;
+        const pane = document.getElementById('detail');
+        if (!pane) return;
+        e.preventDefault();
+        pane.focus({ preventScroll: true });
+        return;
+      }
       if (e.key === 'm') {
         const row = document.querySelector<HTMLElement>('#list tr.selected');
         const box = row?.getBoundingClientRect();
@@ -196,12 +210,12 @@ export function App({ config }: { config: ViewConfig }) {
       go((n) => {
         const among = walked(n, rows.map((row) => row.r), tree, byId);
         // Inside a request it is about its calls, whatever failed in Requests.
-        return step ? walk(n, among, step) : toNextFailed(n, among, n.inner && n.tab === 'requests' ? isFailed : isBad);
+        return step ? walk(n, among, step, places[n.tab].whole) : toNextFailed(n, among, n.inner && n.tab === 'requests' ? isFailed : isBad);
       });
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [rows, tree, byId, isBad, go, openMenu]);
+  }, [rows, tree, byId, isBad, places, go, openMenu]);
 
   const shownEntry = openId(nav);
   const selected = shownEntry ? (byId.get(shownEntry) ?? null) : null;
@@ -318,6 +332,8 @@ export function App({ config }: { config: ViewConfig }) {
             original={original}
             tree={tree}
             inside={inside}
+            came={nav.came}
+            stopped={connection === 'lost'}
             onClose={close}
             onOpenRequest={openEntry}
             onOpenCall={(id) => go((n) => openCall(n, id))}

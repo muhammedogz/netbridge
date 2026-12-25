@@ -3,6 +3,7 @@ import type { MockRule } from '../../../src/protocol';
 import { copyText, downloadEntry, formatRequestCurl, formatRequestGrpcurl, formatRequestPrompt, isGrpcCall, resendRequest } from '../lib';
 import { formatForAgent, formatWithCalls } from '../requestText';
 import { hidingTerm, termText } from '../filter';
+import { STOPPED } from '../names';
 import { type RowAction, mockOf, rowItems } from '../rowMenu';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -17,12 +18,14 @@ function Menu({
   x,
   y,
   groups,
+  stopped,
   onAction,
   onClose,
 }: {
   x: number;
   y: number;
   groups: ReturnType<typeof rowItems>;
+  stopped: boolean;
   onAction: (action: RowAction) => void;
   /** `back`: the focus goes back to the list. */
   onClose: (back: boolean) => void;
@@ -70,11 +73,22 @@ function Menu({
       {groups.map((group, i) => (
         <Fragment key={group[0].action}>
           {i > 0 && <hr />}
-          {group.map(({ action, label }) => (
-            <button type="button" role="menuitem" tabIndex={-1} key={action} onClick={() => onAction(action)}>
-              {label}
-            </button>
-          ))}
+          {group.map(({ action, label, live }) => {
+            const off = stopped && live;
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                key={action}
+                aria-disabled={off}
+                title={off ? STOPPED : undefined}
+                onClick={() => off || onAction(action)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </Fragment>
       ))}
     </div>
@@ -101,6 +115,8 @@ interface Options {
   grouped: boolean;
   /** Whether there are two tabs: a filter counts for both. */
   bothTabs: boolean;
+  /** netbridge has stopped: nothing can be sent or mocked. */
+  stopped: boolean;
   onHide: (r: CapturedRequest, term: string) => void;
   onUnhide: (term: string) => void;
   onOnlyHost: (r: CapturedRequest) => void;
@@ -109,7 +125,7 @@ interface Options {
 }
 
 /** The menu of the rows, with the dialogs it opens and a line that says what became of an action. */
-export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, onHide, onUnhide, onOnlyHost, onSend }: Options): {
+export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHide, onUnhide, onOnlyHost, onSend }: Options): {
   /** The entry whose menu is open. */
   menuFor: string | null;
   openMenu: (id: string, x: number, y: number) => void;
@@ -195,6 +211,7 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, onHide, onUnh
           x={at.x}
           y={at.y}
           groups={rowItems(at.r, mocks, grouped)}
+          stopped={stopped}
           onAction={(action) => void run(at.r, action)}
           onClose={close}
         />

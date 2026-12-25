@@ -9,6 +9,8 @@ export type RowAction = 'copy' | 'agent' | 'resend' | 'edit' | 'mock500' | 'mock
 export interface RowItem {
   action: RowAction;
   label: string;
+  /** Only netbridge can do it, and not after it has stopped. */
+  live?: true;
 }
 
 /** The rule that answers the next call like this one, if it is one that rules apply to. */
@@ -29,12 +31,12 @@ export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped
       { action: 'agent', label: 'Copy for an agent' },
     ],
     [
-      canResend(r) && { action: 'resend', label: 'Resend' },
-      canResend(r) && { action: 'edit', label: 'Edit and resend…' },
+      canResend(r) && { action: 'resend', label: 'Resend', live: true },
+      canResend(r) && { action: 'edit', label: 'Edit and resend…', live: true },
     ],
     [
-      canMock(r) && (mockOf(r, rules) ? { action: 'unmock', label: 'Turn its mock off' } : { action: 'mock500', label: 'Mock as 500' }),
-      canMock(r) && { action: 'mock', label: 'Mock with a response…' },
+      canMock(r) && (mockOf(r, rules) ? { action: 'unmock', label: 'Turn its mock off', live: true } : { action: 'mock500', label: 'Mock as 500', live: true }),
+      canMock(r) && { action: 'mock', label: 'Mock with a response…', live: true },
     ],
     [
       !(inbound && grouped) && { action: 'hide', label: inbound ? 'Hide requests like this' : 'Hide calls like this' },

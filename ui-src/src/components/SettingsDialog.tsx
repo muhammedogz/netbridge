@@ -1,0 +1,115 @@
+import { type ReactNode, useId } from 'react';
+import { isDefault, resetSettings, type Settings, setSetting, useSettings } from '../settings';
+import { Modal } from './Modal';
+
+/** The settings that are on or off. */
+type Switch = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings];
+
+function SettingRow({ id, label, hint, children }: { id: string; label: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="setting">
+      <div>
+        <div id={id}>{label}</div>
+        <p id={`${id}-hint`}>{hint}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SwitchRow({ name, label, hint }: { name: Switch; label: string; hint: string }) {
+  const id = useId();
+  const on = useSettings()[name];
+  return (
+    <SettingRow id={id} label={label} hint={hint}>
+      <button
+        type="button"
+        role="switch"
+        className="switch"
+        aria-checked={on}
+        aria-labelledby={id}
+        aria-describedby={`${id}-hint`}
+        onClick={() => setSetting(name, !on)}
+      />
+    </SettingRow>
+  );
+}
+
+function ChoiceRow<K extends keyof Settings>({
+  name,
+  label,
+  hint,
+  choices,
+}: {
+  name: K;
+  label: string;
+  hint: string;
+  choices: [Settings[K], string][];
+}) {
+  const id = useId();
+  const value = useSettings()[name];
+  return (
+    <SettingRow id={id} label={label} hint={hint}>
+      <div className="segments" role="radiogroup" aria-labelledby={id} aria-describedby={`${id}-hint`}>
+        {choices.map(([choice, text]) => (
+          <label key={text}>
+            <input type="radio" name={id} checked={value === choice} onChange={() => setSetting(name, choice)} />
+            <span>{text}</span>
+          </label>
+        ))}
+      </div>
+    </SettingRow>
+  );
+}
+
+/** How the UI looks in this browser. Every change shows at once behind the dialog. */
+export function SettingsDialog({ onClose }: { onClose: () => void }) {
+  const same = isDefault(useSettings());
+  return (
+    <Modal label="settings" className="settings-modal" onClose={onClose}>
+      <h3>Appearance</h3>
+      <ChoiceRow
+        name="theme"
+        label="Theme"
+        hint="System follows your computer."
+        choices={[
+          ['system', 'System'],
+          ['light', 'Light'],
+          ['dark', 'Dark'],
+        ]}
+      />
+      <ChoiceRow
+        name="rowHeight"
+        label="Row height"
+        hint="24 px fits more rows on the screen."
+        choices={[
+          [28, '28 px'],
+          [24, '24 px'],
+        ]}
+      />
+      <SwitchRow name="methodColors" label="Method colours" hint="A colour of its own for GET, POST and so on." />
+      <h3>List</h3>
+      <SwitchRow name="grouped" label="Group calls" hint="Show each call under the request that made it." />
+      <SwitchRow name="timeBar" label="Time as a bar" hint="A bar next to the time shows how long a call took." />
+      <SwitchRow name="sizeColumn" label="Size column" hint="Show how big each response was." />
+      <ChoiceRow
+        name="mocksButton"
+        label="Mocks button"
+        hint="When the top bar has it. The ⋯ menu always does."
+        choices={[
+          ['active', 'While a rule is on'],
+          ['always', 'Always'],
+        ]}
+      />
+      <div className="modal-actions">
+        {/* Never disabled for real: the focus would be lost with the click. */}
+        <button type="button" className="modal-left" aria-disabled={same} onClick={() => same || resetSettings()}>
+          Reset to defaults
+        </button>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Modal>
+  );
+}

@@ -1,44 +1,32 @@
-import { Bot, CircleHelp, FlaskConical, Server, Trash2 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
 import { RequestTable } from './components/RequestTable';
-import { ThemeToggle } from './components/ThemeToggle';
 import { DetailPane } from './components/DetailPane';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ExportMenu } from './components/ExportMenu';
-import { FilterBar } from './components/FilterBar';
 import { AgentDialog } from './components/AgentDialog';
 import { HelpDialog } from './components/HelpDialog';
 import { HostsDialog } from './components/HostsDialog';
 import { MocksDialog } from './components/Mocks';
-import { SettingsMenu } from './components/SettingsMenu';
+import { SettingsDialog } from './components/SettingsDialog';
+import { TopBar } from './components/TopBar';
 import { hostOf, statusName } from '../../src/protocol';
 import { buildTree, toRows } from './tree';
 import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
+  activePicks,
+  durationBounds,
+  isFailed,
   matchesFilter,
   matchesStructured,
-  parseDurationMs,
+  NO_PICKS,
+  type Picks,
   parseFilter,
-  type StatusClass,
+  toggled,
+  wantsInbound,
 } from './filter';
-import type { CapturedRequest, ViewConfig } from './types';
-
-const FILTER_HELP = [
-  'space-separated terms, all must match (case-insensitive)',
-  'text: url, method, status, error, headers, bodies',
-  '-term: hide what the term matches',
-  'url: host: path: method: status: source: from: op: kind: match one attribute',
-  'host:=localhost:80: with "=", the whole attribute and not a part of it',
-  'from: the code that made the call: a file, a line such as lib/user.ts:12, or a function',
-  'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
-  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane; ? shows them all',
-  'e.g. -host:localhost:4318 method:post status:5xx',
-].join('\n');
-
-/** '0' picks the flat list in settings; grouped is the default. */
-const GROUP_KEY = 'netbridge-group';
+import { useSettings } from './settings';
+import type { ViewConfig } from './types';
 
 function idFromHash(): string | null {
   try {
@@ -48,35 +36,18 @@ function idFromHash(): string | null {
   }
 }
 
-function storedGroup(): boolean {
-  try {
-    return localStorage.getItem(GROUP_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
-  const next = new Set(set);
-  if (next.has(value)) next.delete(value);
-  else next.add(value);
-  return next;
-}
-
 export function App({ config }: { config: ViewConfig }) {
   const { requests, connection, clearAll, mocks } = useRequests(config.bufferLimit);
-  const [grouped, setGrouped] = useState(storedGroup);
+  const { grouped } = useSettings();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [showMocks, setShowMocks] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
   const [showHosts, setShowHosts] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [filterText, setFilterText] = useFilterText(config);
-  const [methods, setMethods] = useState<ReadonlySet<string>>(new Set());
-  const [statuses, setStatuses] = useState<ReadonlySet<StatusClass>>(new Set());
-  const [sources, setSources] = useState<ReadonlySet<string>>(new Set());
-  const [durMin, setDurMin] = useState('');
-  const [durMax, setDurMax] = useState('');
+  const [picks, setPicks] = useState<Picks>(NO_PICKS);
+  const [failedOnly, setFailedOnly] = useState(false);
   // `#<id>` selects an entry: the overlay's "open in netbridge" links here.
   const [selectedId, setSelectedId] = useState<string | null>(() => idFromHash());
   // Defer the expensive scan (bodies can total hundreds of MB) so keystrokes
@@ -84,32 +55,29 @@ export function App({ config }: { config: ViewConfig }) {
   const deferredFilter = useDeferredValue(filterText);
   const terms = useMemo(() => parseFilter(deferredFilter, config.cwd), [deferredFilter, config]);
 
-  // An inverted range (min > max) is flagged in the bar and ignored here.
-  let minMs = parseDurationMs(durMin);
-  let maxMs = parseDurationMs(durMax);
-  if (minMs != null && maxMs != null && minMs > maxMs) minMs = maxMs = null;
-
-  const anyStructured = methods.size + statuses.size + sources.size > 0 || minMs != null || maxMs != null;
-
-  // The flat list is the classic view: outbound calls only, unless the
-  // inbound source is picked in the filter bar.
-  const showInbound = grouped || sources.has('inbound');
+  // The flat list has outbound calls only, unless the filter asks for inbound requests.
+  const showInbound = grouped || picks.sources.has('inbound') || wantsInbound(terms);
   const listed = useMemo(
     () => (showInbound ? requests : requests.filter((r) => r.source !== 'inbound')),
     [requests, showInbound]
   );
-  const filtered = useMemo(() => {
-    const structured = { methods, statuses, sources, minMs, maxMs };
-    const base = anyStructured ? listed.filter((r) => matchesStructured(r, structured)) : listed;
+  const matching = useMemo(() => {
+    const structured = { ...picks, ...durationBounds(picks) };
+    const base = activePicks(picks).length > 0 ? listed.filter((r) => matchesStructured(r, structured)) : listed;
     if (terms.length === 0) return base;
     return base.filter((r) => matchesFilter(r, terms));
-  }, [listed, terms, methods, statuses, sources, minMs, maxMs, anyStructured]);
-  const hidden = listed.length - filtered.length;
+  }, [listed, terms, picks]);
+  const failed = useMemo(() => matching.filter(isFailed), [matching]);
+  const filtered = failedOnly ? failed : matching;
   const tree = useMemo(() => buildTree(requests), [requests]);
   const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
   // Stops at the first inbound request, so a long scan happens only in a short list.
-  const answered = useMemo(() => requests.length >= 50 || requests.some((r) => r.source === 'inbound'), [requests]);
+  // The line under the rows is about grouping, so the flat list goes without.
+  const answered = useMemo(
+    () => !grouped || requests.length >= 50 || requests.some((r) => r.source === 'inbound'),
+    [requests, grouped]
+  );
 
   useEffect(() => {
     const onHash = () => setSelectedId(idFromHash());
@@ -181,134 +149,47 @@ export function App({ config }: { config: ViewConfig }) {
   const onRow = useCallback((id: string) => setSelectedId((cur) => (cur === id ? null : id)), []);
   const onFold = useCallback((id: string) => setCollapsed((s) => toggled(s, id)), []);
 
-  const clearChips = () => {
-    setMethods(new Set());
-    setStatuses(new Set());
-    setSources(new Set());
-    setDurMin('');
-    setDurMax('');
-  };
-
   // From what is on screen, so it works after netbridge has stopped, too.
-  const onExport = (kind: ExportKind, entries: readonly CapturedRequest[]) => {
+  const onExport = (kind: ExportKind, shownOnly: boolean) => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const entries = shownOnly ? filtered : requests;
     downloadBlob(exportFile(kind, entries, config.version ?? '0.0.0'), `netbridge-export-${stamp}.${kind}`);
   };
 
   return (
     <>
-      <header>
-        <div
-          id="live"
-          className={connection === 'live' ? 'on' : ''}
-          role="img"
-          aria-label={connection === 'live' ? 'live' : 'not connected'}
-          title={connection === 'live' ? 'live: new requests appear as they happen' : 'not connected to netbridge'}
-        />
-        <h1 title="the network tab your server never had">
-          netbridge{' '}
-          {config.version && (
-            <span className="version" title="netbridge version">
-              v{config.version}
-            </span>
-          )}
-        </h1>
-        <div className="filterbox">
-          <input
-            id="filter"
-            type="text"
-            placeholder="filter: text, status:5xx, -host:…"
-            aria-label="filter requests"
-            aria-describedby="count"
-            title={FILTER_HELP}
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-          />
-          <button
-            type="button"
-            className="help"
-            title="keys and filter syntax (?)"
-            aria-label="keys and filter syntax"
-            onClick={() => setShowHelp(true)}
-          >
-            <CircleHelp aria-hidden />
-          </button>
-          <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : 'requests in the list'}>
-            {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
-          </span>
-        </div>
-        <div className="actions">
-          <button type="button" title="calls, failures and timing per backend" onClick={() => setShowHosts(true)}>
-            <Server aria-hidden />
-            <span className="lbl">hosts</span>
-          </button>
-          <button
-            type="button"
-            className={enabledMocks ? 'on' : ''}
-            title="mock rules: answer, delay or fail the app's outbound calls"
-            onClick={() => setShowMocks(true)}
-          >
-            <FlaskConical aria-hidden />
-            <span className="lbl-narrow">mocks</span>
-            {enabledMocks > 0 && <span title="rules on">{enabledMocks}</span>}
-          </button>
-          <button
-            type="button"
-            className="agent"
-            title="connect an AI agent: the MCP server or the HTTP API"
-            onClick={() => setShowAgent(true)}
-          >
-            <Bot aria-hidden />
-            <span className="lbl">AI agent</span>
-          </button>
-          <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
-          <button
-            type="button"
-            title="clear the list"
-            aria-label="clear the list"
-            onClick={async () => {
-              await clearAll();
-              setSelectedId(null);
-            }}
-          >
-            <Trash2 aria-hidden />
-            <span className="lbl">clear</span>
-          </button>
-          <ThemeToggle />
-          <SettingsMenu
-            onAgent={() => setShowAgent(true)}
-            onHelp={() => setShowHelp(true)}
-            grouped={grouped}
-            onGrouped={(g) => {
-              setGrouped(g);
-              try {
-                localStorage.setItem(GROUP_KEY, g ? '1' : '0');
-              } catch {
-                /* ignore */
-              }
-            }}
-          />
-        </div>
-      </header>
+      {/* `tabs` is the place for the switch between Calls and Requests. */}
+      <TopBar
+        requests={requests}
+        text={filterText}
+        onText={setFilterText}
+        picks={picks}
+        onPicks={setPicks}
+        failed={failed.length}
+        failedOnly={failedOnly}
+        onFailedOnly={setFailedOnly}
+        shown={filtered.length}
+        total={listed.length}
+        mocksOn={enabledMocks}
+        version={config.version}
+        actions={{
+          onHosts: () => setShowHosts(true),
+          onMocks: () => setShowMocks(true),
+          onAgent: () => setShowAgent(true),
+          onSettings: () => setShowSettings(true),
+          onHelp: () => setShowHelp(true),
+          onExport,
+          onClear: async () => {
+            await clearAll();
+            setSelectedId(null);
+          },
+        }}
+      />
       {connection === 'lost' && (
         <div id="lost" role="status">
           netbridge isn't running any more: this is what it had captured, and export still saves it. Once it runs again, the list starts over.
         </div>
       )}
-      <FilterBar
-        requests={requests}
-        methods={methods}
-        statuses={statuses}
-        sources={sources}
-        durMin={durMin}
-        durMax={durMax}
-        onToggleMethod={(m) => setMethods((s) => toggled(s, m))}
-        onToggleStatus={(st) => setStatuses((s) => toggled(s, st))}
-        onToggleSource={(src) => setSources((s) => toggled(s, src))}
-        onDurMin={setDurMin}
-        onDurMax={setDurMax}
-        onClear={clearChips}
-      />
       <main className={selected ? 'has-detail' : ''}>
         <RequestTable
           rows={rows}
@@ -324,7 +205,8 @@ export function App({ config }: { config: ViewConfig }) {
           onHelp={() => setShowHelp(true)}
           onClearFilter={() => {
             setFilterText('');
-            clearChips();
+            setPicks(NO_PICKS);
+            setFailedOnly(false);
           }}
         />
         <ErrorBoundary
@@ -362,6 +244,7 @@ export function App({ config }: { config: ViewConfig }) {
       </div>
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
       {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
       {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {showHosts && (
         <HostsDialog

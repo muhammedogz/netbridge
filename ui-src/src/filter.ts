@@ -268,6 +268,17 @@ export function statusClassOf(r: CapturedRequest): StatusClass | null {
   return null;
 }
 
+/** A call worth a look: 4xx, 5xx, no answer at all, or a GraphQL answer that has errors in its 200. */
+export function isFailed(r: CapturedRequest): boolean {
+  const cls = statusClassOf(r);
+  return cls === '4xx' || cls === '5xx' || cls === 'error' || !!r.gqlErrors?.length;
+}
+
+/** Whether a query looks for inbound requests, which the flat list leaves out otherwise. */
+export function wantsInbound(terms: readonly FilterTerm[]): boolean {
+  return terms.some((t) => !t.negate && (t.key === 'kind' || (t.key === 'source' && t.value === 'inbound')));
+}
+
 export function matchesStructured(r: CapturedRequest, f: StructuredFilter): boolean {
   if (f.methods.size > 0 && !f.methods.has(r.method.toUpperCase())) return false;
   if (f.statuses.size > 0) {
@@ -283,4 +294,49 @@ export function matchesStructured(r: CapturedRequest, f: StructuredFilter): bool
     if (f.maxMs != null && d > f.maxMs) return false;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// What is picked in the Filters panel, durations as they were typed.
+// ---------------------------------------------------------------------------
+
+export interface Picks {
+  methods: ReadonlySet<string>;
+  statuses: ReadonlySet<StatusClass>;
+  sources: ReadonlySet<string>;
+  durMin: string;
+  durMax: string;
+}
+
+export const NO_PICKS: Picks = { methods: new Set(), statuses: new Set(), sources: new Set(), durMin: '', durMax: '' };
+
+export function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
+  const next = new Set(set);
+  if (!next.delete(value)) next.add(value);
+  return next;
+}
+
+/** The duration bounds in ms. What can't be read, or a min above the max, is flagged and doesn't filter. */
+export function durationBounds({ durMin, durMax }: Picks): {
+  minMs: number | null;
+  maxMs: number | null;
+  minBad: boolean;
+  maxBad: boolean;
+} {
+  const minMs = parseDurationMs(durMin);
+  const maxMs = parseDurationMs(durMax);
+  if (minMs != null && maxMs != null && minMs > maxMs) return { minMs: null, maxMs: null, minBad: true, maxBad: true };
+  return { minMs, maxMs, minBad: minMs == null && durMin.trim() !== '', maxBad: maxMs == null && durMax.trim() !== '' };
+}
+
+/** Each pick that filters, by the name to show for it, with the picks that are left without it. */
+export function activePicks(p: Picks): { label: string; without: Picks }[] {
+  const { minMs, maxMs } = durationBounds(p);
+  return [
+    ...[...p.statuses].map((s) => ({ label: s, without: { ...p, statuses: toggled(p.statuses, s) } })),
+    ...[...p.methods].map((m) => ({ label: m, without: { ...p, methods: toggled(p.methods, m) } })),
+    ...[...p.sources].map((s) => ({ label: s, without: { ...p, sources: toggled(p.sources, s) } })),
+    ...(minMs == null ? [] : [{ label: `≥ ${minMs} ms`, without: { ...p, durMin: '' } }]),
+    ...(maxMs == null ? [] : [{ label: `≤ ${maxMs} ms`, without: { ...p, durMax: '' } }]),
+  ];
 }

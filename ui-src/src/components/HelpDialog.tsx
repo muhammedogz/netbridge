@@ -45,8 +45,8 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
         ))}
       </dl>
       <p className="agent-note">
-        e.g. <code>-host:localhost:4318 method:post status:5xx</code>. The chips under the filter add status, method,
-        source and time on top.
+        e.g. <code>-host:localhost:4318 method:post status:5xx</code>. <b>Filters</b> next to the box adds status,
+        method, source and time on top.
       </p>
       <div className="modal-actions">
         <button type="button" onClick={onClose}>

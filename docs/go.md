@@ -20,7 +20,7 @@ This works from Go 1.22 on, on Linux and macOS. netbridge captures:
 - calls through grpc-go, with their messages, metadata and status
 - the requests that a server gets, from `net/http`, grpc-go and fasthttp
 
-A call shows up with its headers, bodies and the lines of your code it came from, as on Node. It stands under the request it was made for, also when another goroutine makes it. Mock rules apply to calls through `net/http`.
+A call shows up with its headers, bodies and the lines of your code it came from. It stands under the request it was made for, also when another goroutine makes it. Mock rules apply to calls through `net/http`.
 
 ## How it works
 

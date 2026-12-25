@@ -86,9 +86,9 @@ With Next.js the row also says what the request was, unless it was a plain page 
 
 To have both in one list, turn on **Group calls** in the [settings](#settings). Outgoing then shows each request as a row with its calls below it, and `▸` folds them away. The Incoming tab stays as it is.
 
-You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
+You don't set anything up for this, and it works in every language but C and C++. On Node, Bun and Deno netbridge follows each request through `await`s, timers and promise chains, for servers on `http`, `https` and `http2`, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. In other languages it follows the threads, tasks, coroutines or goroutines. [The page of each language](../README.md#pick-your-language) names the servers and what doesn't work. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
-Work right after the response, such as Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
+Work right after the response, such as a background task, Next's `after()` or a log flush, still counts toward the request. A call that starts more than 2 s after the response and after the request's last call doesn't. Without that limit, an OpenTelemetry export would land under whichever request first started its timer.
 
 ## Which line made the call
 
@@ -102,9 +102,11 @@ lib/user.ts:7     getUser
 app/page.tsx:12   Page
 ```
 
+In a Django app that would be `shop/api.py:6`, `shop/users.py:7` and `shop/views.py:12`.
+
 Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function. The full path that your editor copies works too, and finds that one file only.
 
-netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers `next dev` from Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig. Code that was compiled without a map shows its line in the compiled file.
+**TypeScript and bundlers.** netbridge reads source maps, so you see the lines of your `.ts` and `.tsx` files. That covers `next dev` from Next.js 13 to 16, Vite, tsx, ts-node, esbuild and `tsc`, and packages next to the app in a monorepo. With `tsc` and swc-node, turn on `sourceMap` in the tsconfig. Code that was compiled without a map shows its line in the compiled file.
 
 Under `next start` a call has its line if the build made source maps for your server code. Next.js 16 makes them with Turbopack, its default bundler. For a webpack build, the default in older versions, set `experimental: { serverSourceMaps: true }` in `next.config.js`.
 
@@ -192,7 +194,7 @@ A replay goes out over HTTP/2 if the original did. What can differ:
 
 ## The bubble (`--overlay`)
 
-`npx netbridge --overlay next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It shows how many server calls the page made and whether any failed or repeated. Click it for the waterfall of each request since the page loaded: the page itself, then the API routes and server actions it called. **open in netbridge** leads from there to the full detail.
+`npx netbridge --overlay next dev` adds a small bubble to the bottom-right corner of your app's pages, much like the Next.js dev indicator. It works for pages that a Node server sends, not yet for those of servers in other languages. It shows how many server calls the page made and whether any failed or repeated. Click it for the waterfall of each request since the page loaded: the page itself, then the API routes and server actions it called. **open in netbridge** leads from there to the full detail.
 
 The count starts over when you go to another page, once that page makes a call. With the app open in several tabs, the API calls and navigations of the others count too, since a request doesn't say which tab sent it.
 

@@ -6,6 +6,7 @@
 npx netbridge                    # the dev command of the project in this folder
 npx netbridge dev                # a script of package.json
 npx netbridge next dev -p 3001   # any command
+npx netbridge flask run --debug  # in any language
 npx netbridge "npm run api & npm run web"   # a line for the shell, in quotes
 ```
 
@@ -39,7 +40,7 @@ Flags of netbridge go before the command, those of the command after it.
 - `--port <n>`, `-p` picks the UI port. A busy port moves to the next free one; `0` takes any free one.
 - `--hide <pattern>` opens the UI with matching requests hidden, and is repeatable (see [Filtering](ui.md#filtering)).
 - `--mocks <file>` loads and saves mock rules (see [Mocking backends](mocks.md)).
-- `--overlay` adds the in-page bubble (see [The bubble](ui.md#the-bubble---overlay)).
+- `--overlay` adds the in-page bubble, for servers on Node (see [The bubble](ui.md#the-bubble---overlay)).
 - `--keep-open` keeps the UI up after the command ends, until Ctrl+C. In a terminal that happens by itself for a script that made calls. `--no-keep-open` turns that off.
 - `--version` prints the installed version. The UI header and the start banner show it too.
 
@@ -69,9 +70,9 @@ Flags of netbridge go before the command, those of the command after it.
 - netbridge shows HTTP calls. How long a page took to render or a route to resolve are spans inside the framework. Use tracing for those.
 - Inbound requests (browser to your server) appear only as the parent of the calls they made. One that calls nothing doesn't show up. The browser's own DevTools covers that side.
 - Next.js runs Edge middleware and Edge functions in a sandbox. netbridge lists the calls they send, but not the lines they came from, nor the calls that the cache answered. Mock rules don't apply to them, and up to Next.js 14 their bodies are missing.
-- A `fetch` that MSW or nock answers inside your app never gets to netbridge.
+- A call that a test double answers inside your app, such as MSW, nock or Python's `responses`, never gets to netbridge.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - [gRPC](grpc.md) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
-- A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
+- A child process or worker thread that your code starts with an environment of its own is captured only if that includes the variables your app was started with (on Node, what's in `process.env`).
 - netbridge can't see programs in other languages, such as Elixir or Swift. [Go](go.md) and [Rust](rust.md) programs have to be built under netbridge, on Linux or macOS. `curl` in [shell scripts](shell.md) and [C and C++](c.md) programs with libcurl work on Linux only.
 - Each language has a few limits of its own, such as HTTP clients whose calls don't show up. Its page lists them. In Java, Kotlin, Python, Ruby, PHP, Go and .NET apps netbridge names most of these clients above the list and in the terminal, once the app uses one.

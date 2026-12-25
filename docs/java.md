@@ -10,7 +10,7 @@ npx netbridge --keep-open ./gradlew test
 
 `npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
 
-This works from Java 8 on, for Kotlin as well, and you don't add a dependency to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
+This works from Java 8 on, for Kotlin as well, and you don't add a dependency to your project. A call shows up with its headers, bodies and the lines of your code it came from. Mock rules apply too.
 
 netbridge captures calls made with:
 

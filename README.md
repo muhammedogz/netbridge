@@ -25,11 +25,11 @@ npx netbridge
   netbridge v0.10.0  UI  →  http://localhost:4499
 ```
 
-It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev`.
+It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev` or `npx netbridge python manage.py runserver`.
 
 ![A product page and the six backend calls it made, in three steps that waited for each other. One call was made twice](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
 
-Open the URL. Each call is in the list as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. There is no proxy, no certificate and no code to change. It works for servers, scripts and tests in most languages, and for mobile apps.
+Open the URL. **Outgoing** lists each call as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. **Incoming** has those requests, each with its calls. There is no proxy, no certificate and no code to change. It works for servers, scripts and tests in most languages, and for mobile apps.
 
 ## Pick your language
 
@@ -57,7 +57,7 @@ With a mobile app you see the calls that the app makes on the phone or in the em
 
 It follows every process that the command starts. If one command runs your Next.js app and the Rails API behind it, the calls of both are in one list.
 
-netbridge itself runs on Node 18 or later. To keep it in a project, run `npm install -D netbridge` and `npx netbridge init`, which adds a `dev:netbridge` script.
+netbridge itself needs Node 18 or later, whatever your app is written in. In a project with a `package.json` you can keep it: run `npm install -D netbridge` and `npx netbridge init`, which adds a `dev:netbridge` script.
 
 ## What you can do with a call
 
@@ -75,10 +75,10 @@ Options go before the command:
 
 ```bash
 npx netbridge --open next dev                     # open the UI in the browser
-npx netbridge --port 5000 next dev                # another port for the UI
+npx netbridge --port 5000 bin/rails server        # another port for the UI
 npx netbridge --hide localhost:4318 pnpm dev      # hide noise, such as OpenTelemetry exports
-npx netbridge --mocks api.mocks.json pnpm dev     # load and save mock rules
-npx netbridge --overlay next dev                  # a bubble on your pages with their server calls
+npx netbridge --mocks api.mocks.json go run .     # load and save mock rules
+npx netbridge --overlay next dev                  # a bubble on your pages with their server calls (Node only)
 ```
 
 [Configuration](https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md) lists the environment variables.

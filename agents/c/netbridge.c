@@ -254,6 +254,8 @@ static __thread bool inside;
 
 /* In a forked process that may have got a part of our data only half written. */
 static bool broken_off;
+/* A process that was forked, and goes on in the same program. */
+static bool forked;
 
 static void after_fork(void);
 
@@ -514,6 +516,7 @@ static void disconnect(void) {
 
 /* In a forked process: the connection is the one of its parent. */
 static void after_fork(void) {
+  forked = true;
   if (connected()) close(link_fd);
   link_fd = -1;
   known = false;
@@ -1079,10 +1082,17 @@ static int look_at(struct dl_phdr_info *info, size_t size, void *of) {
   return 1;
 }
 
-/* Not by dladdr(): that waits as long as another thread loads a library, which may in turn wait for this one. */
+/* Only in your turn, as a fork waits for that. And not by dladdr(): that waits as long as another thread loads a library, which may in turn wait for this one. */
 static void find_place(struct text *text, void *caller) {
   struct place place = {.at = (uintptr_t)caller};
-  dl_iterate_phdr(look_at, &place);
+  Dl_info info;
+  if (!forked) dl_iterate_phdr(look_at, &place);
+  else if (dladdr(caller, &info) && info.dli_fname) {
+    /* A thread of the parent may have had the list of libraries, and glibc doesn't free that in the child. What dladdr() waits for, it does. */
+    place.found = true;
+    snprintf(place.file, sizeof place.file, "%s", strcmp(info.dli_fname, program_invocation_name) ? info.dli_fname : "");
+    snprintf(place.name, sizeof place.name, "%s", info.dli_sname ? info.dli_sname : "");
+  }
   if (!place.found) return;
   char path[4096];
   /* The program itself has no name there. */
@@ -1804,12 +1814,9 @@ static bool prints_doh(void) {
 static struct handle *begin(void *easy, void *multi, void *caller) {
   int cancel;
   if (!ready() || !easy || easy == performing) return NULL;
+  if (!enter(&cancel)) return NULL;
   struct text place = {0};
   if (!is_curl_program) find_place(&place, caller);
-  if (!enter(&cancel)) {
-    drop(&place);
-    return NULL;
-  }
   double began = now(), pause = 0;
   struct handle *handle = find(easy);
   if (handle && handle->active) handle = NULL; /* libcurl will say so */

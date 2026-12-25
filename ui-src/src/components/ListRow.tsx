@@ -142,13 +142,15 @@ function NameCell({ r, context, inside, collapsed, repeats, failed, alone, onTog
           <span className="name">{name}</span>
           {host && <span className="host">{host}</span>}
         </span>
+        {failed > 0 && (
+          <span className="note err failures" title="calls that errored, answered 4xx or 5xx, or reported GraphQL errors">
+            {failed}
+            <span className="word"> failed</span>
+            <span className="unit"> {failed === 1 ? 'call' : 'calls'}</span>
+          </span>
+        )}
         <span className="tags">
           {note && <span className={`note ${tone}`}>{note}</span>}
-          {failed > 0 && (
-            <span className="note err" title="calls that errored, answered 4xx or 5xx, or reported GraphQL errors">
-              {failed} failed<span className="unit"> {failed === 1 ? 'call' : 'calls'}</span>
-            </span>
-          )}
           {alone && (
             <span className="note err said" title={alone}>
               its calls were fine

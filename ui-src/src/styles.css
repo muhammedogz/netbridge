@@ -173,6 +173,8 @@ tr:is(:hover, .held, .selected) .nm .tag { background: var(--bg); }
 .note.warn { color: var(--yellow); }
 .note.inside { color: var(--accent); }
 tr.selected .note.inside { color: var(--fg); }
+/* Never wraps out of sight: a folded request would hide its failure. */
+.failures { white-space: nowrap; }
 /* No request went out: there is less to look at. */
 tr.cached .name { color: var(--fg-dim); }
 
@@ -220,7 +222,14 @@ tr.context .tl { opacity: 0.5; }
   .nm > .tags { flex: 0 99999 auto; min-width: 0; max-width: none; margin-left: -8px; }
   .nm > .tags::before { content: ''; height: 16px; }
 }
-@container (max-width: 300px) { .c-status { width: 54px; } .c-method { width: 52px; } #list :is(th, td):last-child { padding-right: 8px; } }
+@container (max-width: 300px) {
+  .c-status { width: 54px; }
+  .c-method { width: 52px; }
+  #list :is(th, td):last-child { padding-right: 8px; }
+  /* `✕ 1` for `1 failed`; a screen reader still has the word. */
+  .failures::before { content: '✕ ' / ''; }
+  .failures > .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 
 /* New rows below the ones in view. Under the list and not over it, where it would hide a row. */
 .news { flex: none; display: flex; justify-content: center; padding: 5px; border-top: 1px solid var(--border); }

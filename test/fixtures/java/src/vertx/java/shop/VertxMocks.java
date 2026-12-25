@@ -27,7 +27,7 @@ public final class VertxMocks {
 
     /** With a real backend it would talk HTTP/2, and would look for a proxy. */
     public static Mocks.Client http2() {
-        return over(VERTX.createHttpClient(new HttpClientOptions().setProtocolVersion(HttpVersion.HTTP_2)));
+        return over(VertxClients.held(VERTX.createHttpClient(new HttpClientOptions().setProtocolVersion(HttpVersion.HTTP_2))));
     }
 
     public static Mocks.Client web() {

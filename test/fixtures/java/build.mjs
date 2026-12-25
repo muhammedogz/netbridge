@@ -103,13 +103,15 @@ async function fetched(jar, kind = '.jar') {
   for (let attempt = 1; ; attempt++) {
     try {
       const response = await fetch(url);
-      if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`${url}: ${response.status}`), { isBusy: response.status === 429 || response.status >= 500 });
       const part = `${file}.${process.pid}`;
       fs.writeFileSync(part, Buffer.from(await response.arrayBuffer()), { mode: 0o755 });
       fs.renameSync(part, file);
       return file;
     } catch (error) {
-      if (attempt === 3) throw error;
+      if (attempt === (error.isBusy ? 8 : 3)) throw error;
+      // It has only so much patience with one address, and the jobs of CI share some.
+      if (error.isBusy) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt * (1 + Math.random())));
     }
   }
 }

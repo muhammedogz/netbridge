@@ -52,10 +52,14 @@ const same = (text) =>
     .replace(/^\w{3} \d\d?, \d{4} \d.*? [AP]M /gm, '')
     // Java 24 and later say this of a Netty that was there before them.
     .replace(/^WARNING: .*(sun\.misc\.Unsafe|io\.netty\.).*\n/gm, '')
+    // On macOS it warns that it has no library to ask the system for the servers of DNS.
+    .replace(/^io\.netty\.resolver\.dns\.DnsServerAddressStreamProviders <clinit>\n/gm, '')
     .replace(/@[0-9a-f]{5,8}\b/g, '');
 
 describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nb-java-')));
+  const temporary = path.join(dir, 'tmp');
+  fs.mkdirSync(temporary);
   let origin;
   before(async () => {
     origin = await startOrigin();
@@ -75,8 +79,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   const envOf = (env) => ({ ORIGIN: origin.url, NETBRIDGE_DEBUG: '1', ...env });
   /** Without the file in /tmp that others can read its counters from. If another JVM has a lock on that, it prints a warning. */
   const JVM = [java, '-XX:-UsePerfData'];
-  /** In English, and its files in our folder. */
-  const commandOf = (args, app = 'javax') => [...JVM, '-Duser.language=en', '-Duser.country=US', `-Djava.io.tmpdir=${dir}`, ...apps[app], 'shop.Main', ...args];
+  /** In English, and its files in our folder. Not where it runs: on Windows `java` puts the names of files there in place of `vertx*`. */
+  const commandOf = (args, app = 'javax') => [...JVM, '-Duser.language=en', '-Duser.country=US', `-Djava.io.tmpdir=${temporary}`, ...apps[app], 'shop.Main', ...args];
 
   /** Run a part of the app to its end, without netbridge. */
   async function alone(args, { env, app, command = commandOf(args, app) } = {}) {

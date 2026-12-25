@@ -17,6 +17,7 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
+import io.vertx.core.http.WebSocketClient;
 import io.vertx.core.http.WebSocketConnectOptions;
 import io.vertx.core.net.ProxyOptions;
 import io.vertx.core.net.ProxyType;
@@ -25,7 +26,9 @@ import io.vertx.ext.web.client.WebClient;
 import io.vertx.ext.web.client.WebClientOptions;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +39,8 @@ final class VertxClients {
     static final Vertx VERTX = Vertx.vertx(new VertxOptions().setEventLoopPoolSize(2).setWorkerPoolSize(4).setBlockedThreadCheckInterval(600_000));
     static final HttpClient CLIENT = VERTX.createHttpClient();
     private static final WebClient WEB = WebClient.wrap(CLIENT);
+    private static final WebSocketClient SOCKETS = VERTX.createWebSocketClient();
+    private static final Deque<Object> HELD = new ArrayDeque<>();
 
     private VertxClients() {
     }
@@ -48,8 +53,15 @@ final class VertxClients {
         }
     }
 
+    /** For as long as a case takes. Vert.x 5 closes a client that the garbage collector finds, also in the middle of a call. */
+    static synchronized <T> T held(T client) {
+        HELD.add(client);
+        if (HELD.size() > 20) HELD.remove();
+        return client;
+    }
+
     private static HttpClient client(HttpClientOptions options) {
-        return VERTX.createHttpClient(options);
+        return held(VERTX.createHttpClient(options));
     }
 
     static RequestOptions to(String method, String url) {
@@ -187,7 +199,7 @@ final class VertxClients {
 
     /** All go out on one connection before the first answer is there. */
     static Object vertxPipelining() throws Exception {
-        HttpClient client = VERTX.createHttpClient(new HttpClientOptions().setPipelining(true), new PoolOptions().setHttp1MaxSize(1));
+        HttpClient client = held(VERTX.createHttpClient(new HttpClientOptions().setPipelining(true), new PoolOptions().setHttp1MaxSize(1)));
         String slow = url("/slow-ish"), next = url("/json"), last = url("/echo");
         Future<Object> first = get(client, to("GET", slow)), second = get(client, to("GET", next));
         Future<Object> third = client.request(to("POST", last)).compose(request -> seen(request.send("three")));
@@ -255,7 +267,7 @@ final class VertxClients {
         String[] url = Talker.url("/socket?case=vertxWebSocket").split("(?<=\\d)(?=/)", 2);
         WebSocketConnectOptions options = new WebSocketConnectOptions().setHost("127.0.0.1").setPort(Integer.parseInt(url[0].replaceFirst(".*:", ""))).setURI(url[1]);
         Promise<Object> said = Promise.promise();
-        VERTX.createWebSocketClient().connect(options).onFailure(said::tryFail).onSuccess(socket -> {
+        SOCKETS.connect(options).onFailure(said::tryFail).onSuccess(socket -> {
             socket.textMessageHandler(text -> socket.close().onComplete(closed -> said.tryComplete(text)));
             socket.writeTextMessage("hello");
         });
@@ -263,7 +275,7 @@ final class VertxClients {
     }
 
     static Object vertxWebSocketRefused() throws Exception {
-        return wait(VERTX.createWebSocketClient().connect(new WebSocketConnectOptions().setHost("127.0.0.1").setPort(9).setURI("/socket?case=vertxWebSocketRefused")));
+        return wait(SOCKETS.connect(new WebSocketConnectOptions().setHost("127.0.0.1").setPort(9).setURI("/socket?case=vertxWebSocketRefused")));
     }
 
     /** Two requests at once, on one connection. The server has the second one wait until it is done with the first. */
@@ -301,7 +313,7 @@ final class VertxClients {
 
     static Object vertxWebOfHost() throws Exception {
         String[] parts = Cases.ORIGIN.replaceFirst("http://", "").split(":");
-        WebClient client = WebClient.create(VERTX, new WebClientOptions().setDefaultHost(parts[0]).setDefaultPort(Integer.parseInt(parts[1])));
+        WebClient client = held(WebClient.create(VERTX, new WebClientOptions().setDefaultHost(parts[0]).setDefaultPort(Integer.parseInt(parts[1]))));
         return seen(wait(client.get("/json?case=vertxWebOfHost").send()));
     }
 }

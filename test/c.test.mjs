@@ -24,6 +24,7 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
   let cases;
   let sanitized;
   let faults;
+  let slow;
   let checked;
   const compile = (name, options) => {
     const file = path.join(dir, name);
@@ -40,9 +41,13 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
     sanitized = compile('sanitized', ['-fsanitize=address']);
     const object = path.join(dir, 'agent.o');
     const agent = path.join(ROOT, 'agents', 'c', 'netbridge.c');
-    const made = spawnSync('cc', ['-w', '-std=gnu11', '-include', path.join(FIXTURES, 'c', 'faults.h'), '-c', '-o', object, agent], { encoding: 'utf8' });
-    assert.equal(made.stderr, '');
-    faults = compile('faults', [object, '-ldl']);
+    const withAgent = (name) => {
+      const made = spawnSync('cc', ['-w', '-std=gnu11', '-include', path.join(FIXTURES, 'c', `${name}.h`), '-c', '-o', object, agent], { encoding: 'utf8' });
+      assert.equal(made.stderr, '');
+      return compile(name, [object, '-ldl']);
+    };
+    faults = withAgent('faults');
+    slow = withAgent('slow');
     checked = compile('checked', ['-w', '-std=gnu11', '-fsanitize=address,undefined', agent, '-ldl']);
   });
   after(async () => {
@@ -126,6 +131,8 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
       paused: { calls: [JSON_] },
       by_events: { calls: [MOCKED, JSON_, JSON_] },
       forks_meanwhile: { stdout: 'forks_meanwhile 40\n' },
+      forks_that_list: { stdout: 'forks_that_list 40\n' },
+      forks_while_listing: { calls: Array(20).fill(JSON_) },
       loads_a_library: { stdout: 'the other thread went on\nfast\n', calls: [JSON_] },
     };
     for (const [name, wanted] of Object.entries(programs)) {
@@ -140,11 +147,18 @@ describe('a program in C with libcurl', { skip, concurrency: 3 }, () => {
         for (const call of run.calls) assert.equal(new URL(call.url).host, new URL(origin.url).host);
         if (wanted.calls) assert.deepEqual(differences(run.calls, { [name]: wanted.calls }), { missing: [], others: [] });
         // Forks of a program with threads get stuck in the sanitizer, also without an agent.
-        if (!checked || name === 'forks_meanwhile') return;
+        if (!checked || name.startsWith('forks_')) return;
         const again = await under(['sh', '-c', `exec ${checked} ${name}`], { env: more, options });
         assert.deepEqual([again.stdout, again.stderr, again.ended], [run.stdout, '', run.ended], 'with the agent under a sanitizer');
       });
     }
+
+    it('goes on in a fork that comes while netbridge looks for the place of a call', async () => {
+      for (const name of ['forks_meanwhile', 'forks_that_list']) {
+        const run = await under(['sh', '-c', `exec ${slow} ${name}`], { env, options });
+        assert.deepEqual([run.stdout, run.stderr, run.ended], [`${name} 40\n`, '', 'exit code 0']);
+      }
+    });
 
     it('takes what a server pushes', async () => {
       for (const name of ['takes_a_push', 'refuses_a_push']) {

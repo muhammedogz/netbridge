@@ -5,6 +5,7 @@
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <link.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -514,6 +515,62 @@ static void forks_meanwhile(void) {
   printf("%s %d\n", name, good);
 }
 
+/* A fork gets the list of libraries locked for good if another thread is reading it just then. Nobody does that here. */
+static int count_one(struct dl_phdr_info *info, size_t size, void *of) {
+  ++*(int *)of;
+  return 0;
+}
+
+static void forks_that_list(void) {
+  pthread_t threads[4];
+  int good = 0;
+  stop = 0;
+  for (int i = 0; i < 4; i++) pthread_create(&threads[i], NULL, goes_on, NULL);
+  for (int i = 0; i < 40; i++) {
+    pid_t child = fork();
+    int count = 0, status = -1;
+    if (!child) _exit(dl_iterate_phdr(count_one, &count) || !count);
+    waitpid(child, &status, 0);
+    good += status == 0;
+  }
+  __atomic_store_n(&stop, 1, __ATOMIC_RELAXED);
+  for (int i = 0; i < 4; i++) pthread_join(threads[i], NULL);
+  printf("%s %d\n", name, good);
+}
+
+/* Here a thread does, so a child must not. */
+static int look_slowly(struct dl_phdr_info *info, size_t size, void *of) {
+  usleep(1000);
+  return 0;
+}
+
+static void *keeps_listing(void *of) {
+  while (!__atomic_load_n(&stop, __ATOMIC_RELAXED)) dl_iterate_phdr(look_slowly, NULL);
+  return NULL;
+}
+
+static void forks_while_listing(void) {
+  pthread_t thread;
+  int good = 0;
+  stop = 0;
+  pthread_create(&thread, NULL, keeps_listing, NULL);
+  for (int i = 0; i < 20; i++) {
+    usleep(1000);
+    pid_t child = fork();
+    if (!child) {
+      get();
+      fflush(stdout);
+      _exit(0);
+    }
+    int status = -1;
+    waitpid(child, &status, 0);
+    good += status == 0;
+  }
+  __atomic_store_n(&stop, 1, __ATOMIC_RELAXED);
+  pthread_join(thread, NULL);
+  printf("%s %d\n", name, good);
+}
+
 /* A library that waits for a call of another thread while it is loaded. */
 volatile int begins, is_over;
 static void *asks_meanwhile(void *of) {
@@ -665,7 +722,7 @@ static const struct {
   void (*run)(void);
 } others[] = {
   CASE(unset_data), CASE(left_in_multi), CASE(not_asked), CASE(reset_in_multi), CASE(only_connected), CASE(asked_twice), CASE(from_a_jump),
-  CASE(follows_by_code), CASE(port_apart), CASE(shared), CASE(paused), CASE(by_events), CASE(forks_meanwhile), CASE(loads_a_library), CASE(takes_a_push), {"refuses_a_push", takes_a_push},
+  CASE(follows_by_code), CASE(port_apart), CASE(shared), CASE(paused), CASE(by_events), CASE(forks_meanwhile), CASE(forks_that_list), CASE(forks_while_listing), CASE(loads_a_library), CASE(takes_a_push), {"refuses_a_push", takes_a_push},
 };
 
 /* Ways to end, each after a call. */

@@ -148,11 +148,15 @@ tr.selected { --fg-dim: var(--fg); --red: var(--red-strong); --yellow: var(--yel
 #list td.c-status.warn { color: var(--yellow); }
 #list td.method { color: var(--fg); }
 
-/* Name, host and tags on one line. The host gives way first, then the name; the tags leave it its part. */
+/* Name, host and tags on one line. The host gives way first, then the name; the tags leave it its part.
+   What gives way last doesn't shrink at all: by a fraction of a pixel, it would end in an ellipsis. */
 .nm { display: flex; align-items: center; gap: 8px; overflow: hidden; color: var(--fg); }
-.nm > .name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.nm > .host { flex: 0 999 auto; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
-.nm > .tags { display: flex; flex: none; gap: 8px; max-width: 65%; overflow: hidden; }
+.what { display: flex; gap: 8px; min-width: 0; }
+.what > .name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.what > .host { color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
+/* A tag that doesn't fit wraps out of sight, rather than being cut in half. */
+.nm > .tags { display: flex; flex: none; flex-wrap: wrap; gap: 8px; max-width: 65%; height: 16px; overflow: hidden; }
+.nm > .tags > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .nm > .tags:empty { display: none; }
 .nm .tag, .note { flex: none; margin: 0; font: 11px/16px var(--sans); }
 .nm .tag { padding: 0 5px; border: 0; border-radius: 4px; background: var(--bg3); color: var(--fg-dim); }
@@ -164,13 +168,13 @@ tr:is(:hover, .held, .selected) .nm .tag { background: var(--bg); }
 .note.inside { color: var(--accent); }
 tr.selected .note.inside { color: var(--fg); }
 /* No request went out: there is less to look at. */
-tr.cached .nm > .name { color: var(--fg-dim); }
+tr.cached .name { color: var(--fg-dim); }
 
 /* The folder of a line of code gives way before the file and the line do. */
 .line { display: flex; }
 .line > .cut-first { flex: 0 999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .line > .cut-first.after { margin-left: 8px; }
-.line > .kept { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.line > .kept { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 
 /* Time as a bar, a setting. */
 .tl { position: relative; display: block; height: 8px; border-radius: 2px; background: var(--bg3); overflow: hidden; }
@@ -182,7 +186,7 @@ tr:is(:hover, .held, .selected) .tl { background: var(--bg); }
 /* Grouped: a request above its calls. */
 #list table.calls tr.inbound:not(.selected) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 #list table.calls tr.inbound:not(.selected):is(:hover, .held) { background: var(--bg3); }
-table.calls tr.inbound .nm > .name { font-weight: 600; }
+table.calls tr.inbound .name { font-weight: 600; }
 tr.child .nm { padding-left: 22px; }
 .caret { flex: none; min-width: 14px; height: 20px; padding: 0; border: 0; background: none; color: var(--fg-dim); font-size: 11px; }
 .caret:focus-visible { outline-offset: -2px; }
@@ -197,14 +201,15 @@ tr.context .tl { opacity: 0.5; }
 @container (max-width: 860px) { .c-size { display: none; } }
 @container (max-width: 700px) { .c-bar { display: none; } }
 @container (max-width: 600px) {
-  .c-code, .c-calls, .nm > .host { display: none; }
+  .c-code, .c-calls, .what > .host { display: none; }
   .c-status { width: 54px; }
   .c-method { width: 54px; }
   .c-time { width: 62px; }
   tr.child .nm { padding-left: 14px; }
   /* The red status already says it, and the name needs the room. */
-  .said { display: none; }
+  .said, .unit { display: none; }
 }
+@container (max-width: 300px) { .c-status { width: 48px; } .c-method { width: 48px; } #list :is(th, td):last-child { padding-right: 8px; } }
 
 /* New rows below the ones in view. It takes no room, so nothing moves when it comes. */
 .news { position: sticky; bottom: 14px; height: 0; z-index: 2; display: flex; align-items: flex-end; justify-content: center; }

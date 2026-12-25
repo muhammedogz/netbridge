@@ -2,7 +2,6 @@ import { memo } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { CodeLine } from '../../../src/protocol';
 import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, stackText, timingTitle } from '../lib';
-import { counted } from '../names';
 import { codeParts, madeFor, nameTitle, rowName, staleToken, statusText, tagsOf } from '../rowText';
 import type { CapturedRequest } from '../types';
 import { TimeBar } from './TimeBar';
@@ -131,13 +130,15 @@ function NameCell({ r, context, inside, collapsed, repeats, failed, alone, onTog
             {collapsed ? '▸' : '▾'}
           </button>
         )}
-        <span className="name">{name}</span>
-        {host && <span className="host">{host}</span>}
+        <span className="what">
+          <span className="name">{name}</span>
+          {host && <span className="host">{host}</span>}
+        </span>
         <span className="tags">
           {note && <span className={`note ${tone}`}>{note}</span>}
           {failed > 0 && (
             <span className="note err" title="calls that errored, answered 4xx or 5xx, or reported GraphQL errors">
-              {counted(failed, 'failed call')}
+              {failed} failed<span className="unit"> {failed === 1 ? 'call' : 'calls'}</span>
             </span>
           )}
           {alone && (

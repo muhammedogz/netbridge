@@ -259,7 +259,7 @@ describe('a row', () => {
     assert.equal(tags({ kind: 'page', gql: ['query A'] }), '');
     assert.equal(tags({ kind: 'api' }), '');
     assert.equal(tags({ kind: 'navigation' }), 'nav');
-    assert.equal(tags({ mocked: 'm1', cache: 'hit', gql: ['mutation A'], gqlErrors: ['no'], hops: [{ method: 'GET', url: 'x' }] }), 'mocked cached mutation redirected 1 error');
+    assert.equal(tags({ mocked: 'm1', cache: 'hit', gql: ['mutation A'], gqlErrors: ['no'], hops: [{ method: 'GET', url: 'x' }] }), '1 error mocked cached mutation redirected');
     assert.equal(tags({ source: 'replay' }), 'replay');
     assert.equal(tags({ source: 'grpc' }), 'gRPC');
     assert.equal(tags({ status: 401 }, 'token expired'), 'token expired');

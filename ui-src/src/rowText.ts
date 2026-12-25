@@ -131,7 +131,8 @@ export function tagsOf(r: CapturedRequest, stale: string | null): Tag[] {
     tags.push({ text: counted(r.gqlErrors.length, 'error'), title: r.gqlErrors.join('\n'), look: 'err' });
   // Only where it was refused; the pane has it for every other call.
   if (stale && [401, 403].includes(statusOf(r) ?? 0)) tags.push({ text: stale, title: 'a JWT in the request headers', look: 'err', said: true });
-  return tags;
+  // What failed comes first: a narrow list has room for one.
+  return [...tags.filter((t) => t.look === 'err'), ...tags.filter((t) => t.look !== 'err')];
 }
 
 /** The tooltip of a name: the whole url, and what has no column of its own. */

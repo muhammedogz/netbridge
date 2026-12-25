@@ -25,8 +25,9 @@ const CLIENTS: &[&str] = &[
 /// Without new stacks for that long, lines are looked up. That reads the debug info of the
 /// crates in a stack, and what there is of it at first: a tenth of a second for a large program.
 const GAP: Duration = Duration::from_millis(100);
-/// How long a call waits while lines are looked up, but not for the first time. Past it, it goes without.
-const PATIENCE: Duration = Duration::from_millis(5);
+/// How long a call waits while lines are looked up. Past it, it goes without. That takes a few milliseconds,
+/// or a tenth of a second the first time, and only a call from a new place waits at all.
+const PATIENCE: Duration = Duration::from_millis(200);
 /// How long a call can be in want of its lines before that happens anyway.
 const LONGEST: Duration = Duration::from_secs(1);
 /// Finding the lines takes a while. An app that has more calls to find them for goes without.
@@ -156,7 +157,7 @@ impl Turn {
     fn to_take() -> Option<Turn> {
         let since = Instant::now();
         while TURN.fetch_update(Ordering::AcqRel, Ordering::Acquire, |now| (now >= 0).then_some(now + 1)).is_err() {
-            if !IS_WARM.load(Ordering::Relaxed) || since.elapsed() > PATIENCE {
+            if since.elapsed() > PATIENCE {
                 return None;
             }
             std::thread::sleep(Duration::from_micros(200));

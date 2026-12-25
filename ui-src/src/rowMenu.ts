@@ -1,6 +1,7 @@
 /** What the menu of a row offers, which depends on what the entry is. */
 import { findMock } from '../../src/protocol';
 import type { MockRule } from '../../src/protocol';
+import { hidingTerm, termText } from './filter';
 import { isGrpcCall } from './lib';
 import type { CapturedRequest } from './types';
 
@@ -45,4 +46,12 @@ export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped
     [{ action: 'download', label: 'Download' }],
   ];
   return groups.map((group) => group.filter((item) => item !== false)).filter((group) => group.length > 0);
+}
+
+/** What hiding an entry says: a filter leaves the waterfall of a request whole. */
+export function hiddenText(r: CapturedRequest, bothTabs: boolean): string {
+  const what = termText(hidingTerm(r));
+  if (!bothTabs) return `Hidden: ${what}`;
+  if (r.source === 'inbound') return `Hidden from the list: ${what}`;
+  return `Hidden from the list: ${what}.${r.parentId ? ' The request that made it still shows it.' : ''}`;
 }

@@ -1,6 +1,5 @@
-import { useState } from 'react';
 import { startedAt } from '../../../src/protocol';
-import { type Finding, explain, failedAlone, failedCalls, findings } from '../findings';
+import { explain, failedAlone, failedCalls, findings } from '../findings';
 import { counted } from '../names';
 import { formatForAgent } from '../requestText';
 import type { Tree } from '../tree';
@@ -22,15 +21,19 @@ export function RequestPane({
   r,
   tree,
   came,
+  open,
+  onOpen,
   onOpenCall,
 }: {
   r: CapturedRequest;
   tree: Tree;
   /** The call that led here, if one did. */
   came: string | null;
+  /** The kind of the finding that is explained. */
+  open: string | null;
+  onOpen: (kind: string | null) => void;
   onOpenCall: (id: string) => void;
 }) {
-  const [open, setOpen] = useState<Finding['kind'] | null>(null);
   const calls = tree.children.get(r.id) ?? [];
   const now = useNow(open === 'sequence' && calls.some((c) => c.state === 'pending'));
   const cached = calls.filter((c) => c.cache).length;
@@ -51,7 +54,7 @@ export function RequestPane({
             key={f.kind}
             className={`quiet finding${f.kind === 'failed' ? ' bad' : ''}`}
             aria-expanded={f === shown}
-            onClick={() => setOpen(f === shown ? null : f.kind)}
+            onClick={() => onOpen(f === shown ? null : f.kind)}
           >
             {f.text}
           </button>

@@ -344,6 +344,14 @@ export interface Picks {
   durMax: string;
 }
 
+/** The sources to pick from: those there are, and any that is picked. `inbound` only where the list has `requests`: it would leave nothing. */
+export function sourceChoices(entries: readonly CapturedRequest[], picked: ReadonlySet<string>, requests: boolean): Set<string> {
+  const seen = new Set<string>(entries.map((r) => r.source));
+  if (!requests) seen.delete('inbound');
+  for (const source of picked) seen.add(source);
+  return seen;
+}
+
 export const NO_PICKS: Picks = { methods: new Set(), statuses: new Set(), sources: new Set(), durMin: '', durMax: '' };
 
 export function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {

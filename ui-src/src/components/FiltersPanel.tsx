@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CapturedRequest } from '../types';
-import { durationBounds, NO_PICKS, type Picks, type StatusClass, toggled } from '../filter';
+import { durationBounds, NO_PICKS, type Picks, type StatusClass, sourceChoices, toggled } from '../filter';
+import { shiftInside } from '../scroll';
 
 // Status chips carry a color class so an active chip reads like the table.
 const STATUS_ITEMS: { value: StatusClass; cls: string }[] = [
@@ -73,19 +74,45 @@ function DurationInput({
   );
 }
 
+const MARGIN = 8;
+
+/** Keeps a panel in the window: under its button if it fits there, and no higher than there is room for. */
+function useInWindow(ref: { current: HTMLElement | null }) {
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.left = el.style.maxHeight = '';
+    const { left, top, width } = el.getBoundingClientRect();
+    const by = shiftInside(left, width, document.documentElement.clientWidth, MARGIN);
+    if (by) el.style.left = `${el.offsetLeft + by}px`;
+    el.style.maxHeight = `${window.innerHeight - top - MARGIN}px`;
+  };
+  // After each change: a filter that is picked can move the button.
+  useLayoutEffect(fit);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it reads nothing but the page
+  useEffect(() => {
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+}
+
 /** What the Filters button opens: status, method, source and duration. */
 export function FiltersPanel({
   requests,
+  withRequests,
   picks,
   onPicks,
 }: {
   requests: readonly CapturedRequest[];
+  /** Whether the list has requests in it, and not only calls. */
+  withRequests: boolean;
   picks: Picks;
   onPicks: (picks: Picks) => void;
 }) {
   const { methods, statuses, sources, durMin, durMax } = picks;
   const ref = useRef<HTMLFieldSetElement>(null);
   useEffect(() => ref.current?.querySelector('button')?.focus(), []);
+  useInWindow(ref);
 
   // Common verbs always; unusual ones (HEAD, OPTIONS, …) only once captured.
   // A picked one stays after "clear", so that it can be unpicked here.
@@ -95,11 +122,10 @@ export function FiltersPanel({
     return [...BASE_METHODS, ...[...extra].sort()];
   }, [requests, methods]);
 
-  // Only the sources there is something to pick from, and any picked one.
   const sourceChips = useMemo(() => {
-    const seen = new Set<string | undefined>([...sources, ...requests.map((r) => r.source)]);
-    return Object.keys(SOURCE_TITLE).filter((s) => seen.has(s));
-  }, [requests, sources]);
+    const some = sourceChoices(requests, sources, withRequests);
+    return Object.keys(SOURCE_TITLE).filter((s) => some.has(s));
+  }, [requests, sources, withRequests]);
 
   const { minBad, maxBad } = durationBounds(picks);
   const any = methods.size + statuses.size + sources.size > 0 || !!durMin.trim() || !!durMax.trim();

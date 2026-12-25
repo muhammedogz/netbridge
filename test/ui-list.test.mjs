@@ -7,12 +7,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadUi } from './ui-module.mjs';
 
-const { exported, failedIn, listedIn, matchingIn, ranked, sameCalls, slowestFirst, unseen } = loadUi('list.ts');
+const { countedIn, exportLabel, exported, failedIn, failedRows, listedIn, matchingIn, ranked, sameCalls, slowestFirst, stopsAt, unseen } = loadUi('list.ts');
 const nav = loadUi('nav.ts');
 const { codeParts, madeFor, nameTitle, rowName, statusText, tagsOf } = loadUi('rowText.ts');
-const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, termText, withTerm, withoutTerm } = loadUi('filter.ts');
-const { rowsAbove, shownTop, wholeRows, HEAD_HEIGHT } = loadUi('scroll.ts');
-const { rowItems } = loadUi('rowMenu.ts');
+const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, sourceChoices, termText, withTerm, withoutTerm } = loadUi('filter.ts');
+const { menuPoint, rowsAbove, shiftInside, shownTop, wholeRows, HEAD_HEIGHT } = loadUi('scroll.ts');
+const { hiddenText, rowItems } = loadUi('rowMenu.ts');
 const { buildTree, toRows } = loadUi('tree.ts');
 
 let seq = 0;
@@ -58,13 +58,56 @@ describe('the tabs', () => {
   });
 
   it('count a request with a failed call as failed', () => {
-    assert.equal(ids(all.filter(failedIn('calls', tree))), 'coupons broken');
+    assert.equal(ids(all.filter(failedIn('calls', tree))), 'coupons');
     assert.equal(ids(listedIn('requests', all, false).filter(failedIn('requests', tree))), 'cart broken');
   });
 
-  it('export requests with their calls', () => {
+  it('count the same calls and failures, grouped or not', () => {
+    // /down failed, and so did its call.
+    const down = request('down', '/down', { status: 502 });
+    const list = [...all, down, call('stock', 'down', { status: 500 })];
+    const tree = buildTree(list);
+    for (const grouped of [false, true]) {
+      const listed = listedIn('calls', list, grouped);
+      assert.equal(ids(countedIn('calls', listed)), 'me coupons fine beat stock');
+      assert.equal(ids(listed.filter(failedIn('calls', tree))), 'coupons stock');
+      // Behind the pill are those very calls; /down is the heading of one, and /broken is not there.
+      const rows = failedRows('calls', listed, tree);
+      assert.equal(ids(countedIn('calls', rows)), 'coupons stock');
+      assert.equal(ids(rows), grouped ? 'coupons down stock' : 'coupons stock');
+    }
+    assert.equal(ids(countedIn('requests', listedIn('requests', list, true))), 'cart broken down');
+    assert.equal(ids(failedRows('requests', listedIn('requests', list, true), tree)), 'cart broken down');
+    // The key goes to /broken in the grouped list, too: no call of it would do.
+    assert.equal(ids(list.filter(stopsAt('calls', tree))), 'coupons broken stock');
+  });
+
+  it('export requests with all of their calls', () => {
     assert.equal(ids(exported('requests', [cart], all)), 'me cart coupons');
     assert.equal(ids(exported('calls', [me], all)), 'me');
+    assert.equal(ids(exported('calls', [cart, me], all)), 'me');
+  });
+
+  it('offer an export of what is shown whenever that is not the entire session', () => {
+    const label = (tab, query, list = all) => {
+      const tree = buildTree(list);
+      return exportLabel(tab, matchingIn(tab, listedIn(tab, list, false), tree, parseFilter(query), NO_PICKS), list);
+    };
+    // Both requests are there, and beat, which belongs to neither, is not.
+    assert.equal(label('requests', '-beat'), 'only 2 shown requests, with all calls');
+    assert.equal(label('requests', 'coupons'), 'only 1 shown request, with all calls');
+    assert.equal(label('calls', 'coupons'), 'only 1 shown call');
+    assert.equal(label('calls', ''), 'only 4 shown calls');
+    assert.equal(label('calls', 'nothing has this'), null);
+    assert.equal(label('requests', '', [me, cart]), null);
+    assert.equal(label('calls', '', [beat]), null);
+  });
+
+  it('offer requests as a source only where they are listed, or picked already', () => {
+    const choices = (picked, requests) => [...sourceChoices(all, new Set(picked), requests)].sort().join(' ');
+    assert.equal(choices([], false), 'fetch');
+    assert.equal(choices([], true), 'fetch inbound');
+    assert.equal(choices(['inbound', 'grpc'], false), 'fetch grpc inbound');
   });
 });
 
@@ -209,6 +252,33 @@ describe('what is open', () => {
     assert.equal(walked(back(inCart), requests, tree, byId), requests);
     assert.equal(openId(toNextFailed(START, calls, isFailed)), 'coupons');
     assert.equal(openId(toNextFailed(click(START, 'coupons'), calls, isFailed)), 'coupons');
+  });
+
+  it('goes to the first failure again after the last one', () => {
+    const { START, click, openId, toNextFailed } = nav;
+    const list = [coupons, me, call('later', undefined, { status: 404 }), beat];
+    assert.equal(openId(toNextFailed(click(START, 'coupons'), list, isFailed)), 'later');
+    assert.equal(openId(toNextFailed(click(START, 'later'), list, isFailed)), 'coupons');
+    assert.equal(openId(toNextFailed(click(START, 'beat'), list, isFailed)), 'coupons');
+    const only = click(START, 'coupons');
+    assert.equal(toNextFailed(only, [me, coupons, beat], isFailed), only);
+    assert.equal(toNextFailed(START, [me], isFailed), START);
+  });
+
+  it('leaves the arrows to the pane that has the focus', () => {
+    const steps = (inPane) => ['ArrowDown', 'ArrowUp', 'j', 'k', 'x'].map((key) => nav.stepOf(key, inPane));
+    assert.deepEqual(steps(false), [1, -1, 1, -1, 0]);
+    assert.deepEqual(steps(true), [0, 0, 1, -1, 0]);
+  });
+
+  it('keeps how a request was left for as long as its calls are visited', () => {
+    const { leftOf } = nav;
+    const left = { ...leftOf(null, 'cart', false), open: 'sequence', top: 60 };
+    assert.equal(leftOf(left, 'me', true), left);
+    assert.equal(leftOf(left, 'cart', false), left);
+    const other = leftOf(left, 'broken', false);
+    assert.deepEqual(other, { of: 'broken', open: null, top: 0 });
+    assert.equal(leftOf(other, 'cart', false).open, null);
   });
 
   it('is what an address asks for, in its own tab, once it is there', () => {
@@ -364,8 +434,34 @@ describe('the menu of a row', () => {
     assert.deepEqual(samples.map((r) => termText(hidingTerm(r))), ['/', '/orders', '/orders', 'GetUser', 'save']);
   });
 
+  it('says where an entry is hidden', () => {
+    assert.equal(hiddenText(coupons, true), 'Hidden from the list: /v1/coupons. The request that made it still shows it.');
+    assert.equal(hiddenText(beat, true), 'Hidden from the list: /v1/beat.');
+    assert.equal(hiddenText(cart, true), 'Hidden from the list: /cart');
+    assert.equal(hiddenText(beat, false), 'Hidden: /v1/beat');
+  });
+
+  it('opens at the row, or at the head of the pane when the row is not in view', () => {
+    const [list, head] = [{ left: 0, top: 40, bottom: 400 }, { left: 340, top: 50, bottom: 80 }];
+    const row = (top) => ({ left: 0, top, bottom: top + 28 });
+    assert.deepEqual(menuPoint(row(100), list, head), { x: 60, y: 128 });
+    const atHead = { x: 356, y: 80 };
+    for (const away of [row(50), row(390), row(-900), null]) assert.deepEqual(menuPoint(away, list, head), atHead);
+    // On a phone there is no list next to the pane.
+    assert.deepEqual(menuPoint(null, null, head), atHead);
+    assert.equal(menuPoint(null, list, null), null);
+  });
+
   it('shows one host, and keeps the rest of the filter', () => {
     assert.equal(onlyHost('status:200 host:x -url:api.test me', 'api.test', all), 'status:200 me host:=api.test');
+  });
+});
+
+describe('a panel under its button', () => {
+  it('moves left only as far as the window asks for', () => {
+    assert.equal(shiftInside(753, 340, 1440, 8), 0);
+    assert.equal(shiftInside(753, 340, 1024, 8), -77);
+    assert.equal(shiftInside(300, 340, 320, 8), -292);
   });
 });
 

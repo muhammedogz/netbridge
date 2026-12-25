@@ -74,7 +74,7 @@ export function NothingMatches({
   onElsewhere,
 }: {
   hidden: number;
-  what: 'call' | 'request' | 'row';
+  what: 'call' | 'request';
   /** What the filter finds in the other tab, if it finds something there. */
   elsewhere: string | null;
   onClear: () => void;

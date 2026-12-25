@@ -17,7 +17,7 @@ export interface MenuActions {
   onSettings: () => void;
   onHelp: () => void;
   onClear: () => void;
-  /** `shownOnly`: just the rows that the filter lets through. */
+  /** `shownOnly`: just what the list shows. */
   onExport: (kind: ExportKind, shownOnly: boolean) => void;
 }
 
@@ -32,7 +32,7 @@ export function MoreMenu({
 }: {
   actions: MenuActions;
   mocksOn: number;
-  /** What an export of the filtered list has, when the filter hides something: `only the 3 shown`. */
+  /** What an export of the list has, when that isn't the entire session: `only 3 shown calls`. */
   shown: string | null;
   version?: string;
   onFilters: () => void;
@@ -67,7 +67,7 @@ export function MoreMenu({
       <hr />
       {EXPORTS.map(({ kind, label }) => (
         <div role="none" key={kind}>
-          {item(label, () => actions.onExport(kind, false))}
+          {item(label, () => actions.onExport(kind, false), 'the entire session')}
         </div>
       ))}
       {shown !== null &&

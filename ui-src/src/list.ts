@@ -3,17 +3,24 @@
  * them, what counts as failed, their order, and how many are new.
  */
 import { startedAt } from '../../src/protocol';
+import { failedAlone } from './findings';
 import { type FilterTerm, type Picks, activePicks, durationBounds, isFailed, matchesFilter, matchesStructured } from './filter';
+import { counted } from './names';
 import type { Tab } from './nav';
 import type { Row, Tree } from './tree';
 import type { CapturedRequest } from './types';
 
 export const isInbound = (r: CapturedRequest) => r.source === 'inbound';
 
-/** What a tab lists. Grouped, Calls has each request above its calls. */
+/** What can have a row in a tab. Grouped, Calls has each request above its calls. */
 export function listedIn(tab: Tab, requests: readonly CapturedRequest[], grouped: boolean): readonly CapturedRequest[] {
   if (tab === 'requests') return requests.filter(isInbound);
   return grouped ? requests : requests.filter((r) => !isInbound(r));
+}
+
+/** What a tab counts: calls in Calls, where a request is only the heading of its own. */
+export function countedIn(tab: Tab, entries: readonly CapturedRequest[]): readonly CapturedRequest[] {
+  return tab === 'requests' ? entries : entries.filter((r) => !isInbound(r));
 }
 
 /** The calls a request made. In no order, unlike callsOf() in findings.ts: this one runs for every request on every change. */
@@ -40,16 +47,37 @@ export function matchingIn(
   return listed.filter((r) => matches(r) || (matchesFilter(r, hiding) && madeBy(r, tree).some(matches)));
 }
 
-/** Whether an entry counts as failed in a tab: a request does with a call that failed, too. */
+/** Whether an entry counts as failed in a tab: in Requests one does with a call that failed, too. */
 export function failedIn(tab: Tab, tree: Tree): (r: CapturedRequest) => boolean {
-  return tab === 'calls' ? isFailed : (r) => isFailed(r) || madeBy(r, tree).some(isFailed);
+  return tab === 'calls' ? (r) => !isInbound(r) && isFailed(r) : (r) => isFailed(r) || madeBy(r, tree).some(isFailed);
 }
 
-/** The entries to export for the rows that are shown: requests come with their calls. */
+/** Of `matching`, what has a row when only what failed is shown. In Calls a request that failed is there as the heading of a call that did. */
+export function failedRows(tab: Tab, matching: readonly CapturedRequest[], tree: Tree): readonly CapturedRequest[] {
+  const failed = matching.filter(failedIn(tab, tree));
+  if (tab === 'requests' || !matching.some(isInbound)) return failed;
+  const headings = new Set(failed.map((r) => r.parentId));
+  return matching.filter((r) => isFailed(r) && (!isInbound(r) || headings.has(r.id)));
+}
+
+/** Where `n` stops: at what counts as failed, and in the grouped list at a request that failed on its own. */
+export function stopsAt(tab: Tab, tree: Tree): (r: CapturedRequest) => boolean {
+  const failed = failedIn(tab, tree);
+  return (r) => failed(r) || (isInbound(r) && failedAlone(r, tree) !== '');
+}
+
+/** What an export of the rows that are shown has: the calls, or the requests with all of their calls, also those that the filter hides. */
 export function exported(tab: Tab, shown: readonly CapturedRequest[], requests: readonly CapturedRequest[]): readonly CapturedRequest[] {
-  if (tab === 'calls') return shown;
+  if (tab === 'calls') return countedIn(tab, shown);
   const ids = new Set(shown.map((r) => r.id));
   return requests.filter((r) => ids.has(r.id) || (r.parentId && ids.has(r.parentId)));
+}
+
+/** What to call that export, or null when it would have nothing in it, or the entire session. */
+export function exportLabel(tab: Tab, shown: readonly CapturedRequest[], requests: readonly CapturedRequest[]): string | null {
+  const entries = exported(tab, shown, requests);
+  if (entries.length === 0 || entries.length === requests.length) return null;
+  return tab === 'calls' ? `only ${counted(entries.length, 'shown call')}` : `only ${counted(shown.length, 'shown request')}, with all calls`;
 }
 
 /** Ids by how long each one took, the slowest first. One that still waits counts with the time so far. */

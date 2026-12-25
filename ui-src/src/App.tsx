@@ -16,8 +16,9 @@ import { TopBar } from './components/TopBar';
 import { UnseenClients } from './components/UnseenClients';
 import { hostOf, statusName } from '../../src/protocol';
 import { failedAlone } from './findings';
-import { exported, failedIn, isInbound, listedIn, matchingIn, ranked, slowestFirst } from './list';
-import { type Nav, START, type Tab, arrived, back, click, openCall, openId, settled, switchTo, toNextFailed, toReplay, walk, walked } from './nav';
+import { countedIn, exportLabel, exported, failedIn, failedRows, isInbound, listedIn, matchingIn, ranked, slowestFirst, stopsAt } from './list';
+import { type Nav, START, type Tab, arrived, back, click, openCall, openId, settled, stepOf, switchTo, toNextFailed, toReplay, walk, walked } from './nav';
+import { menuPoint } from './scroll';
 import { buildTree, toRows } from './tree';
 import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
@@ -57,8 +58,7 @@ export function App({ config }: { config: ViewConfig }) {
   const [picks, setPicks] = useState<Picks>(NO_PICKS);
   const [failedOnly, setFailedOnly] = useState(false);
   // Only for the run it was asked for: the ranks of rows that are gone say nothing about new ones.
-  const [sortedRun, setSortedRun] = useState<number | null>(null);
-  const sorted = sortedRun === run;
+  const [sortedRuns, setSortedRuns] = useState<Readonly<Partial<Record<Tab, number>>>>({});
   // Defer the expensive scan (bodies can total hundreds of MB) so keystrokes
   // render immediately and the row list catches up a frame later.
   const deferredFilter = useDeferredValue(filterText);
@@ -88,6 +88,7 @@ export function App({ config }: { config: ViewConfig }) {
   }, [go]);
   const close = useCallback(() => go(back), [go]);
   const { tab } = nav;
+  const sorted = sortedRuns[tab] === run;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the lists of another run start over
   const places = useMemo<Record<Tab, Place>>(() => ({ calls: newPlace(), requests: newPlace() }), [run]);
 
@@ -101,11 +102,14 @@ export function App({ config }: { config: ViewConfig }) {
   );
   const alone = useMemo(() => (tab === 'calls' ? inOther.filter((r) => failedAlone(r, tree)).length : 0), [tab, inOther, tree]);
   const isBad = useMemo(() => failedIn(tab, tree), [tab, tree]);
-  const failed = useMemo(() => matching.filter(isBad), [matching, isBad]);
-  const filtered = failedOnly ? failed : matching;
+  const failed = useMemo(() => matching.filter(isBad).length, [matching, isBad]);
+  const filtered = useMemo(() => (failedOnly ? failedRows(tab, matching, tree) : matching), [failedOnly, tab, matching, tree]);
+  const total = useMemo(() => countedIn(tab, listed).length, [tab, listed]);
+  const shown = useMemo(() => countedIn(tab, filtered).length, [tab, filtered]);
 
   /** Changes with whatever chooses the rows or their order. */
-  const view = [tab, grouped, sorted, failedOnly, deferredFilter, ...activePicks(picks).map((p) => p.label)].join(' ');
+  const chosen = [failedOnly, deferredFilter, ...activePicks(picks).map((p) => p.label)].join(' ');
+  const view = [tab, grouped, sorted, chosen].join(' ');
   // Kept as it was when the list was sorted: a call that finishes would move rows under the pointer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when another view is asked for
   const ranks = useMemo(() => (sorted ? slowestFirst(filtered, Date.now()) : null), [view]);
@@ -113,6 +117,15 @@ export function App({ config }: { config: ViewConfig }) {
     const inOrder = toRows(listed, filtered, tree, grouped && tab === 'calls', collapsed);
     return ranks ? ranked(inOrder, ranks, tree) : inOrder;
   }, [listed, filtered, tree, grouped, tab, collapsed, ranks]);
+
+  // On a phone the open entry covers the list, and with it that nothing matches any more.
+  const chosenRef = useRef(chosen);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when another filter is chosen: a link may lead to an entry that it hides
+  useEffect(() => {
+    if (chosenRef.current === chosen) return;
+    chosenRef.current = chosen;
+    if (rows.length === 0 && document.getElementById('list')?.clientHeight === 0) go((n) => back({ ...n, inner: null }));
+  }, [chosen]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
 
   useEffect(() => {
@@ -149,6 +162,21 @@ export function App({ config }: { config: ViewConfig }) {
     onSend,
   });
 
+  const openMenuOfOpen = useCallback(() => {
+    const { inner, selected, tab } = navRef.current;
+    const id = openId(navRef.current);
+    if (!id) return false;
+    const boxOf = (el: Element | null) => {
+      const box = el?.getBoundingClientRect();
+      return box?.width ? box : null;
+    };
+    // A call that is open inside its request has no row of its own.
+    const row = tab === 'requests' && inner ? null : document.querySelector(`#list tr[data-id="${CSS.escape(selected[tab] ?? '')}"]`);
+    const at = menuPoint(boxOf(row), boxOf(document.getElementById('list')), boxOf(document.querySelector('.pane-title') ?? document.getElementById('detail')));
+    if (at) openMenu(id, at.x, at.y);
+    return at !== null;
+  }, [openMenu]);
+
   // Escape: leave the filter box first, then go back to the request or the
   // list. Open menus own the key themselves and must not also close the pane.
   useEffect(() => {
@@ -170,7 +198,7 @@ export function App({ config }: { config: ViewConfig }) {
 
   // Keyboard: ↑/↓ (or k/j) walk the list or the calls of the open request, n goes to the next
   // failure, Enter into the pane, m opens a menu, / jumps to the filter, ? shows them all. Typing in a field and
-  // open dialogs keep their keys.
+  // open dialogs keep their keys, and the pane its arrows.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -197,25 +225,21 @@ export function App({ config }: { config: ViewConfig }) {
         return;
       }
       if (e.key === 'm') {
-        const row = document.querySelector<HTMLElement>('#list tr.selected');
-        const box = row?.getBoundingClientRect();
-        if (!row?.dataset.id || !box?.width) return;
-        e.preventDefault();
-        openMenu(row.dataset.id, box.left + 60, box.bottom);
+        if (openMenuOfOpen()) e.preventDefault();
         return;
       }
-      const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
+      const step = stepOf(e.key, !!t?.closest('#detail'));
       if (!step && e.key !== 'n') return;
       e.preventDefault();
       go((n) => {
         const among = walked(n, rows.map((row) => row.r), tree, byId);
         // Inside a request it is about its calls, whatever failed in Requests.
-        return step ? walk(n, among, step, places[n.tab].whole) : toNextFailed(n, among, n.inner && n.tab === 'requests' ? isFailed : isBad);
+        return step ? walk(n, among, step, places[n.tab].whole) : toNextFailed(n, among, n.inner && n.tab === 'requests' ? isFailed : stopsAt(n.tab, tree));
       });
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [rows, tree, byId, isBad, places, go, openMenu]);
+  }, [rows, tree, byId, places, go, openMenuOfOpen]);
 
   const shownEntry = openId(nav);
   const selected = shownEntry ? (byId.get(shownEntry) ?? null) : null;
@@ -243,11 +267,13 @@ export function App({ config }: { config: ViewConfig }) {
         onText={setFilterText}
         picks={picks}
         onPicks={setPicks}
-        failed={failed.length}
+        failed={failed}
         failedOnly={failedOnly}
         onFailedOnly={setFailedOnly}
-        shown={filtered.length}
-        total={listed.length}
+        shown={shown}
+        total={total}
+        withRequests={tab === 'requests' || grouped}
+        shownExport={() => exportLabel(tab, filtered, requests)}
         withCalls={tab === 'requests'}
         mocksOn={enabledMocks}
         version={config.version}
@@ -283,20 +309,21 @@ export function App({ config }: { config: ViewConfig }) {
           collapsed={collapsed}
           onToggleCollapsed={onFold}
           sorted={sorted}
-          onSort={(on) => setSortedRun(on ? run : null)}
+          onSort={(on) => setSortedRuns((runs) => ({ ...runs, [tab]: on ? run : undefined }))}
           place={places[tab]}
           view={view}
           latest={requests.at(-1)?.seq ?? 0}
           failed={isBad}
           menuFor={menuFor}
           onMenu={openMenu}
+          onOpenMenu={openMenuOfOpen}
         >
           {requests.length === 0 && <FirstRun connection={connection} grouped={grouped} onHelp={() => setShowHelp(true)} />}
-          {grouped && !hasRequests && rows.length > 0 && listed.length < FIRST_RUN_ROWS && <OutsideNote />}
-          {listed.length > 0 && rows.length === 0 && (
+          {grouped && !hasRequests && rows.length > 0 && total < FIRST_RUN_ROWS && <OutsideNote />}
+          {total > 0 && rows.length === 0 && (
             <NothingMatches
-              hidden={listed.length}
-              what={tab === 'requests' ? 'request' : grouped ? 'row' : 'call'}
+              hidden={total}
+              what={tab === 'requests' ? 'request' : 'call'}
               elsewhere={hasRequests && !failedOnly && inOther.length > 0 ? `${inOther.length} in ${tab === 'calls' ? 'Requests' : 'Calls'}` : null}
               onElsewhere={() => go((n) => switchTo(n, otherTab))}
               onClear={() => {

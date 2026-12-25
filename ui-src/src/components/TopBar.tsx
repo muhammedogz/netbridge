@@ -26,8 +26,12 @@ interface Props {
   onText: (text: string) => void;
   picks: Picks;
   onPicks: (picks: Picks) => void;
-  /** Whether the rows are requests, which an export takes along with their calls. */
+  /** Whether the list has requests in it: always in Requests, and in Calls when it is grouped. */
+  withRequests: boolean;
+  /** Whether one of those counts as failed with a failed call. */
   withCalls: boolean;
+  /** What an export of what is shown has, see exportLabel(). Asked for when the menu opens. */
+  shownExport: () => string | null;
   /** How many of them failed, of those that the other filters let through. */
   failed: number;
   failedOnly: boolean;
@@ -51,7 +55,9 @@ export function TopBar({
   onFailedOnly,
   shown,
   total,
+  withRequests,
   withCalls,
+  shownExport,
   mocksOn,
   version,
   actions,
@@ -101,7 +107,7 @@ export function TopBar({
         >
           Filters{active.length > 0 && ` (${active.length})`} ▾
         </button>
-        {filters.open && <FiltersPanel requests={requests} picks={picks} onPicks={onPicks} />}
+        {filters.open && <FiltersPanel requests={requests} withRequests={withRequests} picks={picks} onPicks={onPicks} />}
       </div>
       {active.length > 0 && (
         <fieldset className="picks" aria-label="active filters">
@@ -153,7 +159,7 @@ export function TopBar({
             <MoreMenu
               actions={actions}
               mocksOn={mocksOn}
-              shown={shown < total ? `only the ${shown} shown${withCalls ? ', with calls' : ''}` : null}
+              shown={shownExport()}
               version={version}
               onFilters={() => filters.setOpen(true)}
               onClose={() => {

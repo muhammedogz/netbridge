@@ -3,6 +3,7 @@ import { cacheText } from '../../../src/protocol';
 import type { MockRule } from '../../../src/protocol';
 import { isFailed } from '../filter';
 import { resendRequest } from '../lib';
+import { type Left, leftOf } from '../nav';
 import { originText, sentence } from '../paneText';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -46,7 +47,7 @@ export function DetailPane({ r, ...props }: Omit<Props, 'r'> & { r: CapturedRequ
 }
 
 function OpenEntry(props: Props) {
-  const { r, tree, onOpenCall, onSend } = props;
+  const { r, tree, inside, onOpenCall, onSend } = props;
   const paneRef = useRef<HTMLDivElement>(null);
   const [asked, setDialog] = useState<Dialog | null>(null);
   const dialog = asked?.of === r.id ? asked : null;
@@ -54,16 +55,20 @@ function OpenEntry(props: Props) {
   const [resending, setResending] = useState<ReadonlySet<string>>(new Set());
   const [failed, setFailed] = useState<{ id: string; error: string } | null>(null);
 
+  const [known, setLeft] = useState<Left | null>(null);
+  const left = leftOf(known, r.id, inside);
+  if (left !== known) setLeft(left);
+
   const shownRef = useRef(r.id);
   useLayoutEffect(() => {
     if (shownRef.current === r.id) return;
     shownRef.current = r.id;
     const pane = paneRef.current;
     if (!pane) return;
-    pane.scrollTop = 0;
+    pane.scrollTop = inside ? 0 : left.top;
     // The button that led here is gone with what was open before.
     if (document.activeElement === document.body) pane.focus({ preventScroll: true });
-  }, [r.id]);
+  }, [r.id, inside, left.top]);
 
   const resend = async () => {
     const { id } = r;
@@ -83,7 +88,7 @@ function OpenEntry(props: Props) {
     <>
       <Resizer />
       <div id="detail" className="open" ref={paneRef} tabIndex={-1}>
-        {/* A new key for each entry: what was opened in one is shut in the next. */}
+        {/* A new key for each entry: what was opened in one is shut in the next. But see leftOf(). */}
         <div key={r.id}>
           <PaneHead
             {...props}
@@ -101,7 +106,17 @@ function OpenEntry(props: Props) {
           <MockNote r={r} onRule={(rule) => setDialog({ of: r.id, kind: 'mock', initial: rule })} />
           {r.cache && <p className="pane-note">{sentence(cacheText(r))}</p>}
           {r.source === 'inbound' ? (
-            <RequestPane r={r} tree={tree} came={props.came} onOpenCall={onOpenCall} />
+            <RequestPane
+              r={r}
+              tree={tree}
+              came={props.came}
+              open={left.open}
+              onOpen={(open) => setLeft({ ...left, open })}
+              onOpenCall={(id) => {
+                setLeft({ ...left, top: paneRef.current?.scrollTop ?? 0 });
+                onOpenCall(id);
+              }}
+            />
           ) : (
             <div className={`sides${isFailed(r) ? ' failed' : ''}`}>
               <Sent r={r} />

@@ -2,27 +2,27 @@
 
 The list has two tabs. **Calls** has every call your app made: its status, method, time and name, the request it was made for, and the line of code that made it. **Requests** has the requests your server answered, each with [what stands out about its calls](#calls-per-request). A script that answers no requests gets no tabs. `1 failed` in red next to **Requests** counts requests that failed although all their calls went well, since nothing in Calls shows those.
 
-Both tabs are in the order things came. A click on **Time** puts the slowest first, and another click takes that back. The list follows new traffic while you're scrolled to the bottom. With a row open, or when you scrolled up, the rows in view stay where they are, and a button below the list says what came in: `↓ 12 new, 3 failed`. Click it to go there; the new rows light up for a moment.
+Both tabs are in the order things came. A click on **Time** puts the slowest first in that tab, and another click takes that back. The list follows new traffic while you're scrolled to the bottom. With a row open, or when you scrolled up, the rows in view stay where they are, and a button below the list says what came in: `↓ 12 new, 3 failed`. Click it to go there; the new rows light up for a moment.
 
 Click a row to open [it](#a-call) next to the list, which then keeps the status, method, time and name. In Calls, a grey bar on the left marks the other calls of the same request. Each tab remembers what you had open and where you were. The address of the page has the open entry in it, so a copied link leads back to it as long as netbridge has it.
 
-A right click on a row copies it, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host. Hiding adds a term to the filter, which counts for both tabs; **Undo** in the note that says so takes it out again.
+A right click on a row copies it, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host. Hiding adds a term to the filter, which counts for both tabs. A request that is opened still shows all of its calls. **Undo** in the note that says so takes it out again.
 
 | Key | Does |
 |---|---|
-| `↑` `↓` or `k` `j` | walk the list, with the pane following. With nothing open they start at the rows in view. In a call that you opened from its request, they walk the calls of that request |
-| `n` | goes to the next one that failed |
-| `Enter` | goes into the pane of the selected row, so that the keys scroll it and `Tab` reaches its buttons |
-| `m` | opens the menu of the selected row |
+| `↑` `↓` or `k` `j` | walk the list, with the pane following. With nothing open they start at the rows in view. In a call that you opened from its request, they walk the calls of that request. Once the focus is in the pane, `↑` and `↓` scroll it, and `k` and `j` still walk |
+| `n` | goes to the next one that failed, and after the last one to the first again |
+| `Enter` | goes into the pane of the selected row, so that `↑` `↓` scroll it and `Tab` reaches its buttons |
+| `m` | opens the menu of what is open: at its row, or on top of the pane when the row isn't in view |
 | `/` | goes to the filter box |
 | `Esc` | leaves the filter box or closes a menu. From a call that you opened from its request it goes back to the request, and then closes that |
 | `?` | shows the keys and the filter syntax |
 
-**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Requests, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
+**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Calls it counts calls, also when they are [grouped](#calls-per-request). In Requests, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
 The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#settings), the keys and the version:
 
-**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only what is shown, which in Requests is the requests with their calls.
+**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. The menu also offers only what is shown, unless that is the entire session: in Calls the calls, in Requests the requests with all of their calls, also those that the filter hides.
 
 **Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to see only its calls. Replays don't count, nor do calls that a mock rule or a cache answered.
 
@@ -73,7 +73,7 @@ netbridge knows which request your server was handling when it made a call. The 
 500   GET    103 ms   /orders  its calls were fine    1 call
 ```
 
-Click a row and the pane draws a waterfall of everything the request called. Each of those rows opens its call, and `Esc`, `✕` or `‹ GET /products/42` lead back to the request. Bars are grey unless the call failed; the solid part is the wait for the headers, the lighter part the body. The number in front is the step a call ran in. Above the rows stands what is worth a look, and a click explains it:
+Click a row and the pane draws a waterfall of everything the request called. Each of those rows opens its call, and `Esc`, `✕` or `‹ GET /products/42` lead back to the request as you left it. Bars are grey unless the call failed; the solid part is the wait for the headers, the lighter part the body. The number in front is the step a call ran in. Above the rows stands what is worth a look, and a click explains it:
 
 - **3 in sequence.** Calls that overlap in time form one step. Five calls in five steps waited for each other, five in one step ran in parallel. The explanation adds up the waits and says about how long the calls would take if none had to wait. netbridge can't know which calls need the answer of another one.
 - **me called twice.** The same method, url and body went out more than once for one request, usually because two parts of the code each fetch the same thing. The explanation names the lines that made them. For calls that only read it says that one could do; a `POST`, `PUT`, `PATCH` or `DELETE` may well be meant to go out twice. The body counts, so different GraphQL queries to one endpoint are not repeats. Nor are calls with another `authorization`, cookie, API key or tenant header. Where netbridge hid those values it can't compare them, and says so; of a JWT it compares the claims.
@@ -132,7 +132,7 @@ A term with an unknown key is plain text, so you can type `localhost:4318` as it
 
 The filter counts for both tabs. In Requests, a request matches if it or one of its calls does, so `status:503` finds the pages that a 503 was part of. What a `-` turns away has to be missing from the request itself.
 
-In the grouped list, a call that matches brings the request it was made for along. If that request doesn't match itself, its row is dimmed, and neither the counter nor the export has it. A folded request stays folded and says `1 match` when there is one inside.
+In the grouped list, a call that matches brings the request it was made for along. If that request doesn't match itself, its row is dimmed. The counter, **failed** and the export are about the calls; a request there is only their heading. One that failed on its own shows up as `1 failed` next to **Requests**, as it does when the list isn't grouped. A folded request stays folded and says `1 match` when there is one inside.
 
 **Filters ▾** adds to it. Within a group any choice may match, so `4xx` and `5xx` together show both. The duration boxes take `500`, `500ms`, `1s` or `1.5s`: max `1s` alone shows everything up to a second, min `500ms` alone only the slow calls.
 

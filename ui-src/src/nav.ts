@@ -95,6 +95,19 @@ export function back(nav: Nav): Nav {
   return nav.tab === 'requests' && nav.inner ? { ...nav, inner: null, came: nav.inner, wanted: null } : select(nav, null);
 }
 
+/** How the pane of a request was left: the explanation that is open, and how far it was scrolled. */
+export interface Left {
+  /** The request. */
+  of: string;
+  open: string | null;
+  top: number;
+}
+
+/** That of the entry on screen. It stays while calls `inside` the request are visited; any other entry starts anew. */
+export function leftOf(known: Left | null, id: string, inside: boolean): Left {
+  return known && (inside || known.of === id) ? known : { of: id, open: null, top: 0 };
+}
+
 /** What ↑ ↓ walk: the rows of the list, or the calls of the request that the open call is inside of. */
 export function walked(
   nav: Nav,
@@ -104,6 +117,12 @@ export function walked(
 ): readonly CapturedRequest[] {
   const request = nav.tab === 'requests' && nav.inner && nav.selected.requests ? byId.get(nav.selected.requests) : undefined;
   return request ? callsOf(request, tree) : rows;
+}
+
+/** Which way a key walks. In the pane the arrows scroll it, as they do in any page. */
+export function stepOf(key: string, inPane: boolean): 1 | -1 | 0 {
+  if (key === 'j' || (key === 'ArrowDown' && !inPane)) return 1;
+  return key === 'k' || (key === 'ArrowUp' && !inPane) ? -1 : 0;
 }
 
 /**
@@ -119,11 +138,11 @@ export function walk(nav: Nav, among: readonly CapturedRequest[], step: 1 | -1, 
   return moved(nav, among[to].id);
 }
 
-/** The next one that failed, if there is one. */
+/** The next one that failed, and after the last one the first again. */
 export function toNextFailed(nav: Nav, among: readonly CapturedRequest[], failed: (r: CapturedRequest) => boolean): Nav {
   const at = among.findIndex((r) => r.id === openId(nav));
-  const next = among.find((r, i) => i > at && failed(r));
-  return next ? moved(nav, next.id) : nav;
+  const next = among.find((r, i) => i > at && failed(r)) ?? among.find(failed);
+  return next && next.id !== openId(nav) ? moved(nav, next.id) : nav;
 }
 
 const moved = (nav: Nav, id: string): Nav => (nav.tab === 'requests' && nav.inner ? openCall(nav, id) : select(nav, id));

@@ -57,7 +57,7 @@ header .more { width: 28px; padding: 0; font-size: 14px; }
 .more-pop { width: 250px; }
 header .copymenu .more-pop { right: 8px; }
 .more-pop button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; }
-.more-pop small { color: var(--fg-dim); font-size: 11px; }
+.more-pop small { color: var(--fg-dim); font-size: 11px; white-space: normal; text-align: right; }
 .more-pop hr { width: 100%; border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
 .more-pop p { margin: 4px 10px; color: var(--fg-dim); }
 .only-narrow, .more-pop .only-narrow { display: none; }
@@ -94,7 +94,9 @@ button.flash { border-color: var(--green); color: var(--green); }
 
 /* the Filters panel */
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-header .filters-pop { width: 340px; padding: 12px; gap: 12px; }
+/* Its left and its height are set to stay in the window (useInWindow() in FiltersPanel.tsx). */
+header .filters-pop { width: 340px; padding: 12px; gap: 12px; overflow-y: auto; }
+.filters-pop > * { flex-shrink: 0; }
 .chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .chip-group legend { color: var(--fg-dim); padding: 0; margin-bottom: 6px; }
 header .filters-pop .chip { background: var(--bg3); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 0 9px; }

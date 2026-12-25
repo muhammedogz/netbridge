@@ -55,3 +55,24 @@ export function shownTop(index: number, top: number, height: number, rowHeight: 
   if (top < lowest && lowest - top <= near) return lowest;
   return Math.max(0, highest - height / 3);
 }
+
+/** What of a DOMRect is needed here. */
+export interface Box {
+  left: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Where a menu opens that a key asked for: at the row, if that is in view in
+ * the list, or else at the head of the pane, which has the same entry open.
+ */
+export function menuPoint(row: Box | null, list: Box | null, head: Box | null): { x: number; y: number } | null {
+  if (row && list && row.top >= list.top + HEAD_HEIGHT && row.bottom <= list.bottom) return { x: row.left + 60, y: row.bottom };
+  return head && { x: head.left + 16, y: head.bottom };
+}
+
+/** How far to move a panel from `left` to leave `margin` on the right, or else on the left, of a window that is `wide`. */
+export function shiftInside(left: number, width: number, wide: number, margin: number): number {
+  return Math.max(margin, Math.min(left, wide - margin - width)) - left;
+}

@@ -86,6 +86,8 @@ interface Props {
   /** The entry whose menu is open. */
   menuFor: string | null;
   onMenu: (id: string, x: number, y: number) => void;
+  /** The menu of what is open, for a key. */
+  onOpenMenu: () => void;
   /** Instead of the rows, or under them. */
   children?: ReactNode;
 }
@@ -112,6 +114,7 @@ export function RequestTable({
   failed,
   menuFor,
   onMenu,
+  onOpenMenu,
   children,
 }: Props) {
   const { rowHeight, sizeColumn, timeBar } = useSettings();
@@ -248,13 +251,15 @@ export function RequestTable({
   };
 
   const openMenu = (e: MouseEvent) => {
-    const el = e.currentTarget;
-    const byMouse = e.button === 2;
-    const row = (e.target as Element).closest<HTMLElement>('tr[data-id]') ?? (byMouse ? null : el.querySelector<HTMLElement>('tr.selected'));
-    if (!row?.dataset.id) return;
-    e.preventDefault();
-    const box = row.getBoundingClientRect();
-    onMenu(row.dataset.id, byMouse ? e.clientX : box.left + 60, byMouse ? e.clientY : box.bottom);
+    const row = (e.target as Element).closest<HTMLElement>('tr[data-id]');
+    if (e.button !== 2 && open) {
+      e.preventDefault();
+      onOpenMenu();
+    } else if (row?.dataset.id) {
+      e.preventDefault();
+      const box = row.getBoundingClientRect();
+      onMenu(row.dataset.id, e.button === 2 ? e.clientX : box.left + 60, e.button === 2 ? e.clientY : box.bottom);
+    }
   };
 
   const start = Math.max(0, Math.floor(port.top / rowHeight) - OVERSCAN);

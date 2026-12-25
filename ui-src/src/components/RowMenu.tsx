@@ -2,9 +2,9 @@ import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useR
 import type { MockRule } from '../../../src/protocol';
 import { copyText, downloadEntry, formatRequestCurl, formatRequestGrpcurl, formatRequestPrompt, isGrpcCall, resendRequest } from '../lib';
 import { formatForAgent, formatWithCalls } from '../requestText';
-import { hidingTerm, termText } from '../filter';
+import { hidingTerm } from '../filter';
 import { STOPPED } from '../names';
-import { type RowAction, mockOf, rowItems } from '../rowMenu';
+import { type RowAction, hiddenText, mockOf, rowItems } from '../rowMenu';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useMenuKeys } from '../usePopup';
@@ -113,7 +113,7 @@ interface Options {
   tree: Tree;
   mocks: readonly MockRule[];
   grouped: boolean;
-  /** Whether there are two tabs: a filter counts for both. */
+  /** Whether there are two tabs: Requests shows a call in the request that made it. */
   bothTabs: boolean;
   /** netbridge has stopped: nothing can be sent or mocked. */
   stopped: boolean;
@@ -193,7 +193,7 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
         return setDialog({ kind: action, r });
       case 'hide': {
         const term = hidingTerm(r);
-        setNote({ text: `Hidden${bothTabs ? ' in both tabs' : ''}: ${termText(term)}`, hides: term });
+        setNote({ text: hiddenText(r, bothTabs), hides: term });
         return onHide(r, term);
       }
       case 'only':

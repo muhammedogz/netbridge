@@ -48,6 +48,16 @@ export function phpEnv(dist: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   };
 }
 
+/** A path on Windows as it is on the disk: `C:\Users\RUNNER~1` and `c:\users\runneradmin` are the same folder. */
+function longPath(file: string): string {
+  if (process.platform !== 'win32' || !path.isAbsolute(file)) return file;
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return file;
+  }
+}
+
 /**
  * Whether the PHP of a command may only open files in some folders, and ours is
  * in none of them. It would end with an error then instead of running the app.
@@ -58,10 +68,11 @@ export function isPhpClosed([program = '', ...args]: string[], dist: string): bo
   const name = path.basename(program).replace(/\.(?:exe|bat|phar)$/i, '');
   const isPhp = /^php[\d.]*$/i.test(name);
   if (!isPhp && !/^(?:artisan|composer|symfony)$/i.test(name)) return false;
-  const option = args.map((arg) => /^(?:-d)?open_basedir=(.*)$/.exec(arg)?.[1]).find((value) => value !== undefined);
-  const folders = option ?? spawnSync(isPhp ? program : 'php', ['-r', 'echo ini_get("open_basedir");'], { encoding: 'utf8', timeout: 3000 }).stdout ?? '';
-  const ours = path.join(phpAgent(dist), '..') + path.sep;
-  return folders !== '' && !folders.split(path.delimiter).some((folder) => ours.startsWith(path.join(folder, path.sep)));
+  // PHP reads the value like a line of an ini file, with quotes, and up to a `;`.
+  const options = isPhp ? args.filter((arg) => /^(?:-d)?open_basedir=/.test(arg)).map((arg) => arg.replace(/^(?!-d)/, '-d')) : [];
+  const folders = spawnSync(isPhp ? program : 'php', [...options, '-r', 'echo ini_get("open_basedir");'], { encoding: 'utf8', timeout: 3000 }).stdout ?? '';
+  const ours = longPath(path.join(phpAgent(dist), '..')) + path.sep;
+  return folders !== '' && !folders.split(path.delimiter).some((folder) => ours.startsWith(path.join(longPath(folder), path.sep)));
 }
 
 /** The variables that leave the agent out. The ini file names nothing to run without them, should something add its folder again. */

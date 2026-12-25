@@ -35,7 +35,7 @@ function _netbridge_can()
 function _netbridge_theirs($name)
 {
     static $found = null;
-    if ($found === null && !_netbridge_has('array_map array_unshift class_exists dirname file_get_contents ini_get php_ini_loaded_file php_ini_scanned_files preg_match_all realpath trim')) {
+    if ($found === null && !_netbridge_has('array_map array_unshift basename class_exists dirname file_get_contents ini_get php_ini_loaded_file php_ini_scanned_files preg_match_all realpath trim')) {
         return '';
     }
     $set = (string) ini_get($name);
@@ -47,8 +47,9 @@ function _netbridge_theirs($name)
         $files = array_map('trim', explode(',', (string) php_ini_scanned_files()));
         array_unshift($files, (string) php_ini_loaded_file());
         foreach ($files as $file) {
-            // The last one counts. Ours is read last, or the setting isn't ours.
-            $text = $file === '' || dirname($file) === __DIR__ . DIRECTORY_SEPARATOR . 'ini' ? '' : (string) @file_get_contents($file);
+            // The last one counts. Ours is read last, or the setting isn't ours. Its folder may
+            // be written in another way than __DIR__ is, such as C:\Users\RUNNER~1.
+            $text = $file === '' || basename($file) === 'netbridge.ini' ? '' : (string) @file_get_contents($file);
             if (preg_match_all('/^[ \t]*(auto_(?:prepend|append)_file)[ \t]*=[ \t]*("[^"\r\n]*"|\'[^\'\r\n]*\'|[^;\r\n]*)/m', $text, $lines, PREG_SET_ORDER)) {
                 foreach ($lines as $line) {
                     $found[$line[1]] = trim($line[2], " \t\"'");

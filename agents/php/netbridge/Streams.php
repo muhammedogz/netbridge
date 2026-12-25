@@ -28,8 +28,8 @@ final class Streams
         $options = $all['http'] ?? [];
         $method = (string) ($options['method'] ?? 'GET');
         $rule = Mocks::rule($method, $url);
-        $began = \hrtime(true);
         $call = new Call($method, $url, self::headers($url, $options), $rule);
+        $began = \hrtime(true);
         if (\is_string($options['content'] ?? null)) {
             $call->requestBody($options['content']);
         }

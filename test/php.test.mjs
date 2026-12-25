@@ -343,7 +343,8 @@ foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?
         ['answer', 'answer', 'response', 418, 'sent'], ['nowhere', 'nowhere', 'response', 200, 'sent'], ['refuse', 'refuse', 'fail', undefined, 'sent'],
         ['late', 'late', 'delay', 200, 'sent'], ['real', undefined, undefined, 200, 'sent'],
       ], by);
-      assert.ok(calls.find((call) => call.url.includes(`by=${by}&is=late`)).durationMs >= 1000, by);
+      const { durationMs } = calls.find((call) => call.url.includes(`by=${by}&is=late`));
+      assert.ok(durationMs >= 1000, `${by}: ${durationMs} ms`);
     }
   });
 

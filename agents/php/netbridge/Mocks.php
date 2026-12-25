@@ -130,8 +130,11 @@ final class Mocks
 
     public static function wait(float $seconds): void
     {
-        if ($seconds > 0) {
-            \usleep((int) ($seconds * 1e6));
+        $until = \hrtime(true) / 1e9 + $seconds;
+        while ($seconds > 0) {
+            \usleep((int) \ceil($seconds * 1e6));
+            // A timer on Windows can go off early. Elsewhere only a signal ends it, and the app may be waiting for that.
+            $seconds = \PHP_OS_FAMILY === 'Windows' ? $until - \hrtime(true) / 1e9 : 0;
         }
     }
 }

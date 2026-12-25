@@ -116,6 +116,8 @@ tbody tr.child td.url { padding-left: 28px; }
 .tag.mock { color: var(--purple); }
 .tag.dup { color: var(--yellow); }
 .tag.calls, .tag.hops, .tag.cache { color: var(--fg-dim); }
+/* On the page's own ground, for enough contrast in a selected row too. */
+.tag.failed { color: var(--red); background: var(--bg); }
 td.url { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
 td .host { color: var(--fg-dim); }
 td .name + .host { margin-left: 8px; }

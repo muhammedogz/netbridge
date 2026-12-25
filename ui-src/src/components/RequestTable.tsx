@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { startedAt } from '../../../src/protocol';
 import type { CodeLine, InboundKind } from '../../../src/protocol';
-import { statusClassOf } from '../filter';
+import { hasFailed, statusClassOf } from '../filter';
 import { cutNote, fmtBytes, fmtMs, fmtWaited, isGrpcCall, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
 import { type InView, ROW_HEIGHT, keptTop } from '../scroll';
 import { type Row, type Tree, madeAt } from '../tree';
@@ -198,9 +198,10 @@ interface RowProps {
   depth: 0 | 1;
   selected: boolean;
   collapsed: boolean;
-  /** How many calls an inbound request made, and how many of them a cache answered. */
+  /** How many calls an inbound request made, how many of them a cache answered, and how many failed. */
   calls?: number;
   cached: number;
+  failed: number;
   repeats?: number;
   /** The line of code to show for a call, see madeAt(). */
   line?: CodeLine;
@@ -221,6 +222,7 @@ const RequestRow = memo(function RequestRow({
   collapsed,
   calls,
   cached,
+  failed,
   repeats,
   line,
   parent,
@@ -274,6 +276,11 @@ const RequestRow = memo(function RequestRow({
           <span className="tag calls" title="outbound calls made while handling this request">
             {calls} call{calls === 1 ? '' : 's'}
             {cached > 0 && ` · ${cached} cached`}
+          </span>
+        )}
+        {failed > 0 && (
+          <span className="tag failed" title="calls that errored, answered 4xx or 5xx, or reported GraphQL errors">
+            {failed} failed
           </span>
         )}
         {r.hops && (
@@ -482,6 +489,7 @@ export function RequestTable({
                 collapsed={collapsed.has(r.id)}
                 calls={calls?.length}
                 cached={calls?.filter((c) => c.cache).length ?? 0}
+                failed={calls?.filter(hasFailed).length ?? 0}
                 repeats={tree.repeats.get(r.id)?.length}
                 line={madeAt(r, tree)}
                 parent={span?.parent}

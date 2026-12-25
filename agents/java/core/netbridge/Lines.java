@@ -7,6 +7,8 @@ import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** The lines of code a call is made from. */
 final class Lines {
@@ -52,7 +54,13 @@ final class Lines {
 
     private static void find(Class<?> type, Origin origin) throws Exception {
         CodeSource code = type.getClassLoader() == null ? null : type.getProtectionDomain().getCodeSource();
-        if (code == null || code.getLocation() == null) return;
+        if (code == null || code.getLocation() == null) {
+            // Only since Java 12 the classes of `java Shop.java` know their file.
+            if (type.getClassLoader() == null || SOURCE == null || !type.getClassLoader().getClass().getName().startsWith(LAUNCHER)) return;
+            origin.place = SOURCE;
+            origin.isOfApp = true;
+            return;
+        }
         // As in jar:nested:/app/shop.jar/!BOOT-INF/classes/!/ for one that Spring Boot has packed.
         String url = code.getLocation().toString();
         if (url.startsWith("jrt:")) return;
@@ -69,6 +77,15 @@ final class Lines {
         }
         // The folder of its package. `java Shop.java` runs a file without one.
         origin.folder = isSource ? null : name.substring(0, name.lastIndexOf('.') + 1).replace('.', '/');
+    }
+
+    /** What compiles and runs a source file that is given to `java`. */
+    static final String LAUNCHER = "com.sun.tools.javac.launcher.";
+    private static final File SOURCE = source();
+
+    private static File source() {
+        Matcher command = Pattern.compile("\\S*\\Q" + LAUNCHER + "\\E\\S+ (.+?\\.java)( .*)?").matcher(System.getProperty("sun.java.command", ""));
+        return command.matches() ? new File(command.group(1)).getAbsoluteFile() : null;
     }
 
     /** The jar that the process was started with: its name, or the class in it. There can be libraries in there too. */

@@ -54,6 +54,7 @@ Drag the line between the list and the pane to give either more room, or focus i
 | Setting | Choices | Default |
 |---|---|---|
 | Theme | System, Light, Dark | System |
+| Colours, each with a light and a dark version | Default, Catppuccin, Gruvbox, Solarized, Tokyo Night, High contrast | Default |
 | Row height | 28 px, 24 px | 28 px |
 | Method colours: a colour of its own for GET, POST and so on | on, off | off |
 | Group calls: each call [under the request that made it](#calls-per-request) | on, off | off |

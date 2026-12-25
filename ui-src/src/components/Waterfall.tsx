@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { callSteps, startedAt, statusName } from '../../../src/protocol';
-import { statusClassOf } from '../filter';
+import { isFailed, statusClassOf } from '../filter';
 import { fmtWaited, fullStatus, pathOf, stackText, timingTitle } from '../lib';
 import { type Tree, placesOfAll } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -80,10 +80,7 @@ export function Waterfall({
   const pct = (ms: number) => `${Math.max(0, Math.min(100, (ms / span) * 100))}%`;
 
   const repeated = calls.filter((c) => tree.repeats.has(c.id)).length;
-  const failed = calls.filter((c) => {
-    const cls = statusClassOf(c);
-    return cls === 'error' || cls === '5xx' || cls === '4xx';
-  }).length;
+  const failed = calls.filter(isFailed).length;
   const cached = calls.filter((c) => c.cache).length;
   const steps = callSteps(calls);
   const stepOf = steps > 1 ? stepNumbers(calls) : null;
@@ -122,13 +119,13 @@ export function Waterfall({
           {steps > 1 && (
             <li>
               <b>{steps} steps:</b> these calls ran one after another, each step waiting for the one before. Calls that
-              don't need each other's answer can start together, with <code>Promise.all</code>.
+              don't need each other's answer can start together.
             </li>
           )}
           {repeated > 0 && (
             <li>
               <b>{repeated} repeated:</b> the same call ran more than once for this request (marked ×). Make it once
-              and share the answer, with React's <code>cache()</code> or by passing it down.
+              and share the answer.
               <Repeated calls={calls} tree={tree} />
             </li>
           )}

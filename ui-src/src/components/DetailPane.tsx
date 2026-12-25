@@ -2,6 +2,7 @@ import { ArrowLeft, Download, FlaskConical, Pencil, RotateCw } from 'lucide-reac
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { prettyJson } from '../../../src/json';
 import { cacheText, hasRedacted, noBody, readableBody, startedAt, statusReason } from '../../../src/protocol';
+import { isFailed } from '../filter';
 import type { CapturedRequest } from '../types';
 import {
   type Message,
@@ -237,7 +238,15 @@ export function DetailPane({
   onClose: () => void;
   onSelectEntry: (id: string) => void;
 }) {
-  const [tab, setTab] = useState<Tab>('response');
+  /** The tab the user picked last; the next entry opens on it too, unless that one failed. */
+  const [picked, setPicked] = useState<Tab>('response');
+  const [opened, setOpened] = useState<{ id?: string; tab: Tab }>({ tab: 'response' });
+  let { tab } = opened;
+  if (opened.id !== r?.id) {
+    // Decided once, when it is selected: a call that fails later doesn't take the tab away from its reader.
+    tab = r && isFailed(r) ? 'response' : picked;
+    setOpened({ id: r?.id, tab });
+  }
   const [mocking, setMocking] = useState(false);
   const inbound = r?.source === 'inbound';
   // Inbound requests have no captured bodies: their calls are the point.
@@ -468,7 +477,10 @@ export function DetailPane({
                 className={`tab ${shownTab === k ? 'active' : ''}`}
                 role="tab"
                 aria-selected={shownTab === k}
-                onClick={() => setTab(k)}
+                onClick={() => {
+                  setPicked(k);
+                  setOpened({ id: r.id, tab: k });
+                }}
               >
                 {k === 'response' ? 'Response' : k === 'calls' ? 'Calls' : 'Request'}
               </button>

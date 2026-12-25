@@ -128,6 +128,9 @@ tbody tr.child td.url { padding-left: 28px; }
 .tag.mock { color: var(--purple); }
 .tag.dup { color: var(--yellow); }
 .tag.calls, .tag.hops, .tag.cache { color: var(--fg-dim); }
+/* On the page's own ground, for enough contrast in a selected row too. */
+.tag.failed { color: var(--red); background: var(--bg); }
+.tag.inside { color: var(--accent); background: var(--bg); }
 td.url { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
 td .host { color: var(--fg-dim); }
 td .name + .host { margin-left: 8px; }
@@ -135,6 +138,11 @@ td .name + .host { margin-left: 8px; }
 td.c-from { max-width: 0; width: 20%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
 /* No request went out: there is less to look at. */
 tr.cached td.url .name, tr.cached [class^='status-'], tr.cached .c-time, tr.cached .c-size { color: var(--fg-dim); }
+/* Not a match, only there for the calls under it; what is wrong with those stays bright. */
+tr.context:not(.selected) :is(.method, .name, .kind, [class^='status-'], .error), tr.context:not(.selected) .c-time, tr.context:not(.selected) .c-size { color: var(--fg-dim); }
+tbody tr.inbound.context td { background: none; }
+tbody tr.inbound.context td.url .name { font-weight: 400; }
+tr.context .tl { opacity: 0.5; }
 /* Columns give way as the list narrows (a wide detail pane, a small window),
    least useful first; name and status always stay. */
 @container (max-width: 1000px) { .c-from { display: none; } }
@@ -143,6 +151,8 @@ tr.cached td.url .name, tr.cached [class^='status-'], tr.cached .c-time, tr.cach
 @container (max-width: 600px) { .c-size { display: none; } }
 @container (max-width: 500px) { .c-method { display: none; } }
 @container (max-width: 420px) { .c-time { display: none; } }
+/* The name needs the room more than the count of all calls does. */
+@container (max-width: 420px) { .tag.calls:has(~ .tag.inside) { display: none; } }
 th.c-wf, td.c-wf { width: 16%; min-width: 90px; }
 .tl { position: relative; display: block; height: 8px; background: var(--bg3); border-radius: 3px; }
 .tl .wf-bar { opacity: 0.9; }

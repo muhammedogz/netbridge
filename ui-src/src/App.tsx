@@ -70,7 +70,7 @@ export function App({ config }: { config: ViewConfig }) {
   const failed = useMemo(() => matching.filter(isFailed), [matching]);
   const filtered = failedOnly ? failed : matching;
   const tree = useMemo(() => buildTree(requests), [requests]);
-  const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
+  const rows = useMemo(() => toRows(listed, filtered, tree, grouped, collapsed), [listed, filtered, tree, grouped, collapsed]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
   // Stops at the first inbound request, so a long scan happens only in a short list.
   // The line under the rows is about grouping, so the flat list goes without.

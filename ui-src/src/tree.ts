@@ -127,27 +127,40 @@ export interface Row {
   r: CapturedRequest;
   /** 1 for a call shown under its inbound request. */
   depth: 0 | 1;
+  /** An inbound request the filter hides, shown for the calls that match under it. */
+  context?: true;
+  /** How many calls match the filter in a request that is folded, where not all of it does. */
+  inside?: number;
 }
 
 /**
  * Rows in arrival order. Grouped, each inbound request is followed by its
- * calls (unless collapsed); a call whose request is filtered out stays at
+ * calls (unless collapsed), and one that is filtered out is there as context
+ * when a call of it is not. A call whose request is gone from `all` stays at
  * its own place. Flat, every entry is a row of its own.
  */
 export function toRows(
+  all: readonly CapturedRequest[],
   filtered: readonly CapturedRequest[],
   tree: Tree,
   grouped: boolean,
   collapsed: ReadonlySet<string>
 ): Row[] {
   if (!grouped) return filtered.map((r) => ({ r, depth: 0 }));
-  const visible = new Set(filtered.map((r) => r.id));
+  const matching = new Set(filtered.map((r) => r.id));
+  const parents = new Set(all.filter((r) => r.source === 'inbound').map((r) => r.id));
   const rows: Row[] = [];
-  for (const r of filtered) {
-    if (r.parentId && visible.has(r.parentId)) continue;
-    rows.push({ r, depth: 0 });
-    if (r.source !== 'inbound' || collapsed.has(r.id)) continue;
-    for (const c of tree.children.get(r.id) ?? []) if (visible.has(c.id)) rows.push({ r: c, depth: 1 });
+  for (const r of all) {
+    if (r.parentId && parents.has(r.parentId)) continue;
+    const matches = matching.has(r.id);
+    const calls = (r.source === 'inbound' && tree.children.get(r.id)) || [];
+    const found = calls.filter((c) => matching.has(c.id));
+    if (!matches && found.length === 0) continue;
+    const row: Row = { r, depth: 0 };
+    if (!matches) row.context = true;
+    rows.push(row);
+    if (!collapsed.has(r.id)) for (const c of found) rows.push({ r: c, depth: 1 });
+    else if (found.length > 0 && (!matches || found.length < calls.length)) row.inside = found.length;
   }
   return rows;
 }

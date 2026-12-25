@@ -1,12 +1,14 @@
 /**
  * What the UI makes of a list of calls (ui-src/src/tree.ts): the rows, the
- * calls that repeat, and the line of code each call is shown with.
+ * calls that repeat, and the line of code each call is shown with. Also where
+ * the list stands when they change (ui-src/src/scroll.ts).
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadUi } from './ui-module.mjs';
 
 const { buildTree, madeAt, placesOfAll, toRows } = loadUi('tree.ts');
+const { ROW_HEIGHT, keptTop } = loadUi('scroll.ts');
 
 /** `lib/user.ts:7` as a line of code, or `lib/user.ts:7 getUser` in a function. */
 const at = (place) => {
@@ -101,7 +103,9 @@ describe('calls that repeat', () => {
 describe('rows', () => {
   const calls = [call('/a'), call('/b'), call('/c', undefined, { parentId: undefined })];
   const rows = (filtered, grouped = true, collapsed = []) =>
-    toRows(filtered, buildTree([page, ...calls]), grouped, new Set(collapsed)).map(({ r, depth }) => [r.id, depth]);
+    toRows([calls[0], page, ...calls.slice(1)], filtered, buildTree([page, ...calls]), grouped, new Set(collapsed)).map(
+      ({ r, depth, context, inside }) => [r.id, depth, ...(context ? ['context'] : []), ...(inside ? [`${inside} inside`] : [])]
+    );
   const [a, b, c] = calls.map((r) => r.id);
 
   it('have the calls under the request they were made for', () => {
@@ -111,7 +115,63 @@ describe('rows', () => {
     assert.deepEqual(rows([page, ...calls], false), [['page', 0], [a, 0], [b, 0], [c, 0]]);
   });
 
-  it('keep a call whose request is filtered out', () => {
-    assert.deepEqual(rows([calls[0], calls[2]]), [[a, 0], [c, 0]]);
+  it('bring along the request of a call that matches, as context', () => {
+    assert.deepEqual(rows([calls[1], calls[2]]), [['page', 0, 'context'], [b, 1], [c, 0]]);
+    assert.deepEqual(rows([calls[2]]), [[c, 0]]);
+    assert.deepEqual(rows([page]), [['page', 0]]);
+    // The flat list has no requests to belong to.
+    assert.deepEqual(rows([calls[1]], false), [[b, 0]]);
+  });
+
+  it('say how many matches a folded request hides', () => {
+    assert.deepEqual(rows([calls[1]], true, ['page']), [['page', 0, 'context', '1 inside']]);
+    assert.deepEqual(rows([page, calls[1]], true, ['page']), [['page', 0, '1 inside']]);
+    // Nothing of it is filtered out: how many calls it made is all there is to say.
+    assert.deepEqual(rows([page, ...calls], true, ['page']), [['page', 0], [c, 0]]);
+  });
+
+  it('keep the order of the whole list, whichever call matches', () => {
+    const other = { ...page, id: 'other' };
+    const [early, between, late] = [call('/early'), call('/x', undefined, { parentId: 'other' }), call('/late')];
+    const all = [page, early, other, between, late];
+    const shownRows = toRows(all, [between, late], buildTree(all), true, new Set());
+    assert.deepEqual(shownRows.map(({ r }) => r.id), ['page', late.id, 'other', between.id]);
+  });
+
+  it('keep a call whose request is no longer in the list', () => {
+    const orphans = [call('/a', undefined, { parentId: 'gone' }), call('/b', undefined, { parentId: 'gone' })];
+    const alone = toRows(orphans, orphans, buildTree(orphans), true, new Set());
+    assert.deepEqual(alone, orphans.map((r) => ({ r, depth: 0 })));
+  });
+});
+
+describe('the list, when its rows change', () => {
+  // Scrolled 5 px into b, with c and d below it.
+  const view = { ids: ['b', 'c', 'd'], offset: 5 };
+  const top = (rows, reading) => {
+    const y = keptTop(rows, view, reading);
+    return y === undefined ? undefined : (y - view.offset) / ROW_HEIGHT;
+  };
+
+  it('stays where it is when rows are added below', () => {
+    assert.equal(top(['a', 'b', 'c', 'd', 'e'], 'c'), 1);
+    assert.equal(top(['a', 'b', 'c', 'd', 'e'], null), 1);
+  });
+
+  it('moves along with rows that come or go above', () => {
+    assert.equal(top(['new', 'a', 'b', 'c', 'd'], 'c'), 2);
+    assert.equal(top(['b', 'c', 'd'], 'c'), 0);
+  });
+
+  it('keeps the open call in place when one comes in between, and else the first row', () => {
+    assert.equal(top(['a', 'b', 'new', 'c', 'd'], 'c'), 2);
+    assert.equal(top(['a', 'b', 'new', 'c', 'd'], null), 1);
+  });
+
+  it('goes by the next row when the first one is gone, or the open call is out of view', () => {
+    assert.equal(top(['a', 'x', 'c', 'd'], null), 1);
+    assert.equal(top(['a', 'b', 'c', 'd', 'far'], 'far'), 1);
+    assert.equal(top(['a', 'b', 'd'], 'c'), 1);
+    assert.equal(top(['x', 'y'], 'c'), undefined);
   });
 });

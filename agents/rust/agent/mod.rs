@@ -17,7 +17,7 @@ mod mock;
 mod stack;
 
 pub use call::{Action, Call, Carried, CarriedWatch, Outgoing, Shape, Single, Watch};
-pub use context::{carry, carry_fn, enter, now, Context, Guard, Scoped};
+pub use context::{carry, carry_fn, enter, now, request, Context, Guard, Scoped};
 pub use json::latin1;
 pub use link::{is_active, listening};
 pub use mock::{Answer, Offload};

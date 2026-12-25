@@ -17,9 +17,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{self, Poll};
 
-/// Goes along with a request, to the place that writes its body.
+/// Goes along with a request, to the place that writes its body. That is the task of a
+/// connection, which may be there for another request of the app's server than this call.
 #[derive(Clone)]
-pub(crate) struct Ticket(pub(crate) Call);
+pub(crate) struct Ticket(pub(crate) Call, Context);
 
 /// The same for the response that the app's server gives.
 #[derive(Clone)]
@@ -81,6 +82,7 @@ where
     F: Future<Output = Result<Response<Incoming>, E>>,
 {
     let out = outgoing(&req, false);
+    let context = out.as_ref().and_then(|_| netbridge_agent::request());
     async move {
         let Some(out) = out else { return send(req).await };
         out.rules().await;
@@ -108,7 +110,7 @@ where
                 };
             }
         }
-        req.extensions_mut().insert(Ticket(call.clone()));
+        req.extensions_mut().insert(Ticket(call.clone(), context));
         let result = send(req).await;
         if let Some(delay) = call.delayed() {
             delay.await;
@@ -199,11 +201,11 @@ pub(crate) fn direct<B>(req: &mut Request<B>, http2: bool) -> Option<Call> {
         return None; // send() looks after it
     }
     let carried = req.extensions_mut().remove::<Carried>();
+    let _guard = carried.as_ref().map(|carried| netbridge_agent::enter(carried.context()));
     let begun = carried.as_ref().and_then(|carried| carried.call());
     let call = match begun {
         Some(call) => call,
         None => {
-            let _guard = carried.as_ref().map(|carried| netbridge_agent::enter(carried.context()));
             let out = outgoing(req, http2)?;
             let out = match &carried {
                 Some(carried) if is_grpc(req.headers()) => out.grpc(carried.shape),
@@ -220,7 +222,7 @@ pub(crate) fn direct<B>(req: &mut Request<B>, http2: bool) -> Option<Call> {
         }
     };
     if let Action::Go = call.action() {
-        req.extensions_mut().insert(Ticket(call.clone()));
+        req.extensions_mut().insert(Ticket(call.clone(), netbridge_agent::request()));
     }
     Some(call)
 }
@@ -293,9 +295,10 @@ impl Sending {
             return Sending::default();
         }
         let reply = extensions.remove::<Reply>();
+        let (call, context) = extensions.remove::<Ticket>().map_or((None, None), |ticket| (Some(ticket.0), ticket.1));
         Sending {
-            call: extensions.remove::<Ticket>().map(|ticket| ticket.0),
-            context: reply.as_ref().and_then(|reply| reply.0.context()),
+            call,
+            context: reply.as_ref().map_or(context, |reply| reply.0.context()),
             reply: reply.map(|reply| reply.0.watch_reply()),
         }
     }

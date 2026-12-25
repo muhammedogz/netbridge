@@ -35,20 +35,25 @@ fn swap(context: Context) -> Context {
     before.ok().flatten()
 }
 
-/// As long as this exists, the thread works for that request.
-pub struct Guard {
-    before: Option<Context>,
+/// The request that the thread works for, without the lines of a call that it is making.
+pub fn request() -> Context {
+    let parent = now()?.parent.clone()?;
+    Some(Arc::new(Inner { parent: Some(parent), stack: None }))
 }
 
+/// As long as this exists, the thread works for that request.
+pub struct Guard {
+    before: Context,
+}
+
+/// Also without a request: what the thread did before may be for another one.
 pub fn enter(context: &Context) -> Guard {
-    Guard { before: context.as_ref().map(|c| swap(Some(c.clone()))) }
+    Guard { before: swap(context.clone()) }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some(before) = self.before.take() {
-            swap(before);
-        }
+        swap(self.before.take());
     }
 }
 

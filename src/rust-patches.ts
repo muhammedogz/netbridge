@@ -221,7 +221,7 @@ const TOKIO: Patch = {
     'src/task/spawn.rs': [{ find: /crate::util::trace::task\(future,/, to: 'crate::util::trace::task(crate::__netbridge_agent::carry(future),' }],
     'src/task/local.rs': [{ find: /crate::util::trace::task\(future,/g, to: 'crate::util::trace::task(crate::__netbridge_agent::carry(future),', times: 'some' }],
     'src/runtime/handle.rs': [
-      { find: /crate::util::trace::task\(future, "task"/g, to: 'crate::util::trace::task(crate::__netbridge_agent::carry(future), "task"', times: 'some' },
+      { find: /self\.(inner|spawner)\.(spawn|spawn_local)\(future, id/, to: 'self.$1.$2(crate::__netbridge_agent::carry(future), id', times: 'some' },
       { find: /BlockingTask::new\(func\)/, to: 'BlockingTask::new(crate::__netbridge_agent::carry_fn(func))', times: 'any' },
     ],
     'src/runtime/blocking/pool.rs': [

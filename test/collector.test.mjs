@@ -432,8 +432,15 @@ describe('collector', () => {
         const socket = path.join(folder, 'app.sock');
         const local = http.createServer((req, res) => res.end(`${req.headers.host} ${req.url}`));
         await new Promise((r) => local.listen(socket, r));
+        const other = { method: 'GET', url: `http://unix:${socket}:/containers/json?all=1` };
         try {
-          assert.equal((await resend({ method: 'GET', url: `http://unix:${socket}:/containers/json?all=1` })).resBody, 'localhost /containers/json?all=1');
+          // Only netbridge's user may open it, but others can reach the port of netbridge.
+          const refused = await resend(other);
+          assert.deepEqual([refused.status, refused.error], [403, `the app has made no call over the Unix socket ${socket}`]);
+          await ingest(line('docker', 'end', { url: `http://unix:${socket}:/info` }));
+          assert.equal((await resend({ id: 'docker' })).resBody, 'localhost /info');
+          assert.equal((await resend(other)).resBody, 'localhost /containers/json?all=1');
+          assert.equal((await resend({ id: 'docker', url: 'http://unix:/run/another.sock:/info' })).status, 403);
         } finally {
           await new Promise((r) => local.close(r));
           fs.rmSync(folder, { recursive: true, force: true });

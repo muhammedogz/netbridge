@@ -19,7 +19,7 @@
  *   *    /__mock/<id>   answers an http-module call a rule mocks (token)
  */
 import * as http from 'http';
-import { PORT_RANGE, mergeEvent, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
+import { PORT_RANGE, mergeEvent, overSocket, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
 import { isData, mockAskedFor, refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
@@ -196,7 +196,8 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     }
     const payload = await readJson(req, res, MAX_JSON_BYTES);
     if (payload === undefined) return;
-    const parsed = parseResend(payload, (id) => store.get(id));
+    const isCalled = (socket: string) => store.values().some((e) => overSocket(e.url)?.socket === socket);
+    const parsed = parseResend(payload, (id) => store.get(id), isCalled);
     if ('error' in parsed) return jsonError(res, parsed.status, parsed.error);
     // Both success and network failure are recorded entries: reply 200 with
     // the settled entry either way so callers get the result inline. Put
@@ -247,7 +248,6 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       return mocks.serve(idAfter('/__mock/', pathname), req, res);
     }
 
-    if (method === 'POST' && url === '/ingest') return ingest.handle(req, res);
     res.setHeader('x-content-type-options', 'nosniff');
     if (isData(pathname)) {
       // For browsers that don't say who asks. Another page can't load it as a script or an image then.
@@ -256,6 +256,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       res.setHeader('cache-control', 'no-store');
     }
 
+    if (method === 'POST' && url === '/ingest') return ingest.handle(req, res);
     if (method === 'POST' && url === '/api/resend') return resend(req, res);
     if (method === 'POST' && url === '/api/clear') {
       store.clear();

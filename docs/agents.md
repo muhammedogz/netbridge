@@ -107,6 +107,16 @@ When the server starts to listen, one more message says on which port, so that t
 {"kind":"listen","pid":4711,"port":8000}
 ```
 
+## Calls the agent can't see
+
+An empty list looks like a netbridge that is broken. So once the app makes a call with a client that the agent knows of but can't follow, it says so with the client's name, and once is enough:
+
+```json
+{"kind":"unseen","client":"Reactor Netty (WebClient)"}
+```
+
+The UI shows these names above the list. They are in `GET /api/health` too, as `unseen`, and netbridge prints a line for each one in the terminal. A name has 80 characters at most.
+
 ## gRPC
 
 A gRPC call is told like any other. This one has a stream for an answer, and the server sent one message:

@@ -74,4 +74,4 @@ Flags of netbridge go before the command, those of the command after it.
 - [gRPC](grpc.md) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
 - netbridge can't see programs in other languages, such as Elixir or Swift. [Go](go.md) and [Rust](rust.md) programs have to be built under netbridge, on Linux or macOS. `curl` in [shell scripts](shell.md) and [C and C++](c.md) programs with libcurl work on Linux only.
-- Each language has a few limits of its own. Its page lists them.
+- Each language has a few limits of its own, such as HTTP clients whose calls don't show up. Its page lists them. In a Java, Kotlin or Python app netbridge names such a client above the list and in the terminal, once the app makes a call with it.

@@ -24,7 +24,7 @@ A few things don't work, or work differently:
 - netbridge gets into Python through `PYTHONPATH`. When npm or a tool on Python such as Pipenv, Hatch or honcho sets that variable for your app, netbridge adds its folder to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `PYTHONPATH="src:$PYTHONPATH"` there, or `$$PYTHONPATH` in a Makefile.
 - If your app itself reads `PYTHONPATH` from a `.env` file, set it on the command instead: `PYTHONPATH=src netbridge python manage.py runserver`. python-dotenv leaves a variable alone that already has a value.
 - `python -I`, `-E` and `-S` keep netbridge out, and so do apps packed with PyInstaller or pex.
-- Calls through C libraries such as pycurl and curl_cffi don't show up. Neither do those of niquests, grpclib and Tornado's `AsyncHTTPClient`.
+- Calls through pycurl, curl_cffi and primp don't show up, as these are written in C or Rust. Neither do those of niquests, grpclib, Tornado's `AsyncHTTPClient` and Twisted's `Agent`, which Scrapy uses. netbridge names such a client above the list once your app uses it.
 - Calls that a process pool or a Celery worker makes stand on their own, without the request that asked for them.
 - `--overlay` doesn't add its bubble to the pages of a Python server.
 - The traceback of a call that failed has a few more lines, from files in a folder named `_netbridge`.

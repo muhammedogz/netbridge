@@ -29,10 +29,10 @@ export class SseHub {
   private clients = new Set<Client>();
 
   /**
-   * Open a stream: the mock rules, the backlog as a series of `snapshot`
+   * Open a stream: the mock rules, the clients that can't be seen, the backlog as a series of `snapshot`
    * events (the UI merges each one), then live events in order.
    */
-  subscribe(req: http.IncomingMessage, res: http.ServerResponse, backlog: Entry[], mocks: MockRule[]): void {
+  subscribe(req: http.IncomingMessage, res: http.ServerResponse, backlog: Entry[], mocks: MockRule[], unseen: string[]): void {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
@@ -51,6 +51,7 @@ export class SseHub {
     // Without an 'error' listener a late write error would crash the process.
     res.on('error', cleanup);
     writeText(res, named('mocks', mocks));
+    writeText(res, named('unseen', unseen));
     // As the entries are now. What changes them while they are being sent
     // follows as events, and must not show in both.
     const now = backlog.map((entry) => ({ ...entry }));

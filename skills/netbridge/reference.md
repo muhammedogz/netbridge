@@ -111,7 +111,7 @@ It finds the collector on ports 4499–4518. With several netbridge runs at once
 |---|---|
 | `GET /api/requests` | every entry as a JSON array. Query: `q=<text>`, `parent=`, `source=`, `since=<epoch ms>` (changed since then, or still running), `limit=<newest n>`, `summary=1` |
 | `GET /api/requests/<id>` | one entry |
-| `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, cwd, command }`; `now` is the collector's clock, `ports` are the ones the app listens on |
+| `GET /api/health` | `{ app: "netbridge", version, requests, now, ports, unseen, cwd, command }`; `now` is the collector's clock, `ports` are the ones the app listens on, `unseen` names HTTP clients that the app uses but netbridge can't see |
 | `GET /events` | SSE: the mock rules (`mocks`), the capture so far in one or more `snapshot` events, then live capture events |
 | `POST /api/clear` | empties the buffer (204) |
 | `POST /api/resend` | see above |

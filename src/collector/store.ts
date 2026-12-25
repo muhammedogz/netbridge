@@ -27,6 +27,16 @@ export function isListen(value: unknown): value is { kind: 'listen'; pid: number
   );
 }
 
+/** Longest name of a client, in characters. */
+const MAX_CLIENT_NAME = 80;
+
+/** An `{ kind: 'unseen' }` message: the app has made a call with a client that netbridge can't see. */
+export function isUnseen(value: unknown): value is { kind: 'unseen'; client: string } {
+  if (!value || typeof value !== 'object') return false;
+  const { kind, client } = value as Record<string, unknown>;
+  return kind === 'unseen' && typeof client === 'string' && client.length > 0 && client.length <= MAX_CLIENT_NAME;
+}
+
 /** Whether an event is the last one of its call. */
 export function isLast(event: NetbridgeEvent): boolean {
   return event.phase === 'end' || event.phase === 'error';

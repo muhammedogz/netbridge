@@ -31,6 +31,11 @@ export function fmtMs(ms: number): string {
   return ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
 }
 
+/** `a`, `a and b`, `a, b and c`. */
+export function inWords(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 /** How long a call has been waiting so far. */
 export function fmtWaited(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -653,7 +658,7 @@ export function agentApiInstructions(origin: string): string {
 Read the capture:
 - GET  ${origin}/api/requests   every captured request, as a JSON array. Optional query: q=<text in the url, headers, bodies or error>, parent=<inbound id> (calls made while handling that inbound request), source=<fetch|http|http2|grpc|undici|cache|replay|inbound>, since=<epoch ms> (what changed since then or is still running), limit=<newest N>, summary=1 (no headers or bodies)
 - GET  ${origin}/api/requests/<id>   one entry
-- GET  ${origin}/api/health     collector info: { app: "netbridge", version, requests, now, ports, cwd, command }
+- GET  ${origin}/api/health     collector info: { app: "netbridge", version, requests, now, ports, unseen, cwd, command }; unseen names clients that the app makes calls with but that netbridge can't see, so calls of those are missing
 - GET  ${origin}/events         SSE stream (the mock rules, the capture so far in one or more snapshot events, then live capture events)
 - POST ${origin}/api/clear      reset the capture buffer
 - POST ${origin}/api/resend     re-issue a captured request; JSON body {"id"} resends as-is, {"id", "method"?, "url"?, "headers"?, "body"?} resends with edits: "headers" are added to the captured ones (null leaves one out; with "replaceHeaders": true yours are all of them), "body": null sends no body. Returns the settled replay entry (source "replay", replayOf links the original). Requires the header "content-type: application/json" (e.g. curl -H). Redacted header values are stripped before sending.

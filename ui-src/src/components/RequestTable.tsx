@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
-import { startedAt } from '../../../src/protocol';
+import { LIMITS_URL, startedAt } from '../../../src/protocol';
 import type { CodeLine, InboundKind } from '../../../src/protocol';
 import { statusClassOf } from '../filter';
 import { cutNote, fmtBytes, fmtMs, fmtWaited, isGrpcCall, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
@@ -176,6 +176,12 @@ function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls
           the app has to run under netbridge: <code>npx netbridge &lt;your dev command&gt;</code>
         </li>
         <li>only the server's calls show here; the browser's own are in its DevTools</li>
+        <li>
+          some languages and HTTP clients{' '}
+          <a href={LIMITS_URL} target="_blank" rel="noreferrer">
+            don't work yet
+          </a>
+        </li>
         <li>
           a shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code> or{' '}
           <code>DOTNET_STARTUP_HOOKS</code> can leave netbridge out; have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}

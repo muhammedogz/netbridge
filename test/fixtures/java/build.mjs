@@ -72,6 +72,10 @@ const WEBFLUX_7 = [
   'org.jspecify:jspecify:1.0.1',
   'commons-logging:commons-logging:1.3.5',
 ];
+/** From 4.5 on Vert.x has all that the cases need. Version 5 is the first one with this Netty. */
+const vertx = (version) => [...jars('io.vertx', version, 'vertx-auth-common', 'vertx-core', 'vertx-uri-template', 'vertx-web-client', 'vertx-web-common'), 'com.fasterxml.jackson.core:jackson-core:2.21.9'];
+const VERTX_4 = [...vertx('4.5.38'), ...netty('4.1.142.Final', 'netty-codec')];
+const VERTX_5 = [...vertx('5.2.5'), 'io.vertx:vertx-core-logging:5.2.5', ...netty('4.2.22.Final', 'netty-codec-base', 'netty-codec-compression')];
 
 /** Several apps, since only one version of a library can be in each: what they have, and which of the classes. */
 const APPS = {
@@ -83,6 +87,9 @@ const APPS = {
   webflux5: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...WEBFLUX_5], classes: ['main', 'webflux5'] },
   // From Java 17 on.
   webflux7: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...WEBFLUX_7], classes: ['main', 'webflux7'] },
+  vertx4: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...VERTX_4], classes: ['main', 'vertx4'] },
+  // From Java 11 on.
+  vertx5: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...VERTX_5], classes: ['main', 'vertx5'] },
 };
 
 const MAVEN = 'https://repo.maven.apache.org/maven2';
@@ -96,13 +103,15 @@ async function fetched(jar, kind = '.jar') {
   for (let attempt = 1; ; attempt++) {
     try {
       const response = await fetch(url);
-      if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`${url}: ${response.status}`), { isBusy: response.status === 429 || response.status >= 500 });
       const part = `${file}.${process.pid}`;
       fs.writeFileSync(part, Buffer.from(await response.arrayBuffer()), { mode: 0o755 });
       fs.renameSync(part, file);
       return file;
     } catch (error) {
-      if (attempt === 3) throw error;
+      if (attempt === (error.isBusy ? 8 : 3)) throw error;
+      // It has only so much patience with one address, and the jobs of CI share some.
+      if (error.isBusy) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt * (1 + Math.random())));
     }
   }
 }
@@ -162,6 +171,8 @@ export async function build() {
     compile('grpc', 8, [source('grpc'), generated], GRPC, 'main'),
     compile('webflux5', 8, [source('webflux')], WEBFLUX_5, 'main'),
     compile('webflux7', 17, [source('webflux')], WEBFLUX_7, 'main'),
+    compile('vertx4', 8, [source('vertx')], VERTX_4, 'main'),
+    compile('vertx5', 11, [source('vertx')], VERTX_5, 'main'),
   ]);
   const weaver = ['-cp', [classes('faults'), CORE].join(path.delimiter), 'shop.FaultWeaver', CORE];
   const apps = Object.entries(APPS).map(([name, app]) => [name, [`-Dshop.keys=${keys}`, '-cp', [...app.classes.map(classes), pathOf(app.jars)].join(path.delimiter)]]);

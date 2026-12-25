@@ -3,6 +3,7 @@ package netbridge;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -52,6 +53,8 @@ final class Call {
     private boolean isAnswered;
     /** Others ask for it without waiting. */
     private volatile boolean isOver;
+    /** What there is to tell about the answer while the app has to wait for it, each with its phase. Null if it doesn't. */
+    private List<Object[]> held;
     /** The bytes that the response has, if it says so. */
     private long expected = -1;
 
@@ -66,6 +69,10 @@ final class Call {
 
     private void tell(String phase, Message message) {
         if (isOver) return;
+        if (held != null && !phase.equals("request")) {
+            held.add(new Object[] {phase, message});
+            return;
+        }
         toldAt = epoch + ticks();
         Link.send(message.add("id", id).add("phase", phase).add("ts", toldAt));
     }
@@ -74,9 +81,29 @@ final class Call {
         return isOver;
     }
 
+    /** From here on the app has to wait for the answer, whenever that comes. The collector hears of it when the app does. */
+    synchronized void hold() {
+        held = new ArrayList<Object[]>();
+    }
+
+    synchronized void release() {
+        if (held == null) return;
+        List<Object[]> all = held;
+        held = null;
+        for (Object[] one : all) {
+            tell((String) one[0], (Message) one[1]);
+            if (one[0].equals("end")) isOver = true;
+        }
+    }
+
     /** The headers as they went out, if they are not the ones from the start. */
-    synchronized void request(Headers headers) {
-        tell("request", new Message().add("headers", headers.list));
+    void request(Headers headers) {
+        request(headers, null);
+    }
+
+    /** `url`: another one than that from the start, or null. */
+    synchronized void request(Headers headers, String url) {
+        tell("request", new Message().add("headers", headers.list).add("url", url));
     }
 
     /** How many of this many bytes there is still room for. Only those need to be in the array for the next piece, whose count is that of all. */
@@ -92,8 +119,9 @@ final class Call {
         piece("request", sent, data, from, count, type);
     }
 
+    /** Whether the app has something of the answer. */
     synchronized boolean isAnswered() {
-        return isAnswered;
+        return isAnswered && held == null;
     }
 
     synchronized void response(int status, String reason, Headers headers, boolean isHttp2) {
@@ -152,10 +180,12 @@ final class Call {
 
     private synchronized void finish(String phase, Message message) {
         if (isOver) return;
+        // That is all that the app gets then.
+        if (phase.equals("error")) held = null;
         if (sent.counted > 0) tell("request", new Message().size(sent.counted));
         if (received.counted > 0) message.size(received.counted);
         tell(phase, message);
-        isOver = true;
+        isOver = held == null;
     }
 
     /** The one that tells the reason. Clients wrap it in others, some of which say nothing. */

@@ -17,7 +17,8 @@ func main() {
 	show := func(name string, client *http.Client, request *http.Request) {
 		began := time.Now()
 		response, err := client.Do(request)
-		took := time.Since(began).Milliseconds() / 100
+		// In tenths of a second. The timer of the collector can be early by a millisecond.
+		took := (time.Since(began).Milliseconds() + 5) / 100
 		if err != nil {
 			var timeout interface{ Timeout() bool }
 			fmt.Println(name, "|", err, errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout(), took)

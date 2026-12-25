@@ -58,12 +58,12 @@ const APPS = {
       url: '/checkout',
       file: 'src/main/java/shop/Checkout.java',
     },
-    // The servers of these two are built on Netty, and so are their own clients.
+    // The servers of these two are built on Netty, and so are their own clients. That of Quarkus is the one of Vert.x.
     ...[
-      { name: 'Quarkus', folder: 'quarkus', command: ['mvn', '-B', 'quarkus:dev'], unseen: 'the client of Vert.x', env: { QUARKUS_ANALYTICS_DISABLED: 'true' } },
+      { name: 'Quarkus', folder: 'quarkus', command: ['mvn', '-B', 'quarkus:dev'], env: { QUARKUS_ANALYTICS_DISABLED: 'true' } },
       { name: 'Micronaut', folder: 'micronaut', command: ['mvn', '-B', 'mn:run'], unseen: 'the client of Micronaut' },
     ].flatMap((app) => [
-      { ...app, name: `${app.name} with its own client`, url: '/checkout', file: 'src/main/java/shop/Checkout.java', sees: 'nothing' },
+      { ...app, name: `${app.name} with its own client`, url: '/checkout', file: 'src/main/java/shop/Checkout.java', ...(app.unseen && { sees: 'nothing' }) },
       { ...app, name: `${app.name} with the client of the JDK`, url: '/plain', file: 'src/main/java/shop/Plain.java' },
     ]),
   ],

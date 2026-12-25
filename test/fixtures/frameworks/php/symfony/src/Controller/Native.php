@@ -14,7 +14,7 @@ class Native
     public function native(): Response
     {
         $client = new NativeHttpClient();
-        $origin = $_SERVER['ORIGIN'];
+        $origin = getenv('ORIGIN');
         // It sends a request once somebody asks for the answer.
         $cart = $client->request('GET', "$origin/json?call=first")->toArray(); // first
         $price = $client->request('GET', "$origin/json?call=second")->toArray(); // second

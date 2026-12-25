@@ -12,7 +12,7 @@ class Checkout
     #[Route('/checkout')]
     public function checkout(HttpClientInterface $client): Response
     {
-        $origin = $_SERVER['ORIGIN'];
+        $origin = getenv('ORIGIN');
         // Both are under way before the first one is waited for.
         $cart = $client->request('GET', "$origin/json?call=first"); // first
         $price = $client->request('GET', "$origin/json?call=second"); // second

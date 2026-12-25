@@ -120,7 +120,7 @@ $cases = [
         return [curl_exec($ch), curl_errno($ch), curl_error($ch)];
     },
     'too_slow' => static function (\Closure $url) {
-        $ch = handle($url('/slow'), [CURLOPT_TIMEOUT_MS => 250]);
+        $ch = handle($url('/slow'), [CURLOPT_TIMEOUT_MS => 600]);
         return [curl_exec($ch), curl_errno($ch)];
     },
     'given_up' => static function (\Closure $url) {

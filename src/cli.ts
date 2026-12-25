@@ -34,6 +34,7 @@ import { devCommands, foldersWithApps, scriptCommand, scriptsOf, whyNot } from '
 import type { Choice } from './project';
 import { DartApps, dartAgent, newFolder } from './dart';
 import { dotnetAgent, dotnetHooks } from './dotnet';
+import { goEnv } from './go';
 import { javaAgent, javaOptions } from './java';
 import { isPhpClosed, phpCommand, phpEnv, removePhpCache, withoutPhp } from './php';
 import { pythonAgent, pythonPath } from './python';
@@ -159,7 +160,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java or PHP, into every process the command starts. And what `curl` in its scripts needs. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java, PHP or Go, into every process the command starts. And what `curl` in its scripts needs. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const given = withLocalBins(process.env);
@@ -167,6 +168,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
   const library = curl ? curlAgent(curl, given) : undefined;
   const settings = {
     ...given,
+    ...goEnv(__dirname, given.PATH),
     NETBRIDGE_PORT: String(port),
     NETBRIDGE_TOKEN: token,
     // This process says what there is to say.

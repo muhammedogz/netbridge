@@ -444,8 +444,8 @@ export async function load(name: string): Promise<Stock> {
         const dir = project({ 'app.cjs': app, 'package.json': JSON.stringify({ private: true, scripts }) });
         const { calls, output } = await callsOf(['bun', 'run', 'dev'], { cwd: dir, env: { TARGET_ORIGIN: origin.url } }, 2);
         assert.deepEqual(Object.keys(calls).sort(), ['bun', 'node'], output);
-        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?(JAVA_TOOL_OPTIONS,)?(NETBRIDGE_PHP_APPEND,)?(NETBRIDGE_PHP_PREPEND,)?NODE_OPTIONS,(PHP_INI_SCAN_DIR,)?PYTHONPATH,RUBYOPT$/m);
-        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?(JAVA_TOOL_OPTIONS,)?(NETBRIDGE_PHP_APPEND,)?(NETBRIDGE_PHP_PREPEND,)?(PHP_INI_SCAN_DIR,)?PYTHONPATH,RUBYOPT$/m);
+        assert.match(output, /^\[app\] node 20000 BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?(JAVA_TOOL_OPTIONS,)?(NETBRIDGE_PHP_APPEND,)?(NETBRIDGE_PHP_PREPEND,)?NODE_OPTIONS,(PATH,)?(PHP_INI_SCAN_DIR,)?PYTHONPATH,RUBYOPT$/m);
+        assert.match(output, /^\[app\] bun \d+ BUN_INSPECT_PRELOAD,(DOTNET_STARTUP_HOOKS,)?(JAVA_TOOL_OPTIONS,)?(NETBRIDGE_PHP_APPEND,)?(NETBRIDGE_PHP_PREPEND,)?(PATH,)?(PHP_INI_SCAN_DIR,)?PYTHONPATH,RUBYOPT$/m);
       });
 
       // Which knows the PATH and NODE_OPTIONS, but not the variable for Bun.

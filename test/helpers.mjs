@@ -126,7 +126,8 @@ export async function startOrigin() {
   const idle = [];
   server.on('connection', (socket) => {
     socket.answered = [];
-    socket.on('timeout', () => idle.push({ answered: socket.answered, read: socket.bytesRead, written: socket.bytesWritten }));
+    // Before the server closes it.
+    socket.prependListener('timeout', () => idle.push({ answered: socket.answered, read: socket.bytesRead, written: socket.bytesWritten, system: bothEnds(socket.remotePort) }));
   });
   server.on('request', ({ url, socket }, res) => res.on('finish', () => socket.answered.push(url)));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -137,6 +138,12 @@ export async function startOrigin() {
     idle,
     close: () => new Promise((r) => server.close(r)),
   };
+}
+
+/** What Linux says of both ends of a connection, such as how many bytes nobody has read yet. */
+function bothEnds(port) {
+  if (process.platform !== 'linux') return undefined;
+  return spawnSync('ss', ['-tnpi', `sport = :${port} or dport = :${port}`], { encoding: 'utf8', timeout: 3000 }).stdout ?? undefined;
 }
 
 /**

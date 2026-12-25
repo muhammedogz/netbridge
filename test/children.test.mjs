@@ -333,12 +333,12 @@ describe('an app started with a NODE_OPTIONS of its own', () => {
     origin = await startOrigin();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-own-'));
     // Says whether its option is in force and how often it gets a module to load, and makes a call.
-    // Only these of its variables may have a folder of netbridge's in them.
+    // Only these of its variables may have a folder of netbridge's in them, and PATH that with our `go` where Go is installed.
     fs.writeFileSync(
       path.join(dir, 'app.cjs'),
       `
       const loads = (process.env.NODE_OPTIONS || '').split('--require').length - 1;
-      const odd = Object.keys(process.env).filter((name) => process.env[name].includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS|PHP_INI_SCAN_DIR|NETBRIDGE_PHP_\\w+)$/.test(name));
+      const odd = Object.keys(process.env).filter((name) => process.env[name].replace(${JSON.stringify(path.join(DIST, 'agents', 'go', 'bin'))}, '').includes(${JSON.stringify(DIST)}) && !/^(NODE_OPTIONS|BUN_INSPECT_PRELOAD|PYTHONPATH|RUBYOPT|DOTNET_STARTUP_HOOKS|JAVA_TOOL_OPTIONS|PHP_INI_SCAN_DIR|NETBRIDGE_PHP_\\w+)$/.test(name));
       console.log(['[app]', process.argv[2], require('http').maxHeaderSize, loads, ...odd].join(' '));
       fetch(process.env.ORIGIN + '/json?' + process.argv[2]).then((res) => res.text());
     `

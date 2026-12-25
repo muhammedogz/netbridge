@@ -36,7 +36,8 @@ export function Modal({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      if (before?.isConnected) before.focus();
+      // The button for the mocks is gone once the last one is off: ⋯ leads to all of them.
+      (before?.isConnected ? before : document.querySelector<HTMLElement>('header .more'))?.focus();
     };
   }, []);
 

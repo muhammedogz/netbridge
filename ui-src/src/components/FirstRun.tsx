@@ -6,47 +6,48 @@ export function FirstRun({ connection, grouped, onHelp }: { connection: Connecti
   if (connection === 'lost')
     return (
       <div id="empty" role="status">
-        <p className="empty-lead">not connected to netbridge</p>
+        <p className="empty-lead">Not connected to netbridge</p>
         <p>
-          start your app through it, e.g. <code>npx netbridge next dev</code>, and this page picks it up
+          Start your app through it, such as <code>npx netbridge next dev</code>, and this page picks it up.
         </p>
       </div>
     );
   return (
     <div id="empty" role="status">
       <p className="empty-lead">
-        <span className="pending">●</span> waiting for your server's first request
+        <span className="pending">●</span> Waiting for your server's first request
       </p>
       <ol className="empty-steps">
-        <li>open a page of your app, or call one of its API routes</li>
+        <li>Open a page of your app, or call one of its API routes.</li>
         {grouped ? (
-          <li>each request it answers shows up here, with the calls its server made for it underneath</li>
+          <li>Each request it answers shows up here, with the calls its server made for it underneath.</li>
         ) : (
           <li>
-            the calls its server makes for it show up here, and the requests themselves in a <b>Requests</b> tab next to this one
+            The calls its server makes for it show up here, and the requests themselves in a <b>Requests</b> tab next to this one.
           </li>
         )}
       </ol>
-      <p className="empty-head">nothing after a page load?</p>
+      <p className="empty-head">Nothing after a page load?</p>
       <ul className="empty-checks">
         <li>
-          the app has to run under netbridge: <code>npx netbridge &lt;your dev command&gt;</code>
+          The app has to run under netbridge: <code>npx netbridge &lt;your dev command&gt;</code>.
         </li>
-        <li>only the server's calls show here; the browser's own are in its DevTools</li>
+        <li>Only the server's calls show here. The browser's own are in its DevTools.</li>
         <li>
-          some languages and HTTP clients{' '}
+          Some languages and HTTP clients{' '}
           <a href={LIMITS_URL} target="_blank" rel="noreferrer">
             don't work yet
           </a>
+          .
         </li>
         <li>
-          a shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code> or{' '}
-          <code>DOTNET_STARTUP_HOOKS</code> can leave netbridge out; have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}
-          <code>PYTHONPATH="src:$PYTHONPATH"</code>, <code>RUBYOPT="-W0 $RUBYOPT"</code>
+          A shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code> or{' '}
+          <code>DOTNET_STARTUP_HOOKS</code> can leave netbridge out. Have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}
+          <code>PYTHONPATH="src:$PYTHONPATH"</code>, <code>RUBYOPT="-W0 $RUBYOPT"</code>.
         </li>
       </ul>
       <button type="button" className="linkbtn" onClick={onHelp}>
-        keys and filter syntax (?)
+        Keys and filter syntax (?)
       </button>
     </div>
   );
@@ -59,7 +60,7 @@ export const FIRST_RUN_ROWS = 50;
 export function OutsideNote() {
   return (
     <p id="outside" role="status">
-      these ran outside any request: open a page or an API route of your app, and its calls show up under it
+      These ran outside any request. Open a page or an API route of your app, and its calls show up under it.
     </p>
   );
 }

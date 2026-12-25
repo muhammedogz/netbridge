@@ -1,6 +1,7 @@
 import { startedAt } from '../../../src/protocol';
 import { isFailed } from '../filter';
 import { fmtMs, pathOf } from '../lib';
+import { outcome } from '../paneText';
 import type { CapturedRequest } from '../types';
 
 /** More calls than these are not told apart in a bar of this size. */
@@ -30,7 +31,7 @@ export function TimeBar({ bars, parent, end, now }: { bars: readonly CapturedReq
         return (
           <span
             key={r.id}
-            className={`tl-bar${isFailed(r) ? ' failed' : ''}${r.state === 'pending' ? ' pending' : ''}`}
+            className={`tl-bar ${outcome(r).tone}`}
             style={{ left: `min(${left}%, 100% - 2px)`, width: `max(2px, ${Math.min(100 - left, share(took))}%)` }}
           />
         );

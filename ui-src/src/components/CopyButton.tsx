@@ -18,7 +18,7 @@ export function useCopied(): [copied: boolean, copy: (text: string) => Promise<v
 
 export function CopyButton({
   text,
-  label = 'copy',
+  label = 'Copy',
   className = 'iconbtn',
   title,
 }: {
@@ -35,7 +35,7 @@ export function CopyButton({
       title={title}
       onClick={() => copy(typeof text === 'function' ? text() : text)}
     >
-      {copied ? 'copied!' : label}
+      {copied ? 'Copied' : label}
     </button>
   );
 }

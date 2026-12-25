@@ -20,7 +20,7 @@ export function Tabs({ tab, alone, onTab }: { tab: Tab; alone: number; onTab: (t
             title={failed ? `${title}\n${failed} failed although no call of ${failed === 1 ? 'it' : 'theirs'} did` : title}
             onClick={() => onTab(own)}
           >
-            {label}
+            <span data-label={label}>{label}</span>
             {failed > 0 && <small>{failed} failed</small>}
           </button>
         );

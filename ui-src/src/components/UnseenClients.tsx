@@ -10,11 +10,11 @@ export function UnseenClients({ clients }: { clients: readonly string[] }) {
   return (
     <div id="unseen" role="status">
       <span>
-        your app makes calls with <b>{inWords(clients)}</b>. netbridge can't see those yet, so they are missing from the list (
+        Your app makes calls with <b>{inWords(clients)}</b>. netbridge can't see those yet, so they are missing from the list (
         <a href={LIMITS_URL} target="_blank" rel="noreferrer">
           what it can't see
         </a>
-        )
+        ).
       </span>
       <button type="button" aria-label="close" onClick={() => setClosedAt(clients.length)}>
         ✕

@@ -26,24 +26,24 @@ export function HostsDialog({
 
   return (
     <Modal label="hosts" className="hosts-modal" onClose={onClose}>
-        <h3>hosts</h3>
+        <h2>Hosts</h2>
         <div className="modal-label">
-          outbound calls per backend, across everything captured except calls answered by a mock rule or a cache. p50 and
-          p95 are over finished calls; click a host to filter the list to it.
+          The calls to each backend, without those that a mock rule or a cache answered. p50 and p95 are over finished
+          calls. Click a host to see only its calls.
         </div>
         {stats.length === 0 ? (
-          <div className="modal-label">no outbound calls yet</div>
+          <div className="modal-label">No calls yet.</div>
         ) : (
           <table className="hosts">
             <thead>
               <tr>
-                <th>host</th>
-                <th>calls</th>
-                <th>failed</th>
+                <th>Host</th>
+                <th>Calls</th>
+                <th>Failed</th>
                 <th>p50</th>
                 <th>p95</th>
-                <th>max</th>
-                <th>received</th>
+                <th>Max</th>
+                <th>Received</th>
               </tr>
             </thead>
             <tbody>
@@ -76,7 +76,7 @@ export function HostsDialog({
         )}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
-            close
+            Close
           </button>
         </div>
     </Modal>

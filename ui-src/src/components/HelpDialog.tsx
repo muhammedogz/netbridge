@@ -25,7 +25,8 @@ const FILTER: [string, string][] = [
 export function HelpDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal label="keys and filter syntax" className="help-modal" onClose={onClose}>
-      <h3>keys</h3>
+      <h2>Keys and filter syntax</h2>
+      <h3>Keys</h3>
       <dl className="help-list">
         {KEYS.map(([k, what]) => (
           <div key={k}>
@@ -36,7 +37,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </dl>
-      <h3>filter</h3>
+      <h3>Filter</h3>
       <dl className="help-list">
         {FILTER.map(([k, what]) => (
           <div key={k}>
@@ -48,12 +49,12 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
         ))}
       </dl>
       <p className="agent-note">
-        e.g. <code>-host:localhost:4318 method:post status:5xx</code>. <b>Filters</b> next to the box adds status,
+        Together: <code>-host:localhost:4318 method:post status:5xx</code>. <b>Filters</b> next to the box adds status,
         method, source and time on top.
       </p>
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
-          close
+          Close
         </button>
       </div>
     </Modal>

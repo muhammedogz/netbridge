@@ -60,7 +60,6 @@ export function TopBar({
   const filters = usePopup();
   const more = usePopup();
   const active = activePicks(picks);
-  const filtering = !!text.trim() || active.length > 0 || failedOnly;
 
   return (
     <header>
@@ -79,7 +78,7 @@ export function TopBar({
         onChange={(e) => onText(e.target.value)}
       />
       <span id="count" title={shown < total ? `${total - shown} hidden by the filter` : undefined}>
-        {filtering && `${shown} of ${total}`}
+        {shown < total && `${shown} of ${total}`}
       </span>
       {(failed > 0 || failedOnly) && (
         <button

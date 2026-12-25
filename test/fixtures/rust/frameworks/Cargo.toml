@@ -1,0 +1,5 @@
+# One small app for each framework, made as in its own guide. They share the
+# target folder, so only the first of them takes long to build.
+[workspace]
+resolver = "2"
+members = ["actix", "axum", "rocket"]

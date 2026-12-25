@@ -90,6 +90,9 @@ jobs:
           grep -q "dist/go-overlay.js" pack.txt
           grep -q "dist/agents/go/bin/go" pack.txt
           grep -q "dist/agents/go/netbridge/link.go" pack.txt
+          grep -q "dist/agents/rust/rustc-[0-9a-f]*.sh" pack.txt
+          grep -q "dist/agents/rust/agent/mod.rs" pack.txt
+          grep -q "dist/agents/rust/patches/hyper/mod.rs" pack.txt
           grep -q "dist/agents/java/netbridge-agent.jar" pack.txt
           grep -q "dist/agents/java/netbridge-core.jar" pack.txt
           if grep -q "dist/server.js" pack.txt; then echo "stale dist/server.js in tarball" >&2; exit 1; fi
@@ -636,3 +639,48 @@ jobs:
 
       - name: Test apps in Go
         run: NETBRIDGE_TEST_GO=go NETBRIDGE_TEST_AIR="$RUNNER_TEMP/air" node --test --test-timeout=600000 test/go.test.mjs
+
+  # Apps in Rust: with the crates of today, and with older ones, which is what
+  # the oldest version can compile. Windows has no wrapper for rustc yet.
+  rust:
+    name: Rust ${{ matrix.rust }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        rust: [stable]
+        apps: ['new,old']
+        include:
+          - os: ubuntu-latest
+            rust: '1.79.0'
+            apps: old
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Get Rust
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal && rustup default ${{ matrix.rust }}
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps in Rust
+        env:
+          NETBRIDGE_TEST_RUST: ${{ matrix.apps }}
+        run: node test/run.mjs rust.test
+
+      # Actix Web and Rocket take minutes more to build, and are tried by hand.
+      - name: Test an app on Axum
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        env:
+          NETBRIDGE_TEST_FRAMEWORKS: rust
+          NETBRIDGE_TEST_ONLY: Axum, by cargo run
+        run: node test/run.mjs rust-frameworks

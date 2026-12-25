@@ -39,6 +39,7 @@ import { javaAgent, javaOptions } from './java';
 import { isPhpClosed, phpCommand, phpEnv, removePhpCache, withoutPhp } from './php';
 import { pythonAgent, pythonPath } from './python';
 import { rubyEnv } from './ruby';
+import { rustEnv } from './rust';
 import { packageVersion } from './version';
 import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
@@ -160,7 +161,7 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java, PHP or Go, into every process the command starts. And what `curl` in its scripts needs. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET, Java, PHP, Go or Rust, into every process the command starts. And what `curl` in its scripts needs. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
   const given = withLocalBins(process.env);
@@ -202,6 +203,7 @@ function captureEnv(options: Options, port: number, token: string): { preload: s
     ...phpEnv(__dirname, process.env),
     DOTNET_STARTUP_HOOKS: dotnetHooks(dotnetAgent(__dirname), process.env.DOTNET_STARTUP_HOOKS),
     JAVA_TOOL_OPTIONS: javaOptions(javaAgent(__dirname), process.env.JAVA_TOOL_OPTIONS),
+    ...rustEnv(__dirname, process.env),
   };
   return { preload, env };
 }

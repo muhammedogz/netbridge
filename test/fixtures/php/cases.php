@@ -219,7 +219,7 @@ $cases = [
         }
         $about = \stream_get_meta_data($stream);
         if (\PHP_OS_FAMILY === 'Windows') {
-            // There PHP says so whenever the end of the connection comes in later than the last of the body.
+            // There it is true if the connection ends just between the last fread() and feof(), also without netbridge.
             unset($about['timed_out']);
         }
         fclose($stream);

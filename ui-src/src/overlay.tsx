@@ -14,6 +14,7 @@ import type { EntrySummary, Health } from '../../src/protocol';
 import { Waterfall } from './components/Waterfall';
 import { statusClassOf } from './filter';
 import { pathOf } from './lib';
+import { startSettings } from './settings';
 import { buildTree } from './tree';
 import type { CapturedRequest } from './types';
 import './styles.css';
@@ -210,6 +211,8 @@ function Overlay() {
     </div>
   );
 }
+
+startSettings();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

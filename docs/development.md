@@ -34,6 +34,12 @@ These work alike. Each one takes the program from the `PATH`, or the one that th
 
 `node --test test/shell.test.mjs test/c.test.mjs` runs scripts with `curl` and a program in C, on Linux with `cc`.
 
+## The website
+
+`pnpm build:site` makes [the website](https://muhammedogz.github.io/netbridge/) from `site/`. To look at it, serve the result, with `npx serve site/dist` for example. The languages, the text for agents and the colours on it come from the README and the UI. The demo is the UI itself. It plays the traffic in `site/traffic.json`, which `node site/shop/record.js` records anew after a `pnpm build`.
+
+[site.yml](../.github/workflows/site.yml) puts it online after each release, and when a change in `site/` gets to `main`.
+
 ## How it works
 
 ```

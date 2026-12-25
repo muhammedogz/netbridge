@@ -1,8 +1,8 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
 /**
- * A panel that a button opens. A click elsewhere closes it, and so does Esc,
- * which also puts the focus back on the button. `rootRef` goes around both,
+ * A panel that a button opens. A click elsewhere closes it, as when the focus
+ * goes elsewhere, and so does Esc, which also puts the focus back on the button. `rootRef` goes around both,
  * and the panel needs the class `copymenu-pop`: that is how the page knows to
  * leave Esc and the arrows to it.
  */
@@ -20,7 +20,7 @@ export function usePopup(): {
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    const onLeave = (e: Event) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -30,10 +30,12 @@ export function usePopup(): {
       if (buttonRef.current?.offsetParent) buttonRef.current.focus();
       else if (beforeRef.current instanceof HTMLElement) beforeRef.current.focus();
     };
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('mousedown', onLeave);
+    document.addEventListener('focusin', onLeave);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('mousedown', onLeave);
+      document.removeEventListener('focusin', onLeave);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);

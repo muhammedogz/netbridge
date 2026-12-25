@@ -103,11 +103,13 @@ function RequestCell({ r, parent, note, depth }: Pick<RowProps, 'r' | 'parent' |
   if (note !== undefined)
     return (
       <>
-        {/* A request has no line of code. That column is there without this one in a narrower list. */}
+        {/* A request has no line of code. In a narrower list only that column is there, and has this. */}
         <td className="c-request" colSpan={2} title={note}>
           {note}
         </td>
-        <td className="c-code alone" />
+        <td className="c-code alone" title={note}>
+          {note}
+        </td>
       </>
     );
   const { text, title } = madeFor(r, parent);

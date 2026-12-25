@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { REDACTED, asUtf8 } from '../../../src/protocol';
 import type { MockRule } from '../../../src/protocol';
 import { parseDurationMs } from '../filter';
@@ -154,6 +154,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const isBinary = draft.bodyEncoding === 'base64';
+  const modes = useId();
 
   const submit = async () => {
     setPending(true);
@@ -212,7 +213,7 @@ export function MockEditor({ initial, onClose }: { initial: Draft | MockRule; on
             ] as [Mode, string][]
           ).map(([mode, label]) => (
             <label key={mode} className="modal-label">
-              <input type="radio" checked={draft.mode === mode} onChange={() => set({ mode })} /> {label}
+              <input type="radio" name={modes} checked={draft.mode === mode} onChange={() => set({ mode })} /> {label}
             </label>
           ))}
           <label className="modal-label mock-delay">

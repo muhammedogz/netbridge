@@ -739,33 +739,42 @@ function stepSlack(durationMs: number): number {
   return Math.min(20, Math.max(2, durationMs * 0.5));
 }
 
+type Timed = Pick<Entry, 'ts' | 'durationMs' | 'state'> & { source?: Source };
+
 /**
- * Sequential steps: runs of calls that overlap in time. Five calls in five
- * steps waited on each other; five in one step ran in parallel. A pending
- * call counts as still running. One answered from a cache is no step: it
- * takes no time worth saving.
+ * The step each call ran in, from 1. Calls that overlap in time share one:
+ * five calls in five steps waited on each other, five in one step ran in
+ * parallel. A pending call counts as still running. One answered from a cache
+ * is in no step: it takes no time worth saving.
  */
-export function callSteps(calls: readonly (Pick<Entry, 'ts' | 'durationMs' | 'state'> & { source?: Source })[]): number {
+export function stepOfEach<T extends Timed>(calls: readonly T[]): Map<T, number> {
   const spans = calls
     .filter((c) => c.source !== 'cache')
-    .map((c) => {
-      const start = startedAt(c);
-      return { start, end: c.state === 'pending' ? Number.POSITIVE_INFINITY : start + (c.durationMs ?? 0) };
+    .map((call) => {
+      const start = startedAt(call);
+      return { call, start, end: call.state === 'pending' ? Number.POSITIVE_INFINITY : start + (call.durationMs ?? 0) };
     })
     .sort((a, b) => a.start - b.start);
-  let steps = 0;
+  const steps = new Map<T, number>();
+  let step = 0;
   let end = Number.NEGATIVE_INFINITY;
   let slack = 0;
   for (const s of spans) {
     // A call recorded as ending a moment after the next one starts still
     // came first (see stepSlack).
-    if (s.start >= end - slack) steps += 1;
+    if (s.start >= end - slack) step += 1;
+    steps.set(s.call, step);
     if (s.end > end) {
       end = s.end;
       slack = stepSlack(s.end - s.start);
     }
   }
   return steps;
+}
+
+/** How many steps the calls ran in, see stepOfEach(). */
+export function callSteps(calls: readonly Timed[]): number {
+  return Math.max(0, ...stepOfEach(calls).values());
 }
 
 // ---------------------------------------------------------------------------

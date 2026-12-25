@@ -573,6 +573,20 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     assert.deepEqual(runs.map(({ calls }) => calls.map(queryOf)), [['by=app'], [], []]);
   });
 
+  it('is captured when Java runs a source file', { skip: version < 11 && 'Java 11 is the first that does' }, async () => {
+    const file = write('Once.java', [
+      'public class Once {',
+      '  public static void main(String[] args) throws Exception {',
+      '    System.out.println(new java.net.URL(System.getenv("ORIGIN") + "/json").openStream().read());',
+      '  }',
+      '}',
+    ].join('\n'));
+    const command = [java, file];
+    const { calls, ...run } = await under([], { command });
+    assert.deepEqual(run, await alone([], { command }));
+    assert.deepEqual(calls.map(({ status, stack: [line] }) => [status, path.basename(line.file), line.line]), [[200, 'Once.java', 3]]);
+  });
+
   for (const name of ["it's my folder", 'Bücher']) {
     it(`is captured by a netbridge in a folder that is called ${name}`, async () => {
       const home = path.join(dir, name);

@@ -68,6 +68,8 @@ public final class Agent {
 
     private static boolean isTool() {
         String command = System.getProperty("sun.java.command", "");
+        // `java Shop.java`: the compiler runs the app in its own process.
+        if (command.contains("com.sun.tools.javac.launcher.")) return false;
         for (String tool : TOOLS) {
             if (command.startsWith(tool)) return true;
         }

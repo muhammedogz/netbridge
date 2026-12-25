@@ -113,7 +113,7 @@ interface Options {
   tree: Tree;
   mocks: readonly MockRule[];
   grouped: boolean;
-  /** Whether there are two tabs: Requests shows a call in the request that made it. */
+  /** Whether there are two tabs: Incoming shows a call in the request that made it. */
   bothTabs: boolean;
   /** netbridge has stopped: nothing can be sent or mocked. */
   stopped: boolean;

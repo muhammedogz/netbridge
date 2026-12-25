@@ -92,7 +92,7 @@ export function App({ config }: { config: ViewConfig }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the lists of another run start over
   const places = useMemo<Record<Tab, Place>>(() => ({ calls: newPlace(), requests: newPlace() }), [run]);
 
-  // Both tabs: Calls says how many requests failed that it has nothing on.
+  // Both tabs: Outgoing says how many requests failed that it has nothing on.
   const listed = useMemo(() => listedIn(tab, requests, grouped), [tab, requests, grouped]);
   const matching = useMemo(() => matchingIn(tab, listed, tree, terms, picks), [tab, listed, tree, terms, picks]);
   const otherTab: Tab = tab === 'calls' ? 'requests' : 'calls';
@@ -233,7 +233,7 @@ export function App({ config }: { config: ViewConfig }) {
       e.preventDefault();
       go((n) => {
         const among = walked(n, rows.map((row) => row.r), tree, byId);
-        // Inside a request it is about its calls, whatever failed in Requests.
+        // Inside a request it is about its calls, whatever failed in Incoming.
         return step ? walk(n, among, step, places[n.tab].whole) : toNextFailed(n, among, n.inner && n.tab === 'requests' ? isFailed : stopsAt(n.tab, tree));
       });
     };
@@ -324,7 +324,7 @@ export function App({ config }: { config: ViewConfig }) {
             <NothingMatches
               hidden={total}
               what={tab === 'requests' ? 'request' : 'call'}
-              elsewhere={hasRequests && !failedOnly && inOther.length > 0 ? `${inOther.length} in ${tab === 'calls' ? 'Requests' : 'Calls'}` : null}
+              elsewhere={hasRequests && !failedOnly && inOther.length > 0 ? `${inOther.length} in ${tab === 'calls' ? 'Incoming' : 'Outgoing'}` : null}
               onElsewhere={() => go((n) => switchTo(n, otherTab))}
               onClear={() => {
                 setFilterText('');

@@ -23,7 +23,7 @@ export function FirstRun({ connection, grouped, onHelp }: { connection: Connecti
           <li>Each request it answers shows up here, with the calls its server made for it underneath.</li>
         ) : (
           <li>
-            The calls its server makes for it show up here, and the requests themselves in a <b>Requests</b> tab next to this one.
+            The calls its server makes for it show up here, and the requests themselves in an <b>Incoming</b> tab next to this one.
           </li>
         )}
       </ol>

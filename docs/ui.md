@@ -1,10 +1,10 @@
 # The UI
 
-The list has two tabs. **Calls** has every call your app made: its status, method, time and name, the request it was made for, and the line of code that made it. **Requests** has the requests your server answered, each with [what stands out about its calls](#calls-per-request). A script that answers no requests gets no tabs. `1 failed` in red next to **Requests** counts requests that failed although all their calls went well, since nothing in Calls shows those.
+The list has two tabs. **Outgoing** has every call your app made: its status, method, time and name, the request it was made for, and the line of code that made it. **Incoming** has the requests your server answered, each with [what stands out about its calls](#calls-per-request). A script that answers no requests gets no tabs. `1 failed` in red next to **Incoming** counts requests that failed although all their calls went well, since nothing in Outgoing shows those.
 
 Both tabs are in the order things came. A click on **Time** puts the slowest first in that tab, and another click takes that back. The list follows new traffic while you're scrolled to the bottom. With a row open, or when you scrolled up, the rows in view stay where they are, and a button below the list says what came in: `↓ 12 new, 3 failed`. Click it to go there; the new rows light up for a moment.
 
-Click a row to open [it](#a-call) next to the list, which then keeps the status, method, time and name. In Calls, a grey bar on the left marks the other calls of the same request. Each tab remembers what you had open and where you were. The address of the page has the open entry in it, so a copied link leads back to it as long as netbridge has it.
+Click a row to open [it](#a-call) next to the list, which then keeps the status, method, time and name. In Outgoing, a grey bar on the left marks the other calls of the same request. Each tab remembers what you had open and where you were. The address of the page has the open entry in it, so a copied link leads back to it as long as netbridge has it.
 
 A right click on a row copies it, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host. Hiding adds a term to the filter, which counts for both tabs. A request that is opened still shows all of its calls. **Undo** in the note that says so takes it out again.
 
@@ -18,11 +18,11 @@ A right click on a row copies it, resends it, answers its url with a 500 from no
 | `Esc` | leaves the filter box or closes a menu. From a call that you opened from its request it goes back to the request, and then closes that |
 | `?` | shows the keys and the filter syntax |
 
-**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Calls it counts calls, also when they are [grouped](#calls-per-request). In Requests, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
+**Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. In Outgoing it counts calls, also when they are [grouped](#calls-per-request). In Incoming, one with a failed call counts too. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
 The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#settings), the keys and the version:
 
-**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. The menu also offers only what is shown, unless that is the entire session: in Calls the calls, in Requests the requests with all of their calls, also those that the filter hides.
+**Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. The menu also offers only what is shown, unless that is the entire session: in Outgoing the calls, in Incoming the requests with all of their calls, also those that the filter hides.
 
 **Hosts.** Adds up calls, failures, p50, p95 and max duration, and bytes received for every backend, busiest first. Click a host to see only its calls. Replays don't count, nor do calls that a mock rule or a cache answered.
 
@@ -36,7 +36,7 @@ netbridge stops when your command does. An open tab keeps what it has, so you ca
 
 The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
 
-The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Requests. There a grey bar marks the call you came from, and it is still open in Calls when you go back.
+The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that in Incoming. There a grey bar marks the call you came from, and it is still open in Outgoing when you go back.
 
 **Copy** copies the call as cURL, or a gRPC call as `grpcurl`. **Resend** [sends it again](#replay). The **⋯** next to them has the rest:
 
@@ -58,15 +58,15 @@ Drag the line between the list and the pane to give either more room, or focus i
 | Row height | 28 px, 24 px | 28 px |
 | Method colours: a colour of its own for GET, POST and so on | on, off | off |
 | Group calls: each call [under the request that made it](#calls-per-request) | on, off | off |
-| Time as a bar, next to the time: when a call ran within its request, and in Requests when each of its calls ran. Needs a wide list, so it goes while a call is open | on, off | off |
-| Size column, in Calls: how big each response was. Needs a wide list, too | on, off | off |
+| Time as a bar, next to the time: when a call ran within its request, and in Incoming when each of its calls ran. Needs a wide list, so it goes while a call is open | on, off | off |
+| Size column, in Outgoing: how big each response was. Needs a wide list, too | on, off | off |
 | Mocks button: when the top bar has it | While a rule is on, Always | While a rule is on |
 
 **Reset to defaults** takes back all of them.
 
 ## Calls per request
 
-netbridge knows which request your server was handling when it made a call. The **Requests** tab has a row for each request, and says what is worth a look:
+netbridge knows which request your server was handling when it made a call. The **Incoming** tab has a row for each request, and says what is worth a look:
 
 ```
 200   GET    582 ms   /products/42              6 calls · 3 in sequence · me called twice
@@ -84,7 +84,7 @@ Click a row and the pane draws a waterfall of everything the request called. Eac
 
 With Next.js the row also says what the request was, unless it was a plain page load or a route under `/api/`: `nav` for a client-side navigation, `prefetch`, or `action` for a server action. A server action shows the function it ran, `saveOrder` rather than `POST /`, with its file in the tooltip. netbridge looks that up in the manifest the dev server writes under `.next`.
 
-To have both in one list, turn on **Group calls** in the [settings](#settings). Calls then shows each request as a row with its calls below it, and `▸` folds them away. The Requests tab stays as it is.
+To have both in one list, turn on **Group calls** in the [settings](#settings). Outgoing then shows each request as a row with its calls below it, and `▸` folds them away. The Incoming tab stays as it is.
 
 You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
@@ -92,7 +92,7 @@ Work right after the response, such as Next's `after()` or a log flush, still co
 
 ## Which line made the call
 
-![The list of calls. The last column has the file and line each came from, such as app/layout.js:7](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
+![The list of calls. The last column has the file and line each came from, such as app/cart/page.js:6](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
 
 The **Code** column has the file and line in your code that made the call. If every call goes through one helper, that line would be the same on each row, so the list shows the one that called the helper. Click it in the detail pane for the way there, up to five lines, with the innermost first:
 
@@ -131,9 +131,9 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 
 A term with an unknown key is plain text, so you can type `localhost:4318` as it is. While a filter hides something, the counter next to the box reads `3 of 24`, and its tooltip says how many are hidden.
 
-The filter counts for both tabs. In Requests, a request matches if it or one of its calls does, so `status:503` finds the pages that a 503 was part of. What a `-` turns away has to be missing from the request itself.
+The filter counts for both tabs. In Incoming, a request matches if it or one of its calls does, so `status:503` finds the pages that a 503 was part of. What a `-` turns away has to be missing from the request itself.
 
-In the grouped list, a call that matches brings the request it was made for along. If that request doesn't match itself, its row is dimmed. The counter, **failed** and the export are about the calls; a request there is only their heading. One that failed on its own shows up as `1 failed` next to **Requests**, as it does when the list isn't grouped. A folded request stays folded and says `1 match` when there is one inside.
+In the grouped list, a call that matches brings the request it was made for along. If that request doesn't match itself, its row is dimmed. The counter, **failed** and the export are about the calls; a request there is only their heading. One that failed on its own shows up as `1 failed` next to **Incoming**, as it does when the list isn't grouped. A folded request stays folded and says `1 match` when there is one inside.
 
 **Filters ▾** adds to it. Within a group any choice may match, so `4xx` and `5xx` together show both. The duration boxes take `500`, `500ms`, `1s` or `1.5s`: max `1s` alone shows everything up to a second, min `500ms` alone only the slow calls.
 

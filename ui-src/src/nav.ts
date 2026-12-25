@@ -1,6 +1,6 @@
 /**
  * Which entry is open, and where the keys and links lead from there. Each
- * tab remembers its own selection. In Requests a call can be open inside the
+ * tab remembers its own selection. In Incoming a call can be open inside the
  * request that made it: the request stays selected, and Esc goes back to it.
  */
 import { callsOf } from './findings';
@@ -12,7 +12,7 @@ export type Tab = 'calls' | 'requests';
 export interface Nav {
   tab: Tab;
   selected: Readonly<Record<Tab, string | null>>;
-  /** A call that is open inside the selected request, in Requests. */
+  /** A call that is open inside the selected request, in Incoming. */
   inner: string | null;
   /** What was open before the selected request: it may be one of its calls, which is marked there then. */
   came: string | null;
@@ -27,7 +27,7 @@ export function openId(nav: Nav): string | null {
   return (nav.tab === 'requests' && nav.inner) || nav.selected[nav.tab];
 }
 
-/** Opens an entry in its tab: a call in Calls, an inbound request in Requests. */
+/** Opens an entry in its tab: a call in Outgoing, an inbound request in Incoming. */
 export function goTo(nav: Nav, r: CapturedRequest): Nav {
   const selected = { ...nav.selected };
   if (r.source !== 'inbound') return { ...nav, tab: 'calls', selected: { ...selected, calls: r.id }, wanted: null };
@@ -36,8 +36,8 @@ export function goTo(nav: Nav, r: CapturedRequest): Nav {
 
 /**
  * Moves to where an entry is shown: to one that was waited for, once it is
- * there, and without grouping from Calls to Requests with a request, which
- * has no row in Calls then. To be kept: worked out anew each time, the old
+ * there, and without grouping from Outgoing to Incoming with a request, which
+ * has no row in Outgoing then. To be kept: worked out anew each time, the old
  * tab would be back when the entry leaves the buffer. The same object when
  * there is nothing to move.
  */
@@ -81,7 +81,7 @@ export function click(nav: Nav, id: string): Nav {
   return select(nav, openId(nav) === id ? null : id);
 }
 
-/** A call of the open request, from its waterfall. In Requests the request stays selected. */
+/** A call of the open request, from its waterfall. In Incoming the request stays selected. */
 export function openCall(nav: Nav, id: string): Nav {
   return nav.tab === 'requests' ? { ...nav, inner: id, wanted: null } : select(nav, id);
 }

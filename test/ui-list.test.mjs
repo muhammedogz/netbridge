@@ -337,7 +337,7 @@ describe('what is open', () => {
     assert.equal(openId(settled(inCalls, byId, true, true)), 'me');
   });
 
-  it('has no Requests tab without a request', () => {
+  it('has no Incoming tab without a request', () => {
     assert.equal(settled(switchTo(START, 'requests'), new Map(), false, false).tab, 'calls');
   });
 });

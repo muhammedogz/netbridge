@@ -1,8 +1,8 @@
 import type { Tab } from '../nav';
 
 const TABS: { tab: Tab; label: string; title: string }[] = [
-  { tab: 'calls', label: 'Calls', title: 'the calls your server made' },
-  { tab: 'requests', label: 'Requests', title: 'the requests your server received, with the calls each one made' },
+  { tab: 'calls', label: 'Outgoing', title: 'the calls your server made' },
+  { tab: 'requests', label: 'Incoming', title: 'the requests your server received, with the calls each one made' },
 ];
 
 /** The switch between the two lists. `alone`: requests that failed although none of their calls did. */
@@ -10,7 +10,7 @@ export function Tabs({ tab, alone, onTab }: { tab: Tab; alone: number; onTab: (t
   return (
     <fieldset className="tabs" aria-label="what to list">
       {TABS.map(({ tab: own, label, title }) => {
-        // Nothing in Calls says so, and Requests marks each of them.
+        // Nothing in Outgoing says so, and Incoming marks each of them.
         const failed = own === 'requests' && tab === 'calls' ? alone : 0;
         return (
           <button

@@ -29,7 +29,7 @@ export interface RowProps {
   held: boolean;
   /** Came in just now, and lights up for a moment. */
   fresh: boolean;
-  /** The columns of Requests. */
+  /** The columns of Incoming. */
   requests: boolean;
   depth: 0 | 1;
   /** See Row in tree.ts. */

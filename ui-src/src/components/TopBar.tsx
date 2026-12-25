@@ -26,7 +26,7 @@ interface Props {
   onText: (text: string) => void;
   picks: Picks;
   onPicks: (picks: Picks) => void;
-  /** Whether the list has requests in it: always in Requests, and in Calls when it is grouped. */
+  /** Whether the list has requests in it: always in Incoming, and in Outgoing when it is grouped. */
   withRequests: boolean;
   /** Whether one of those counts as failed with a failed call. */
   withCalls: boolean;

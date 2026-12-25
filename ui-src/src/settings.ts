@@ -18,7 +18,7 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   /** The colours, whichever theme is on. CSS does it. */
   palette: Palette;
-  /** In Calls: each call under the request that made it, rather than one flat list. */
+  /** In Outgoing: each call under the request that made it, rather than one flat list. */
   grouped: boolean;
   /** For the list to draw: a bar next to the time that shows when a call ran within its request. */
   timeBar: boolean;

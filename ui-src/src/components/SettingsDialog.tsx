@@ -123,9 +123,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       />
       <SwitchRow name="methodColors" label="Method colours" hint="A colour of its own for GET, POST and so on." />
       <h3>List</h3>
-      <SwitchRow name="grouped" label="Group calls" hint="In Calls: each call under the request that made it." />
+      <SwitchRow name="grouped" label="Group calls" hint="In Outgoing: each call under the request that made it." />
       <SwitchRow name="timeBar" label="Time as a bar" hint="Next to the time: when a call ran within its request, and when each call of a request ran. It needs a wide list, so it goes while a call is open." />
-      <SwitchRow name="sizeColumn" label="Size column" hint="In Calls: how big each response was. It needs a wide list, too." />
+      <SwitchRow name="sizeColumn" label="Size column" hint="In Outgoing: how big each response was. It needs a wide list, too." />
       <ChoiceRow
         name="mocksButton"
         label="Mocks button"

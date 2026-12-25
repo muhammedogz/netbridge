@@ -27,7 +27,7 @@ npx netbridge
 
 It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev`.
 
-![A product page and the seven backend calls it made: three steps that waited for each other, one call made twice from two files, one answered from the cache](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
+![A product page and the six backend calls it made, in three steps that waited for each other. One call was made twice](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
 
 Open the URL. Each call is in the list as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. There is no proxy, no certificate and no code to change. It works for servers, scripts and tests in most languages, and for mobile apps.
 
@@ -99,7 +99,7 @@ claude mcp add netbridge -- npx -y netbridge mcp
 - Everything stays on your machine, in memory. The UI listens on `127.0.0.1` only, and netbridge hides credentials in headers. It doesn't hide those in urls and bodies.
 - It's a tool for development. Keep it out of production.
 - gRPC calls can't be mocked or sent again yet.
-- Requests from the browser are only there as the parent of the calls they caused.
+- A request from the browser is only listed if your server made a call for it.
 
 [The other limits](https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md#what-it-cant-do), [how it compares to other tools](https://github.com/muhammedogz/netbridge/blob/main/docs/other-tools.md), [how it works and how to build it](https://github.com/muhammedogz/netbridge/blob/main/docs/development.md), [how to add a language](https://github.com/muhammedogz/netbridge/blob/main/docs/agents.md).
 

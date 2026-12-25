@@ -12,13 +12,13 @@ import type { CapturedRequest } from './types';
 
 export const isInbound = (r: CapturedRequest) => r.source === 'inbound';
 
-/** What can have a row in a tab. Grouped, Calls has each request above its calls. */
+/** What can have a row in a tab. Grouped, Outgoing has each request above its calls. */
 export function listedIn(tab: Tab, requests: readonly CapturedRequest[], grouped: boolean): readonly CapturedRequest[] {
   if (tab === 'requests') return requests.filter(isInbound);
   return grouped ? requests : requests.filter((r) => !isInbound(r));
 }
 
-/** What a tab counts: calls in Calls, where a request is only the heading of its own. */
+/** What a tab counts: calls in Outgoing, where a request is only the heading of its own. */
 export function countedIn(tab: Tab, entries: readonly CapturedRequest[]): readonly CapturedRequest[] {
   return tab === 'requests' ? entries : entries.filter((r) => !isInbound(r));
 }
@@ -27,7 +27,7 @@ export function countedIn(tab: Tab, entries: readonly CapturedRequest[]): readon
 const madeBy = (r: CapturedRequest, tree: Tree) => tree.children.get(r.id) ?? [];
 
 /**
- * What the filter leaves. In Requests a call that matches is enough to show
+ * What the filter leaves. In Incoming a call that matches is enough to show
  * its request. A term that hides things (`-path:/health`) looks at the
  * request itself, or its calls would bring it back.
  */
@@ -47,12 +47,12 @@ export function matchingIn(
   return listed.filter((r) => matches(r) || (matchesFilter(r, hiding) && madeBy(r, tree).some(matches)));
 }
 
-/** Whether an entry counts as failed in a tab: in Requests one does with a call that failed, too. */
+/** Whether an entry counts as failed in a tab: in Incoming one does with a call that failed, too. */
 export function failedIn(tab: Tab, tree: Tree): (r: CapturedRequest) => boolean {
   return tab === 'calls' ? (r) => !isInbound(r) && isFailed(r) : (r) => isFailed(r) || madeBy(r, tree).some(isFailed);
 }
 
-/** Of `matching`, what has a row when only what failed is shown. In Calls a request that failed is there as the heading of a call that did. */
+/** Of `matching`, what has a row when only what failed is shown. In Outgoing a request that failed is there as the heading of a call that did. */
 export function failedRows(tab: Tab, matching: readonly CapturedRequest[], tree: Tree): readonly CapturedRequest[] {
   const failed = matching.filter(failedIn(tab, tree));
   if (tab === 'requests' || !matching.some(isInbound)) return failed;

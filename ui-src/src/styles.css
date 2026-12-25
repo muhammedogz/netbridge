@@ -333,7 +333,7 @@ tr.context .tl { opacity: 0.5; }
 @media (prefers-reduced-motion: reduce) { #list tr.fresh { animation: none; } }
 .news button:focus-visible { outline-offset: 2px; }
 
-/* The switch between Calls and Requests. */
+/* The switch between Outgoing and Incoming. */
 .tabs { display: flex; gap: 2px; margin-right: 8px; }
 header .tabs button { color: var(--fg-dim); }
 /* As wide as when it is bold, or the filter box would move with a switch. */

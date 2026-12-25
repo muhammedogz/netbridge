@@ -4,6 +4,7 @@
 #[path = "../../shared/cases.rs"]
 mod cases;
 mod clients;
+mod contexts;
 #[path = "../../shared/grpc.rs"]
 mod grpc;
 #[path = "../../shared/rest.rs"]
@@ -30,6 +31,9 @@ async fn main() {
             tokio::task::spawn_blocking(clients::mocks).await.unwrap();
         }
         "ends" => rest::ends(&args[1]).await,
+        "contexts" => tokio::task::spawn_blocking(contexts::run).await.unwrap().unwrap(),
+        "clock" => tokio::task::spawn_blocking(contexts::stopped_clock).await.unwrap().unwrap(),
+        "forks" => tokio::task::spawn_blocking(contexts::forks).await.unwrap().unwrap(),
         what => rest::others(what, args.get(1)).await.unwrap(),
     }
 }

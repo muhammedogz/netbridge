@@ -1,6 +1,7 @@
 //! What both apps do that isn't a matter of the client: how they end, and what
 //! they do with a netbridge that is slow, broken or gone.
 use crate::cases::{origin, own, short, why, Result};
+use futures_util::{stream, StreamExt};
 use std::{env, io::BufRead, process, time::{Duration, Instant}};
 
 async fn get(path: &str, name: &str) -> String {
@@ -61,6 +62,11 @@ pub async fn mocks() {
         };
         println!("rq {name} {} {result}", if since.elapsed() > Duration::from_secs(1) { "late" } else { "in time" });
     }
+    let head = client.head(format!("{base}/answer?head")).send().await.unwrap();
+    println!("rq head {} {}", head.status().as_u16(), head.bytes().await.unwrap().len());
+    let parts = stream::iter([std::io::Result::Ok("sent")]).chain(stream::pending());
+    let endless = client.post(format!("{base}/answer?endless")).body(reqwest::Body::wrap_stream(parts)).send();
+    println!("rq endless {:?}", tokio::time::timeout(Duration::from_secs(8), endless).await.map(|res| res.unwrap().status().as_u16()));
     let late = client.get(format!("{base}/json?late")).timeout(Duration::from_millis(200)).send().await;
     println!("rq too-late {}", late.is_err_and(|error| error.is_timeout()));
 }

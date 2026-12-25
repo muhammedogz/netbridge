@@ -273,6 +273,7 @@ for (const app of (given ?? 'new,old').split(',')) {
         const found = lines.filter((line) => line.startsWith(`${name} `)).map((line) => line.slice(3));
         const refused = found.filter((line) => line.startsWith('refuse'));
         assert.equal(refused.length, 2);
+        if (name === 'rq') assert.deepEqual(found.splice(found.findIndex((line) => line.startsWith('head')), 2), ['head 418 0', 'endless Ok(418)']);
         for (const line of refused) assert.match(line, /^refuse(-late late| in time) .*refused \(ECONNREFUSED\)( connect: true)?$/, name);
         assert.deepEqual(found.filter((line) => !refused.includes(line)), [
           'answer in time 418 Some("yes") {"mocked":true}',
@@ -293,7 +294,45 @@ for (const app of (given ?? 'new,old').split(',')) {
         ['/gone', 'moved', 'response', 302, 'sent'],
         ['/json', 'late', 'delay', undefined, undefined],
       ];
-      assert.deepEqual(mocked.map(String).sort(), names.flatMap(() => wanted).map(String).sort());
+      const only = [['/answer', 'answer', 'response', 418, undefined], ['/answer', 'answer', 'response', 418, 'sent']];
+      assert.deepEqual(mocked.map(String).sort(), [...names.flatMap(() => wanted), ...only].map(String).sort());
+    });
+
+    describe('in less common ways', { skip: app !== 'new' && 'only the newer app does this' }, () => {
+      it('has no call under a request that it was not made for', async () => {
+        const { stdout, stderr, calls } = await under(['contexts']);
+        assert.deepEqual([stdout, stderr], ['done\n', '']);
+        const parents = {};
+        for (const call of calls.filter((one) => one.source !== 'inbound' && caseOf(one))) {
+          const parent = calls.find((one) => one.id === call.parentId);
+          (parents[caseOf(call)] ??= new Set()).add(parent && pathOf(parent) + new URL(parent.url).search);
+        }
+        assert.deepEqual(Object.fromEntries(Object.entries(parents).map(([name, all]) => [name, [...all].join()])), {
+          'own-ticking': '', 'own-driven': '', 'own-runtime': '',
+          'in-place': '/place', 'in-runtime': '/runtime', 'in-driven': '/runtime', 'in-local': '/runtime',
+          'in-one': '/upload?one', 'in-one-1': '/upload?one', 'in-one-2': '/upload?one',
+          'in-two': '/upload?two', 'in-two-1': '/upload?two', 'in-two-2': '/upload?two',
+        });
+      });
+
+      it('leaves a clock alone that a test has stopped', async () => {
+        const rules = writeRules('clock.json', [
+          { id: 'late', url: '*/late', delayMs: 300 },
+          { id: 'answer', url: '*/answer', delayMs: 300, response: { status: 200, headers: {}, body: 'ok' } },
+        ]);
+        const { stdout } = await alone(['clock']);
+        assert.equal(stdout, ['first', 'late', 'answer'].map((name) => `${name} 200 OK b"ok" after 0ns\n`).join(''));
+        const { calls, ...found } = await under(['clock'], { options: ['--mocks', rules] });
+        assert.deepEqual(found, { stdout, stderr: '', ended: 'exit code 0' });
+        assert.deepEqual(calls.map((call) => [pathOf(call), call.status, call.mocked]), [['/first', 200, undefined], ['/late', 200, 'late'], ['/answer', 200, 'answer']]);
+      });
+
+      it('can fork at any time', async () => {
+        const [wanted, { calls, ...found }] = await Promise.all([alone(['forks']), under(['forks'])]);
+        assert.equal(wanted.stdout, `${3 << 8}\n`.repeat(12));
+        assert.deepEqual(found, wanted);
+        assert.equal(calls.filter((call) => caseOf(call) === 'forked').length, 12);
+      });
     });
 
     it('ends the way it would without netbridge', async () => {
@@ -569,6 +608,42 @@ describe('the wrapper for rustc', () => {
     assert.equal(of({}), undefined);
     config('[build]\nrustc-wrapper = "tools/cache"\n');
     assert.equal(of({}), path.join(home, 'tools', 'cache'));
+    fs.rmSync(path.join(home, '.cargo'), { recursive: true });
+  });
+
+  it('is not for what cargo install builds', { skip: missing, timeout: 600_000 }, async () => {
+    const project = path.join(home, 'tool');
+    const lock = fs.readFileSync(path.join(APPS, (given ?? 'new').split(',')[0], 'Cargo.lock'), 'utf8').replace('name = "shop"', 'name = "tool"');
+    const [, version] = /name = "tokio"\nversion = "(.*?)"/.exec(lock);
+    const files = {
+      'Cargo.toml': `[package]\nname = "tool"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\ntokio = { version = "=${version}", features = ["rt"] }\n[workspace]\n`,
+      'Cargo.lock': lock,
+      'src/main.rs': 'fn main() { tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async { tokio::spawn(async {}).await.unwrap() }) }\n',
+      '.cargo/config.toml': '[alias]\nput = "install --debug"\nput-it = ["put", "--force"]\nmake = "build"\n',
+    };
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+      fs.writeFileSync(path.join(project, name), text);
+    }
+    const env = { ...rustEnv(dist, process.env, project), CARGO_TARGET_DIR: path.join(project, 'target'), CARGO_NET_OFFLINE: 'true' };
+    const root = path.join(project, 'root');
+    /** Whether netbridge is in the program that this makes. */
+    const has = async (args, file, more = env) => {
+      const { stderr, ended } = await run(['cargo', ...args], { cwd: project, env: more });
+      assert.equal(ended, 'exit code 0', stderr);
+      return fs.readFileSync(file).includes('__netbridge_agent');
+    };
+    const [built, put] = [path.join(project, 'target', 'debug', 'tool'), path.join(root, 'bin', 'tool')];
+    const to = ['--path', '.', '--root', root];
+    assert.equal(await has(['build'], built), true);
+    assert.equal(await has(['install', '--debug', ...to], put), false);
+    assert.equal(await has(['build'], built), true, 'the build after an install');
+    assert.equal(await has(['--color', 'never', 'install', '--debug', '--force', ...to], put), false);
+    fs.rmSync(path.join(project, 'target'), { recursive: true });
+    assert.equal(await has(['put-it', ...to], put), false);
+    assert.equal(await has(['make'], built), true);
+    assert.equal(await has(['put-it', ...to], put), false);
+    assert.equal(await has(['build'], built, { CARGO_TARGET_DIR: env.CARGO_TARGET_DIR, CARGO_NET_OFFLINE: 'true' }), false);
   });
 
   it('leaves a crate alone that is not as expected', () => {

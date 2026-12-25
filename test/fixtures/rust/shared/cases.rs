@@ -316,6 +316,8 @@ pub fn router() -> Router {
 
 /// Runs the cases with these names, or that begin with what is before a `*`, and prints what came of each.
 pub async fn run(names: &[String], more: Vec<(&'static str, fn() -> Case)>) {
+    // A server has a moment before the first request. In it, netbridge reads the debug info.
+    tokio::time::sleep(Duration::from_millis(700)).await;
     for (name, case) in with_reqwest::cases().into_iter().chain(with_a_server::cases()).chain(more) {
         let is_wanted = |wanted: &String| wanted.strip_suffix('*').map_or(wanted == name, |start| name.starts_with(start));
         if names.iter().any(is_wanted) {

@@ -11,6 +11,8 @@ npx netbridge flutter run -t lib/main_dev.dart --flavor dev
 npx netbridge fvm flutter run
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 Open the address that netbridge prints on your computer, not on the phone. The app needs no change, and the phone needs no proxy and no certificate.
 
 ```dart

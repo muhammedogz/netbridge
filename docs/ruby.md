@@ -6,6 +6,8 @@ npx netbridge bin/dev                    # or foreman start, for all that the Pr
 npx netbridge --keep-open ruby import.rb
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 This works from Ruby 2.7 on, and you don't add a gem to your app. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
 
 netbridge captures every call that goes through `Net::HTTP`. open-uri, Faraday, HTTParty, rest-client and net-http-persistent all use it, and so do the gems of AWS, Stripe, OpenAI and Anthropic. excon, httpclient and http.rb have connections of their own, and netbridge captures those too. The same goes for httpx from version 1.4 on and async-http from 0.56 on, over HTTP/2 as well. Typhoeus from 1.4 on and Curb from 0.9.11 on have libcurl do the work. Of their calls you see what libcurl sends, with the headers that it adds and each redirect that it follows. It also captures the calls of the grpc gem from version 1.28 on, which gruf and the Google Cloud clients are built on. See [HTTP/2 and gRPC](grpc.md).

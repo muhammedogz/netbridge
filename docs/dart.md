@@ -10,6 +10,8 @@ npx netbridge --mocks netbridge.mocks.json dart run bin/server.dart
 npx netbridge dart_frog dev
 ```
 
+`npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
+
 It needs Dart 2.19 or newer. For apps on a phone see [Flutter](flutter.md).
 
 ## What it captures

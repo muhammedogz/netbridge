@@ -24,8 +24,10 @@ import java.util.function.Supplier;
 final class JdkHttp {
     private static final String OWN = "jdk.internal.net.http.";
 
-    /** By the request that goes out, and by what reads its response. */
-    private static final Attached<Call> CALLS = new Attached<Call>() {
+    /** By the request that goes out. */
+    private static final Attached<Call> CALLS = new Attached<Call>();
+    /** By what reads the response. Only once that is gone nobody can read the rest. */
+    private static final Attached<Call> BODIES = new Attached<Call>() {
         @Override
         void dropped(Call call) {
             // The app got a stream, and never read it to its end.
@@ -86,7 +88,7 @@ final class JdkHttp {
             Class<?> type = method.getReturnType();
             Object watched = new Receiving(subscriber, call).as(Its.isA(subscriber, OWN + "ResponseSubscribers$TrustedSubscriber")
                 ? new Class<?>[] {Class.forName(OWN + "ResponseSubscribers$TrustedSubscriber", false, subscriber.getClass().getClassLoader()), type} : new Class<?>[] {type});
-            CALLS.put(watched, call);
+            BODIES.put(watched, call);
             return watched;
         }
     }

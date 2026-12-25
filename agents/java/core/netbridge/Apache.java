@@ -11,8 +11,10 @@ import java.net.SocketTimeoutException;
  * for each request that goes out, also for a redirect.
  */
 final class Apache {
-    /** By the stream that a body is read from, and by the connection. */
-    private static final Attached<Call> CALLS = new Attached<Call>() {
+    /** By the connection. */
+    private static final Attached<Call> CALLS = new Attached<Call>();
+    /** By the stream that the body of the response is read from. Only once that is gone nobody can read the rest. */
+    private static final Attached<Call> BODIES = new Attached<Call>() {
         @Override
         void dropped(Call call) {
             if (call.isAnswered()) call.end(true, null, null);
@@ -226,7 +228,7 @@ final class Apache {
             call.response((Integer) Its.call(line, isFive ? "getCode" : "getStatusCode"), (String) Its.call(line, "getReasonPhrase"), headersOf(response, isFive), false);
             Object entity = Its.call(response, "getEntity"), body = entity == null ? null : Its.call(entity, "getContent");
             if (body == null || (Long) Its.call(entity, "getContentLength") == 0) call.end();
-            else CALLS.put(body, call);
+            else BODIES.put(body, call);
             return response;
         }
 
@@ -251,7 +253,7 @@ final class Apache {
     private static final Hook RECEIVED = new Hook() {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call == null) return result;
             int count = (Integer) result;
             if (count < 0) call.end();
@@ -262,7 +264,7 @@ final class Apache {
 
         @Override
         void failed(Object state, Object self, Object[] args, Throwable error) {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call != null) call.fail(error);
         }
     };

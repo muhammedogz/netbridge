@@ -87,6 +87,12 @@ final class UrlConnections {
         return read(connection.getInputStream());
     }
 
+    /** The app takes its time with the body, and what has sent the request is garbage by then. */
+    static Object urlCollected() throws Exception {
+        InputStream body = post(url("/echo"), "one ü").getInputStream();
+        return new Object[] {Cases.collected(() -> read(to(url("/json")).getInputStream())), read(body)};
+    }
+
     static Object urlUploadOfKnownLength() throws IOException {
         HttpURLConnection connection = to(url("/echo"));
         connection.setDoOutput(true);

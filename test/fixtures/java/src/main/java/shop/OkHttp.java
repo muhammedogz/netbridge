@@ -69,6 +69,13 @@ final class OkHttp {
         return seen(CLIENT.newCall(to(url("/echo")).post(RequestBody.create(TEXT, "one ü")).build()).execute());
     }
 
+    /** The app takes its time with the body, and what has sent the request is garbage by then. */
+    static Object okCollected() throws Exception {
+        try (Response response = CLIENT.newCall(to(url("/echo")).post(RequestBody.create(TEXT, "one ü")).build()).execute()) {
+            return new Object[] {Cases.collected(() -> seen(CLIENT.newCall(to(url("/json")).build()).execute())), response.body().string()};
+        }
+    }
+
     /** Nobody knows how long it will be. */
     static Object okUpload() throws IOException {
         return seen(CLIENT.newCall(to(url("/echo")).put(new RequestBody() {

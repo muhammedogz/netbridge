@@ -56,6 +56,12 @@ final class JdkClient {
         return CLIENT.send(to(url("/echo")).POST(BodyPublishers.ofString("one ü")).build(), BodyHandlers.ofString()).body();
     }
 
+    /** The app takes its time with the body, and what has sent the request is garbage by then. */
+    static Object jdkCollected() throws Exception {
+        InputStream body = CLIENT.send(to(url("/echo")).POST(BodyPublishers.ofString("one ü")).build(), BodyHandlers.ofInputStream()).body();
+        return new Object[] {Cases.collected(() -> CLIENT.send(to(url("/json")).build(), BodyHandlers.ofString()).body()), new String(body.readAllBytes(), "UTF-8")};
+    }
+
     /** Nobody knows how long it will be. */
     static Object jdkUpload() throws Exception {
         List<byte[]> parts = List.of("one ".getBytes(), "two".getBytes());

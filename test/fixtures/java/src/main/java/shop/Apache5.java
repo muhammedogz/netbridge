@@ -57,6 +57,15 @@ final class Apache5 {
         return seen(request);
     }
 
+    /** The app takes its time with the body, and what has sent the request is garbage by then. */
+    @SuppressWarnings("deprecation")
+    static Object hc5Collected() throws Exception {
+        HttpPost request = new HttpPost(url("/echo"));
+        request.setEntity(new StringEntity("one ü", StandardCharsets.UTF_8));
+        InputStream body = CLIENT.execute(request).getEntity().getContent();
+        return new Object[] {Cases.collected(() -> seen(new HttpGet(url("/json")))), UrlConnections.read(body)};
+    }
+
     static Object hc5Form() throws IOException {
         HttpPost request = new HttpPost(url("/echo"));
         request.setEntity(new UrlEncodedFormEntity(Collections.singletonList(new BasicNameValuePair("a", "b c"))));

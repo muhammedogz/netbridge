@@ -564,7 +564,8 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
       const WANTED = [
         'grpc POST /UnaryCall {"payload":{"body":"aGVsbG8="}} > 200 0 {"payload":{"body":"aGVsbG8="},"username":"ada"}',
         'grpc POST /UnaryCall {"response_size":5} > 200 5 no such size: ü',
-        'grpc POST /UnaryCall {"response_size":6} > 4 context deadline exceeded context deadline exceeded',
+        // The server has a timer for the deadline too, and can be the first to give up.
+        /^grpc POST \/UnaryCall \{"response_size":6\} > 4 (context deadline exceeded|stream terminated by RST_STREAM with error code: CANCEL) \1$/,
         'grpc POST /StreamingOutputCall {"response_parameters":[{"size":1},{"size":2}]} > 200 0 [{"payload":{"body":"MA=="}},{"payload":{"body":"MQ=="}}]',
         'grpc POST /StreamingInputCall [{"payload":{"body":"YWJj"}},{"payload":{"body":"ZGU="}}] > 200 0 {"aggregated_payload_size":5}',
         /^grpc POST \/StreamingOutputCall \{"response_parameters":\[\{\},\{\},\{\}\]\} > 200 1 context canceled \[.*\] cancelled$/,

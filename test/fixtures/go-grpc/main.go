@@ -119,9 +119,9 @@ func main() {
 	message, err = client.UnaryCall(ctx, &pb.SimpleRequest{ResponseSize: 5})
 	fmt.Println("not found", show(message, err))
 	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	message, err = client.UnaryCall(short, &pb.SimpleRequest{ResponseSize: 6})
+	_, err = client.UnaryCall(short, &pb.SimpleRequest{ResponseSize: 6})
 	cancel()
-	fmt.Println("too late", show(message, err))
+	fmt.Println("too late", status.Code(err)) // the message depends on who gives up first
 
 	down, err := client.StreamingOutputCall(ctx, &pb.StreamingOutputCallRequest{ResponseParameters: []*pb.ResponseParameters{{Size: 1}, {Size: 2}}})
 	for err == nil {

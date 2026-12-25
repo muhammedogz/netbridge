@@ -6,10 +6,10 @@
 //! it takes no backtrace while many lines are looked up, and none for a stack that
 //! was there before. A forked process must not get that lock taken, see `forks`.
 
-use super::link;
+use super::{link, quiet};
 use std::backtrace::{Backtrace, BacktraceStatus};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,8 @@ const GAP: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_millis(200);
 /// How long a call can be in want of its lines before that happens anyway.
 const LONGEST: Duration = Duration::from_secs(1);
+/// How long a process that ends waits until the debug info is read. Its calls have to go out in the time that is left, see link::close().
+const PATIENCE_AT_THE_END: Duration = Duration::from_millis(1500);
 /// Finding the lines takes a while. An app that has more calls to find them for goes without.
 const MAX_TAKEN: u64 = 100;
 const MAX_KNOWN: usize = 1000;
@@ -118,6 +120,19 @@ impl Stack {
         if let Some(lines) = self.0.lines.get() {
             return lines.clone();
         }
+        // The first time takes seconds if the machine has much to do, or if the program was just built and is still
+        // to be read from the disk. The calls of a process that ends by then are to go out all the same.
+        start_with(Some(self.clone()));
+        if !is_warm() {
+            return Vec::new();
+        }
+        self.look_up()
+    }
+
+    fn look_up(&self) -> Vec<Line> {
+        if let Some(lines) = self.0.lines.get() {
+            return lines.clone();
+        }
         // The calls of an app often come one after the other.
         while self.0.at.elapsed() < LONGEST {
             let since = Duration::from_millis((link::clock() as u64).saturating_sub(LAST.load(Ordering::Relaxed)));
@@ -130,22 +145,57 @@ impl Stack {
         let Some(taken) = self.0.taken.try_lock().ok().and_then(|mut taken| taken.take()) else { return Vec::new() };
         // Only in this form it has whole paths.
         let lines = app_lines(&format!("{:#}", taken.0));
-        IS_WARM.store(true, Ordering::Relaxed);
         let _ = self.0.lines.set(lines.clone());
         lines
     }
 }
 
-/// Whether lines were looked up before.
-static IS_WARM: AtomicBool = AtomicBool::new(false);
+const COLD: u8 = 0;
+const WARMING_UP: u8 = 1;
+const WARM: u8 = 2;
+/// Whether the debug info was read, which the first lines take.
+static WARMTH: AtomicU8 = AtomicU8::new(COLD);
 
 /// Reads the debug info before there is a call. A server has the time for that when it starts.
 pub fn warm_up() {
-    if !IS_WARM.load(Ordering::Relaxed) {
-        if let Some(stack) = capture() {
-            stack.lines();
-        }
+    start_with(None);
+}
+
+/// Looks up the first lines, of this stack or of any, in a thread of its own.
+fn start_with(stack: Option<Stack>) {
+    if WARMTH.compare_exchange(COLD, WARMING_UP, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return;
     }
+    let started = link::start_thread(|| {
+        quiet("warm_up", (), || {
+            if let Some(stack) = stack.or_else(capture) {
+                stack.look_up();
+            }
+        });
+        WARMTH.store(WARM, Ordering::Release);
+    });
+    if started.is_none() {
+        WARMTH.store(WARM, Ordering::Release);
+    }
+}
+
+/// Waits for that, unless the process ends.
+fn is_warm() -> bool {
+    static IS_TOO_LATE: AtomicBool = AtomicBool::new(false);
+    let mut closing: Option<Instant> = None;
+    while WARMTH.load(Ordering::Acquire) != WARM {
+        if closing.is_none() && link::is_closing() {
+            closing = Some(Instant::now());
+        }
+        if closing.map_or(false, |since| since.elapsed() > PATIENCE_AT_THE_END) {
+            IS_TOO_LATE.store(true, Ordering::Relaxed);
+        }
+        if IS_TOO_LATE.load(Ordering::Relaxed) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
 }
 
 /// Whose turn it is with the lock of std: how many take a backtrace, or -1 for who looks up lines, or forks.
@@ -202,7 +252,7 @@ mod forks {
         static IS_WATCHED: AtomicBool = AtomicBool::new(false);
         if !IS_WATCHED.swap(true, Ordering::AcqRel) {
             // Safety: a function of C that takes three like ours.
-            unsafe { pthread_atfork(before, after, after) };
+            unsafe { pthread_atfork(before, after, in_child) };
         }
     }
 
@@ -217,6 +267,12 @@ mod forks {
         if HAS_TURN.try_with(|has| has.replace(false)).unwrap_or(false) {
             drop(Turn(-1));
         }
+    }
+
+    extern "C" fn in_child() {
+        after();
+        // The thread that was at it is not in here.
+        let _ = WARMTH.compare_exchange(WARMING_UP, WARM, Ordering::AcqRel, Ordering::Acquire);
     }
 }
 

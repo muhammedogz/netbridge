@@ -82,14 +82,15 @@ for (const app of (given ?? 'new,old').split(',')) {
       return { stdout, stderr: same(stderr), ended };
     }
 
-    /** The same under netbridge, with the calls it has in the end. */
-    async function under(args, { env, command = [ours, ...args], options = [], cli, cwd = project, timeoutMs = 100_000 } = {}) {
+    /** The same under netbridge, with the calls it has in the end. `look` gets it before it stops. */
+    async function under(args, { env, command = [ours, ...args], options = [], cli, cwd = project, timeoutMs = 100_000, look } = {}) {
       const nb = await runCli({ args: ['--keep-open', ...options], command, env: envOf(env), cwd, cli });
       try {
         const { printed } = nb;
         const end = /\n?\[netbridge\] the command ended \((.*?)\)[\s\S]*$/;
         await waitFor(() => end.test(printed.stderr), { timeoutMs, label: `the end of the command\n${nb.output}` });
         const calls = await nb.waitForRequests((list) => list.every(settled), 'settled calls');
+        await look?.(nb);
         const stderr = printed.stderr.replace(end, '').replace(/^\s*netbridge v.*\n\n(?: +mocks: .*\n\n)?/m, '');
         return { stdout: printed.stdout, stderr: same(stderr), ended: end.exec(printed.stderr)[1], calls };
       } finally {
@@ -299,6 +300,13 @@ for (const app of (given ?? 'new,old').split(',')) {
       ];
       const only = [['/answer', 'answer', 'response', 418, undefined], ['/answer', 'answer', 'response', 418, 'sent']];
       assert.deepEqual(mocked.map(String).sort(), [...names.flatMap(() => wanted), ...only].map(String).sort());
+    });
+
+    it('is told of clients whose calls are not in the list', { skip: app !== 'old' && 'only the older app has them' }, async () => {
+      const wanted = await alone(['unseen']);
+      const { calls, ...found } = await under(['unseen'], { look: async (nb) => assert.deepEqual((await nb.unseen()).sort(), ['awc', 'the curl crate', 'ureq 2']) });
+      assert.deepEqual([found, calls], [wanted, []]);
+      assert.deepEqual(wanted, { stdout: ['ureq', 'ureq', 'curl', 'multi', 'awc'].map((name) => `${name} {"route":"json","ok":true}\n`).join(''), stderr: '', ended: 'exit code 0' });
     });
 
     describe('in less common ways', { skip: app !== 'new' && 'only the newer app does this' }, () => {
@@ -683,11 +691,11 @@ describe('the wrapper for rustc', () => {
   });
 
   it('leaves a crate alone that is not as expected', () => {
-    assert.match(patchCrate('hyper', '2.0.0', () => ''), /no patch/);
-    for (const [name, version] of [['hyper', '1.0.0'], ['tokio', '1.0.0'], ['reqwest', '0.12.0']]) {
+    for (const [name, version] of [['hyper', '2.0.0'], ['curl', '0.4.36']]) assert.match(patchCrate(name, version, () => ''), /no patch/);
+    for (const [name, version] of [['hyper', '1.0.0'], ['tokio', '1.0.0'], ['reqwest', '0.12.0'], ['ureq', '2.0.0'], ['curl', '0.4.51'], ['awc', '3.0.0']]) {
       assert.match(patchCrate(name, version, () => 'pub fn other() {}'), /has 0 of/);
       assert.match(patchCrate(name, version, () => undefined), /isn't there/);
     }
-    assert.ok(Object.keys(PATCHES).length >= 7);
+    assert.ok(Object.keys(PATCHES).length >= 9);
   });
 });

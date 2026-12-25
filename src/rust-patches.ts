@@ -321,7 +321,36 @@ const UREQ_3: Patch = {
   },
 };
 
-/** The server of Actix Web. Its client, awc, is not covered. */
+/** Their calls netbridge can't see, and all that it tells is that the app makes some. */
+const UREQ_2: Patch = {
+  versions: /^2\./,
+  added: { __netbridge: ['agent'] },
+  files: {
+    'src/lib.rs': [
+      { find: /^#!\[forbid\(unsafe_code\)\]/m, to: '' },
+      { find: /^mod agent;/m, to: '$& mod __netbridge;' },
+    ],
+    'src/unit.rs': [{ find: /^pub\(crate\) fn connect\([^{]*\) -> Result<Response, Error> \{/m, to: `$& ${NB}::unseen("ureq 2");` }],
+  },
+};
+const CURL: Patch = {
+  // The ones before are of the edition of 2015, which the agent isn't.
+  versions: /^0\.4\.(?:3[7-9]|[4-9]\d|\d{3})$/,
+  added: { __netbridge: ['patches/curl'], '__netbridge/agent': ['agent'] },
+  files: {
+    'src/lib.rs': [{ find: /^mod panic;/m, to: '$& mod __netbridge;' }],
+    'src/easy/handler.rs': [{ find: /pub fn perform\(&self\) -> Result<\(\), Error> \{/, to: `$& ${NB}::unseen();` }],
+    'src/multi.rs': [{ find: /pub fn (?:add|add2<H>)\(&self, [^{]*\) -> Result<Easy2?Handle(?:<H>)?, MultiError> \{/, to: `$& ${NB}::unseen();`, times: 2 }],
+  },
+};
+const AWC: Patch = {
+  versions: /^3\./,
+  files: {
+    'src/connect.rs': [{ find: /fn call\(&self, req: ConnectRequest\) -> Self::Future \{/, to: '$& tokio::__netbridge_agent::unseen("awc");' }],
+  },
+};
+
+/** The server of Actix Web. Its client is awc. */
 // The ones before 3.3 don't depend on tokio themselves, which is where the agent is.
 const ACTIX: Patch = {
   versions: /^3\.(?!([0-2])\.)/,
@@ -344,12 +373,14 @@ const ACTIX: Patch = {
 /** By the name of the package. */
 export const PATCHES: Record<string, Patch[]> = {
   'actix-http': [ACTIX],
+  awc: [AWC],
+  curl: [CURL],
   hyper: [HYPER_1, HYPER_0],
   'hyper-util': [HYPER_UTIL],
   tokio: [TOKIO],
   reqwest: [REQWEST],
   tonic: [TONIC],
-  ureq: [UREQ_3],
+  ureq: [UREQ_3, UREQ_2],
 };
 
 /** The files that change, with their new text. None if the crate isn't as expected. */

@@ -37,7 +37,7 @@ An Actix handler that is done can still stream its body. Calls that are made by 
 
 ## How it works
 
-A Rust program loads nothing at startup, so netbridge has to be there when cargo builds it. It gives cargo a `RUSTC_WRAPPER`, which has rustc compile changed copies of up to seven crates: hyper, hyper-util, reqwest, tokio, tonic, ureq and actix-http. The copies are in your target folder. Your project, your `Cargo.lock` and the crates that cargo has downloaded stay as they are. If you have a `RUSTC_WRAPPER` of your own, such as sccache, netbridge has that one start the compiler.
+A Rust program loads nothing at startup, so netbridge has to be there when cargo builds it. It gives cargo a `RUSTC_WRAPPER`, which has rustc compile changed copies of up to nine crates: hyper, hyper-util, reqwest, tokio, tonic, ureq, actix-http, awc and curl. The copies are in your target folder. Your project, your `Cargo.lock` and the crates that cargo has downloaded stay as they are. If you have a `RUSTC_WRAPPER` of your own, such as sccache, netbridge has that one start the compiler.
 
 What `cargo install` builds has no netbridge in it. The same goes for all commands but `build`, `run`, `test`, `bench`, `check`, `clippy`, `doc`, `rustc` and the like, and the aliases for them.
 
@@ -49,7 +49,8 @@ The first run under netbridge compiles all the crates of your app once more, whi
 - A program that you build under netbridge has netbridge in it. It does nothing unless netbridge started it, but run `cargo build` without netbridge before you deploy or copy a program from the target folder.
 - A `rustc-wrapper` in a `.cargo/config.toml` counts if netbridge starts in that project. netbridge doesn't see one in a subfolder that a script goes to.
 - Windows isn't covered yet. Your app runs there without netbridge.
-- Calls with ureq 2, curl and awc, the client of Actix, don't show up.
+- Calls with ureq 2, awc, which is the client of Actix, and the curl crate, which isahc uses too, don't show up. netbridge names such a client above the list once your app makes a call with it.
+- On Linux, calls with the curl crate do show up if your program uses the `libcurl.so` of the system and you start the program itself, as in `npx netbridge ./target/debug/app`. The limits of [C and C++](c.md) apply to them.
 - Calls with ureq stand on their own, not under the request they were made for.
 - gRPC messages show up with the numbers of their fields, as the names aren't in the program.
 - The lines of a call come from the debug info. A build without it, such as `cargo run --release`, has calls without lines.

@@ -21,8 +21,6 @@ final class Script
     /** The file, and its code, until PHP has read it. */
     private static string $file = '';
     private static ?string $code = null;
-    /** More seconds than any file is old. */
-    private const AGE = '2000000000';
     /** What the setting for that was. */
     private static ?string $age = null;
 
@@ -104,7 +102,9 @@ final class Script
         }
         if (\PHP_SAPI !== 'cli' && (string) \ini_get('opcache.file_cache') === '') {
             $age = \ini_get('opcache.file_update_protection');
-            if (\ini_set('opcache.file_update_protection', self::AGE) !== false && \ini_get('opcache.file_update_protection') === self::AGE) {
+            // More seconds than any file is old. On Windows they mustn't go back past 1970, or opcache takes every file for an old one.
+            $more = \PHP_OS_FAMILY === 'Windows' ? (string) (\time() - 60) : '2000000000';
+            if (\ini_set('opcache.file_update_protection', $more) !== false && \ini_get('opcache.file_update_protection') === $more) {
                 self::$age = $age;
                 return true;
             }

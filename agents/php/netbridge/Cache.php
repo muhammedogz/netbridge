@@ -42,7 +42,7 @@ final class Cache
         if (!$stat) {
             return null;
         }
-        // Whoever writes to a file changes its ctime, whatever it does to the mtime.
+        // Whoever writes to a file changes its ctime, whatever it does to the mtime. On Windows it is the time when the file was made.
         $key = "$stat[ino] $stat[ctime] $stat[mtime] $stat[size] $file";
         if (isset(self::$plain[$key])) {
             return [self::$plain[$key], null];

@@ -56,4 +56,5 @@ A few things don't work, or work differently:
 - `--overlay` doesn't add its bubble to the pages of a PHP server.
 - In a stack trace, code that runs inside a call of curl has a few more lines, from files in a folder named `netbridge`. Under php-fpm and on Windows every trace has one more, at its end.
 - While netbridge runs, opcache is off for scripts on the command line.
+- On Windows a change to a file isn't seen if the file keeps its size and the time it was changed. opcache doesn't see such a change either.
 - A delay in a mock rule holds up the other calls of the same `curl_multi_exec()` too.

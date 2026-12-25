@@ -95,7 +95,7 @@
 [data-theme='light'][data-palette='tokyo-night'],
 [data-theme='light'] [data-palette='tokyo-night'] {
   --bg: #e1e2e7; --bg2: #d5d6db; --bg3: #cdd0dc; --border: #a8aecb;
-  --fg: #2b52b0; --fg-dim: #465590; --accent: #0054b6;
+  --fg: #3b4261; --fg-dim: #4f5675; --accent: #0054b6;
   --green: #276510; --yellow: #7c4e00; --red: #b10242; --purple: #762ac9;
   --row-border: #d0d5e3; --selected: #bfd0f0; --code: #005f80; --mark: #7a80aa;
   --green-strong: #1b5900; --red-strong: #9e013a; --yellow-strong: #6e4400; --purple-strong: #6b17bb;

@@ -307,6 +307,7 @@ export function App({ config }: { config: ViewConfig }) {
         waiting={waiting}
         canPause={canPause}
         version={config.version}
+        shared={config.shared}
         actions={{
           onHosts: () => setShowHosts(true),
           onMocks: () => setShowMocks(true),
@@ -407,7 +408,7 @@ export function App({ config }: { config: ViewConfig }) {
       </div>
       {menu}
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
-      {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}
+      {showAgent && <AgentDialog shared={config.shared} onClose={() => setShowAgent(false)} />}
       {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
       {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {showHosts && (

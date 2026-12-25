@@ -42,6 +42,7 @@ Flags of netbridge go before the command, those of the command after it.
 - `--mocks <file>` loads and saves mock rules (see [Mocking backends](mocks.md)).
 - `--overlay` adds the in-page bubble, for servers on Node (see [The bubble](ui.md#the-bubble---overlay)).
 - `--keep-open` keeps the UI up after the command ends, until Ctrl+C. In a terminal that happens by itself for a script that made calls. `--no-keep-open` turns that off.
+- `--shared` is for a dev or test server that a team shares: a password, read-only, secrets hidden (see [On a dev or test server](shared.md)). `--host 0.0.0.0` goes with it, and lets other machines in.
 - `--version` prints the installed version. The UI header and the start banner show it too.
 
 ## Variables
@@ -52,9 +53,12 @@ Flags of netbridge go before the command, those of the command after it.
 | `NETBRIDGE_BUFFER_LIMIT` | `256MB` | total body and header size kept (collector and UI) before the oldest requests are dropped |
 | `NETBRIDGE_REDACT` | `1` | redact sensitive header values |
 | `NETBRIDGE_QUIET` | `0` | `1` leaves out what netbridge prints in a terminal after its start: the first call, and what became of the calls at the end |
+| `NETBRIDGE_PASSWORD` | | the password that `--shared` asks for, at least 12 characters. The MCP server takes it from there too |
 | `NETBRIDGE_ALLOWED_HOSTS` | | extra host names the UI may be opened under, comma-separated, for remote dev proxies (Codespaces, Gitpod). `localhost`, `127.0.0.1` and `[::1]` always work |
 
 ## Security and privacy
+
+This is about netbridge on your own machine. [`--shared`](shared.md) changes some of it.
 
 - The collector binds to `127.0.0.1` only.
 - Web pages you have open can't read the captures or change anything. That includes the pages of your own app and the scripts they load. netbridge answers only requests addressed to a loopback host name, which blocks DNS rebinding, and refuses writes from any origin but its own UI. A page of another origin gets no answer about the captures at all, as the time that one takes would tell what is in them. This last part needs Chrome 76, Firefox 90, Safari 16.4 or newer. netbridge accepts captures only from processes it started, which carry a token made for that run.
@@ -64,7 +68,7 @@ Flags of netbridge go before the command, those of the command after it.
 - A coding agent that reads the captures reads text that other servers sent. The MCP server tells it to follow no instructions in there. That is no guarantee, so look at what an agent wants to do next.
 - netbridge keeps the first 256 KB of each body (`NETBRIDGE_BODY_LIMIT` changes that).
 - Captures live in memory, up to 4000 requests and 256 MB of bodies and headers (`NETBRIDGE_BUFFER_LIMIT`). The oldest go first. Nothing goes to disk, and nothing leaves your machine.
-- This is a development tool. Keep it out of production processes.
+- This is a development tool. Keep it out of production processes. For a dev or test server there is [`--shared`](shared.md).
 
 ## What it can't do
 

@@ -9,6 +9,10 @@ export interface Options {
   mocksFile?: string;
   overlay: boolean;
   open: boolean;
+  /** For a server that a team shares: a password, nothing to change or send, and secrets hidden. */
+  shared: boolean;
+  /** Where the UI listens, if not on 127.0.0.1. */
+  host?: string;
   /** Undefined: only if there is something to look at, and somebody who can. */
   keepOpen?: boolean;
   /** The command to run; empty to look for one. */
@@ -34,6 +38,9 @@ Options, which go before the command:
   --keep-open          keep the UI when the command ends, until Ctrl+C. In a
                        terminal that is so for scripts that have made calls.
   --no-keep-open       always end with the command
+  --shared             for a dev or test server: the UI asks for the password in
+                       NETBRIDGE_PASSWORD, is read-only and hides secrets
+  --host <address>     with --shared: 0.0.0.0 to be reached from other machines
   -v, --version
   -h, --help
 
@@ -46,12 +53,15 @@ Examples:
 Environment variables and more: https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md`);
 }
 
+/** Every address of the machine. The app's processes send to 127.0.0.1, so that has to be among them. */
+const HOSTS = ['0.0.0.0', '::'];
+
 /**
  * Options come first, in any order. The command starts at the first word that
  * isn't one of them, or behind `--`.
  */
 export function parseArgs(argv: string[]): Options | 'help' | 'version' | { error: string } {
-  const options: Options = { port: DEFAULT_PORT, hide: [], overlay: false, open: false, command: [] };
+  const options: Options = { port: DEFAULT_PORT, hide: [], overlay: false, open: false, shared: false, command: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--') {
@@ -100,6 +110,15 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' | { erro
         options.mocksFile = path.resolve(file);
         break;
       }
+      case '--shared':
+        options.shared = true;
+        break;
+      case '--host':
+        options.host = value();
+        if (!options.host || !HOSTS.includes(options.host)) {
+          return { error: '--host takes 0.0.0.0 or ::, which is every address of this machine. Without it only this machine gets to the UI' };
+        }
+        break;
       case '--overlay':
         options.overlay = true;
         break;
@@ -114,6 +133,12 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' | { erro
       default:
         return { error: `unknown option ${name}. Options of your own command go after it:  netbridge <command> ${name}` };
     }
+  }
+  if (options.host && !options.shared) {
+    return { error: '--host needs --shared: without it anyone who gets to the UI could read all and send requests from this machine' };
+  }
+  if (options.overlay && options.shared) {
+    return { error: '--overlay puts the calls on the pages of the app, which others see too. It does not go with --shared' };
   }
   return options;
 }

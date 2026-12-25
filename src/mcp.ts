@@ -11,6 +11,7 @@ import { hasOnlyNumbers, isGrpcCode } from './grpc';
 import { prettyJson } from './json';
 import {
   DEFAULT_PORT,
+  PASSWORD_WANTED,
   PORT_RANGE,
   cacheText,
   callSteps,
@@ -56,9 +57,25 @@ interface Running {
   health: Health;
 }
 
+/** Collectors that were started with --shared, by where they are. They get the password, and no other port does. */
+const shared = new Set<string>();
+
+function withPassword(base: string, init: RequestInit = {}): RequestInit {
+  const password = process.env.NETBRIDGE_PASSWORD;
+  if (!password || !shared.has(base)) return init;
+  return { ...init, headers: { ...init.headers, authorization: `Basic ${Buffer.from(`netbridge:${password}`).toString('base64')}` } };
+}
+
 async function probe(port: number): Promise<Running | null> {
+  const base = `http://127.0.0.1:${port}`;
+  const ask = () => fetch(`${base}/api/health`, withPassword(base, { signal: AbortSignal.timeout(HEALTH_MS) }));
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(HEALTH_MS) });
+    let res = await ask();
+    if (res.status === 401 && !shared.has(base) && res.headers.get('www-authenticate') === PASSWORD_WANTED) {
+      await res.body?.cancel();
+      shared.add(base);
+      res = await ask();
+    }
     const health = (await res.json()) as Health;
     return health?.app === 'netbridge' ? { port, health } : null;
   } catch {
@@ -68,6 +85,14 @@ async function probe(port: number): Promise<Running | null> {
 
 async function running(): Promise<Running[]> {
   return (await Promise.all(PORTS.map(probe))).filter((c): c is Running => c !== null);
+}
+
+/** What to say when none was found that lets us in. */
+function lockedOut(port?: number): string {
+  const locked = [...shared].filter((base) => port === undefined || base.endsWith(`:${port}`));
+  if (locked.length === 0) return '';
+  const why = process.env.NETBRIDGE_PASSWORD ? "doesn't take the password in NETBRIDGE_PASSWORD" : 'is shared: put its password into NETBRIDGE_PASSWORD, in the environment of this MCP server';
+  return `the netbridge at ${locked.join(', ')} ${why}`;
 }
 
 /** A collector in words an agent can tell it by: `4500 (next dev, in /home/me/shop)`. */
@@ -113,6 +138,8 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
     const port = Number(pinned);
     const it = await probe(port);
     if (it) return { base: at(port), note: '', unseen: unseenBy(it), cwd: it.health.cwd };
+    const locked = lockedOut(port);
+    if (locked) throw new ToolError(locked);
     const others = await running();
     const from = args.port ? '' : ' (from NETBRIDGE_PORT)';
     const hint = others.length ? `. Running: ${others.map(named).join('; ')}. Pass "port" to use one of them` : '';
@@ -122,7 +149,8 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
   const [best, next] = found;
   if (!best) {
     throw new ToolError(
-      `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first: \`npx netbridge <its usual dev command>\`.`
+      lockedOut() ||
+        `no running netbridge collector found on ports ${PORTS_TEXT}. Start the app through netbridge first: \`npx netbridge <its usual dev command>\`.`
     );
   }
   if (writes && distance(best) === 3) {
@@ -140,7 +168,7 @@ async function collector(args: Args, writes = false): Promise<{ base: string; no
 }
 
 async function api<T>(base: string, path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(base + path, init);
+  const res = await fetch(base + path, withPassword(base, init));
   const text = await res.text();
   let body: unknown = text;
   try {

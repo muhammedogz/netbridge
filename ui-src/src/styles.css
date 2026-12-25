@@ -140,6 +140,7 @@ header button[aria-expanded='true'] { background: var(--bg3); }
 .filter-box svg { width: 14px; height: 14px; }
 #filter:focus { border-color: var(--accent); }
 #filter::placeholder, .dur input::placeholder { color: var(--fg-dim); opacity: 1; }
+header .shared { color: var(--fg-dim); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; margin-right: 6px; white-space: nowrap; }
 #count { color: var(--fg-dim); white-space: nowrap; padding: 0 6px; }
 #count:empty { display: none; }
 header .failed { color: var(--red); border-color: var(--border); }

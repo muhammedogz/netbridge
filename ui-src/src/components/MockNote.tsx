@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { MockRule } from '../../../src/protocol';
 import { mockText } from '../lib';
 import { sentence } from '../paneText';
+import { canMock } from '../rowMenu';
 import type { CapturedRequest } from '../types';
 
 /** What a mock rule did to a call, with a way to the rule. */
@@ -24,9 +25,11 @@ export function MockNote({ r, onRule }: { r: CapturedRequest; onRule: (rule: Moc
       {error ? (
         <span role="status">{error}</span>
       ) : (
-        <button type="button" className="quiet link" onClick={show}>
-          Show the rule
-        </button>
+        canMock(r) && (
+          <button type="button" className="quiet link" onClick={show}>
+            Show the rule
+          </button>
+        )
       )}
     </p>
   );

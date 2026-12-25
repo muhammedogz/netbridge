@@ -21,11 +21,18 @@
  * Remote dev setups that proxy the UI under another name (Codespaces,
  * Gitpod) list that name in NETBRIDGE_ALLOWED_HOSTS; it is then accepted as
  * a Host and as an Origin.
+ *
+ * With --shared the password takes the place of the Host check, since the UI
+ * may be opened under any name. A page that rebinds its own name doesn't have
+ * it: browsers keep a password for the origin it was typed in for.
  */
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import type * as http from 'http';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Host names served besides loopback. */
+export type Hosts = ReadonlySet<string> | 'any';
 
 function hostnameOf(value: string): string | null {
   try {
@@ -36,20 +43,20 @@ function hostnameOf(value: string): string | null {
 }
 
 /** Host header names a loopback address (any port) or an allowed host. */
-export function isAllowedHost(host: string | undefined, allowed: ReadonlySet<string> = new Set()): boolean {
+export function isAllowedHost(host: string | undefined, allowed: Hosts = new Set()): boolean {
   const name = host ? hostnameOf(host) : null;
-  return name !== null && (LOOPBACK.has(name) || allowed.has(name));
+  return name !== null && (allowed === 'any' || LOOPBACK.has(name) || allowed.has(name));
 }
 
 /**
  * Origin is the collector's own (a loopback name on the collector's port),
  * or an allowed host.
  */
-export function isOwnOrigin(origin: string, port: number, allowed: ReadonlySet<string> = new Set()): boolean {
+export function isOwnOrigin(origin: string, port: number, allowed: Hosts = new Set()): boolean {
   try {
     const u = new URL(origin);
     const name = u.hostname.toLowerCase();
-    if (allowed.has(name)) return true;
+    if (allowed === 'any' || allowed.has(name)) return true;
     return u.protocol === 'http:' && LOOPBACK.has(name) && Number(u.port) === port;
   } catch {
     return false; // a malformed Origin is never ours
@@ -74,6 +81,17 @@ export function tokenMatches(given: string | string[] | undefined, expected: str
   const a = Buffer.from(given);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Whether a request has the password, as HTTP Basic has it. Any user name will do. */
+export function hasPassword(authorization: string | undefined, password: string): boolean {
+  const given = /^basic +([\w+/=-]+) *$/i.exec(authorization ?? '')?.[1];
+  if (!given) return false;
+  const text = Buffer.from(given, 'base64').toString('utf8');
+  const colon = text.indexOf(':');
+  // Hashed, so that the time it takes doesn't tell the length.
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return colon >= 0 && timingSafeEqual(digest(text.slice(colon + 1)), digest(password));
 }
 
 const MOCKS = '/__mock/';
@@ -126,7 +144,7 @@ export function refusal(
   pathname: string,
   port: number,
   token: string,
-  allowed: ReadonlySet<string> = new Set()
+  allowed: Hosts = new Set()
 ): { status: number; error: string } | null {
   if (!isAllowedHost(req.headers.host, allowed)) {
     return { status: 403, error: 'host not allowed (see NETBRIDGE_ALLOWED_HOSTS)' };

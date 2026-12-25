@@ -149,7 +149,8 @@ async function alone({ command, cwd, env }, port, work) {
 export async function check(t, origin, { command, cwd, url: route, file, env = {}, reloads = true, isLate = false }) {
   const port = await freePort();
   const run = { command: command.map((part) => part.replace('PORT', port)), cwd, env: { ...NO_AGENT, ...env, ORIGIN: origin.url, PORT: String(port) } };
-  const url = `http://127.0.0.1:${port}${route}`;
+  // Some listen at ::1 only, if that is what localhost is, and others at 127.0.0.1 only.
+  const url = `http://localhost:${port}${route}`;
   const source = path.join(cwd, file);
   const expected = await alone(run, port, (of) => firstAnswer(url, of));
   assert.equal(expected.app, 'shop', expected.body);

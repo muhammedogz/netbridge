@@ -11,7 +11,7 @@ const { countedIn, exportLabel, exported, failedIn, failedRows, listedIn, matchi
 const nav = loadUi('nav.ts');
 const { codeParts, madeFor, nameTitle, rowName, statusText, tagsOf } = loadUi('rowText.ts');
 const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, sourceChoices, termText, withTerm, withoutTerm } = loadUi('filter.ts');
-const { menuPoint, rowsAbove, shiftInside, shownTop, wholeRows, HEAD_HEIGHT } = loadUi('scroll.ts');
+const { drawnRange, menuPoint, rowsAbove, shiftInside, shownTop, wholeRows, HEAD_HEIGHT } = loadUi('scroll.ts');
 const { hiddenText, rowItems } = loadUi('rowMenu.ts');
 const { buildTree, toRows } = loadUi('tree.ts');
 
@@ -478,6 +478,14 @@ describe('a row that is selected', () => {
   it('comes with rows around it from further away', () => {
     assert.equal(shownTop(100, 0, height, row), 2800 - height / 3);
     assert.equal(shownTop(1, 2800, height, row), 0);
+  });
+
+  it('is drawn with some more on each side, and never past the end of a list that got shorter', () => {
+    assert.deepEqual(drawnRange(1000, 0, 280, 28, 20), { start: 0, end: 30 });
+    assert.deepEqual(drawnRange(1000, 2800, 280, 28, 20), { start: 80, end: 130 });
+    assert.deepEqual(drawnRange(15, 31209, 280, 28, 20), { start: 0, end: 15 });
+    assert.deepEqual(drawnRange(100, 31209, 280, 28, 20), { start: 70, end: 100 });
+    assert.deepEqual(drawnRange(0, 31209, 280, 28, 20), { start: 0, end: 0 });
   });
 
   it('counts as in view when all of it is', () => {

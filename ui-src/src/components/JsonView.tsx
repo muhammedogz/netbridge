@@ -1,5 +1,6 @@
 import { type CSSProperties, useMemo, useRef, useState } from 'react';
 import { foldable, foldedBelow, jsonLines, lineTokens, visibleLines } from '../jsonView';
+import { drawnRange } from '../scroll';
 
 /** Height of a line in px: `.jsonview .jl` in styles.css. */
 const LINE = 18;
@@ -46,8 +47,7 @@ export function JsonView({ pretty, truncated }: { pretty: string; truncated?: bo
   const [view, setView] = useState({ top: 0, height: 420 });
 
   const all = shown.length <= ALL_DRAWN;
-  const first = all ? 0 : Math.max(0, Math.floor(view.top / LINE) - OVERSCAN);
-  const last = all ? shown.length : Math.min(shown.length, Math.ceil((view.top + view.height) / LINE) + OVERSCAN);
+  const { start: first, end: last } = all ? { start: 0, end: shown.length } : drawnRange(shown.length, view.top, view.height, LINE, OVERSCAN);
   const nested = useMemo(() => model.lines.length >= TOOLS_FROM && foldedBelow(model, 1).size > 0, [model]);
 
   const toggle = (i: number) =>

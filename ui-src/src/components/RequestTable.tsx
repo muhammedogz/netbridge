@@ -4,7 +4,7 @@ import { isFailed } from '../filter';
 import { isInbound, sameCalls, unseen } from '../list';
 import { counted } from '../names';
 import type { Tab } from '../nav';
-import { type InView, keptTop, rowsAbove, shownTop, wholeRows } from '../scroll';
+import { drawnRange, type InView, keptTop, rowsAbove, shownTop, wholeRows } from '../scroll';
 import { useSettings } from '../settings';
 import { type Row, type Tree, madeAt } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -262,8 +262,7 @@ export function RequestTable({
     }
   };
 
-  const start = Math.max(0, Math.floor(port.top / rowHeight) - OVERSCAN);
-  const end = Math.min(rows.length, Math.ceil((port.top + port.height) / rowHeight) + OVERSCAN);
+  const { start, end } = drawnRange(rows.length, port.top, port.height, rowHeight, OVERSCAN);
   const drawn = rows.slice(start, end);
   const callsOf = (r: CapturedRequest) => tree.children.get(r.id) ?? NO_CALLS;
   const parentOf = (r: CapturedRequest) => (r.parentId ? byId.get(r.parentId) : undefined);

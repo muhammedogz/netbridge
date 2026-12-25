@@ -56,6 +56,20 @@ export function shownTop(index: number, top: number, height: number, rowHeight: 
   return Math.max(0, highest - height / 3);
 }
 
+/**
+ * Which of `count` lines to draw, `over` more than fit on each side. `top` can
+ * lie past the end: a filter just took lines away and the browser hasn't
+ * scrolled back yet. Those at the end are drawn then. A gap as high as the old
+ * list would hold the page there, and bring it back only step by step.
+ */
+export function drawnRange(count: number, top: number, height: number, lineHeight: number, over: number): { start: number; end: number } {
+  const from = Math.max(0, Math.min(top, count * lineHeight - height));
+  return {
+    start: Math.max(0, Math.floor(from / lineHeight) - over),
+    end: Math.min(count, Math.ceil((from + height) / lineHeight) + over),
+  };
+}
+
 /** What of a DOMRect is needed here. */
 export interface Box {
   left: number;

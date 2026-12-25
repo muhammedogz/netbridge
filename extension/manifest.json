@@ -3,6 +3,7 @@
   "name": "netbridge DevTools",
   "version": "0.2.0",
   "description": "The network tab your server never had, as a panel in DevTools. Start your app with `npx netbridge <your dev command>`.",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "devtools_page": "devtools.html",
   "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"]
 }

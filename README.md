@@ -1,4 +1,9 @@
-# netbridge
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-light.svg" alt="netbridge" height="56">
+  </picture>
+</h1>
 
 [![CI](https://github.com/muhammedogz/netbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammedogz/netbridge/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/netbridge)](https://www.npmjs.com/package/netbridge)

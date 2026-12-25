@@ -22,7 +22,7 @@ npx netbridge
 ```
   running: npm run dev  (from package.json)
 
-  netbridge v0.10.0  UI  →  http://localhost:4499
+  netbridge v0.11.0  UI  →  http://localhost:4499
 ```
 
 It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev` or `npx netbridge python manage.py runserver`.

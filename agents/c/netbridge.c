@@ -481,7 +481,7 @@ static int link_fd = -1;
 static dev_t link_device;
 static ino_t link_file;
 /* Whether the first list of rules has come. Only the collector sends one, and nobody else is told anything. */
-static bool known, told_user;
+static bool known;
 static double wait_until, retry = RETRY, retry_at;
 static struct text unsent, received;
 static size_t sent_already;
@@ -634,14 +634,6 @@ static bool meet(double ms) {
     if (left <= 0 || !wait_for(link_fd, POLLIN, left)) return false;
   }
   known = true;
-  const char *quiet = getenv("NETBRIDGE_QUIET");
-  if (!told_user && !is_curl_program && !(quiet && !strcmp(quiet, "1")) && isatty(2)) {
-    char line[128];
-    int size = snprintf(line, sizeof line, "[netbridge] capturing HTTP in pid %d \xe2\x86\x92 http://localhost:%d\n", (int)getpid(), port);
-    ssize_t done = write(2, line, (size_t)size);
-    (void)done;
-  }
-  told_user = true;
   return true;
 }
 

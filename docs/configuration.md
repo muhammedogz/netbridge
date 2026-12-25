@@ -3,10 +3,10 @@
 ## What it runs
 
 ```bash
-netbridge                    # the dev command of the project in this folder
-netbridge dev                # a script of package.json
-netbridge next dev -p 3001   # any command
-netbridge "npm run api & npm run web"   # a line for the shell, in quotes
+npx netbridge                    # the dev command of the project in this folder
+npx netbridge dev                # a script of package.json
+npx netbridge next dev -p 3001   # any command
+npx netbridge "npm run api & npm run web"   # a line for the shell, in quotes
 ```
 
 Without a command netbridge looks for one in this folder, in three steps. The first that finds something decides.
@@ -73,4 +73,5 @@ Flags of netbridge go before the command, those of the command after it.
 - Calls through undici's own API (`undici.request()`, `Client`, `Pool`) get response bodies with undici 7 or later. Older versions report headers, status and timing only. Mock rules don't apply to them.
 - [gRPC](grpc.md) calls can't be mocked or sent again, and calls through Node's `http2` module can't be mocked. Of a WebSocket you see the handshake at most, not the messages.
 - A child process or worker thread that your code starts with an `env` of its own is captured only if that `env` includes what's in `process.env`.
-- netbridge can't see processes that run on something other than Node, Bun, Deno, Python, Ruby, .NET or Java, such as a Go server. On Linux there is also `curl` in [shell scripts](shell.md), and [C and C++](c.md) programs with libcurl. [Bun and Deno](bun-and-deno.md), [Python](python.md), [Ruby](ruby.md), [.NET](dotnet.md) and [Java](java.md) have a few limits of their own.
+- netbridge can't see programs in other languages, such as Elixir or Swift. [Go](go.md) and [Rust](rust.md) programs have to be built under netbridge, on Linux or macOS. `curl` in [shell scripts](shell.md) and [C and C++](c.md) programs with libcurl work on Linux only.
+- Each language has a few limits of its own. Its page lists them.

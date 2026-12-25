@@ -402,24 +402,12 @@ impl Link {
             state.rules = Arc::new(rules);
             if state.phase == Phase::Waiting {
                 state.phase = Phase::Known;
-                drop(state);
-                self.announce();
-                state = self.lock();
             }
             self.wake(state);
         }
         let stream = lines.into_inner();
         if stream.local_addr().ok() != ours {
             std::mem::forget(stream); // see write_all()
-        }
-    }
-
-    fn announce(&self) {
-        use std::io::IsTerminal;
-        // For a person at a terminal only: a program that runs this one may read what it prints.
-        let mut stderr = std::io::stderr();
-        if std::env::var("NETBRIDGE_QUIET").map_or(true, |quiet| quiet != "1") && stderr.is_terminal() {
-            let _ = writeln!(stderr, "[netbridge] capturing HTTP in pid {} \u{2192} http://localhost:{}", self.pid, self.config.port);
         }
     }
 }

@@ -2,6 +2,7 @@ package netbridge;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.lang.management.ManagementFactory;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -12,9 +13,20 @@ final class Call {
     private static final int LIMIT = limit();
     /** Milliseconds between two messages that have nothing but that number. */
     private static final int COUNT_EVERY = 100;
-    static final long PID = Terminal.pid();
+    static final long PID = pid();
     private static final String PREFIX = PID + "-" + UUID.randomUUID().toString().substring(0, 8) + "-";
     private static final AtomicLong COUNT = new AtomicLong();
+
+    private static long pid() {
+        try {
+            // Since Java 9. The other way loads a lot of classes.
+            Object handle = Class.forName("java.lang.ProcessHandle").getMethod("current").invoke(null);
+            return (Long) Class.forName("java.lang.ProcessHandle").getMethod("pid").invoke(handle);
+        } catch (Exception error) {
+            String name = ManagementFactory.getRuntimeMXBean().getName();
+            return Long.parseLong(name.substring(0, name.indexOf('@')));
+        }
+    }
 
     private static int limit() {
         try {

@@ -382,7 +382,6 @@ class Link
       return false unless wait_for(:read, give_up_at && [0, give_up_at - AGENT.now].max)
     end
     @known = true
-    AGENT.quiet { announce }
     true
   end
 
@@ -466,11 +465,5 @@ class Link
     @retry = [2 * @retry, MAX_RETRY].min
     @known = false
     discard
-  end
-
-  def announce
-    # For a person at a terminal only: a program that runs this one may read what it prints.
-    return if ENV['NETBRIDGE_QUIET'] == '1' || !AGENT.state[:main] || !STDERR.tty?
-    STDERR.syswrite("[netbridge] capturing HTTP in pid #{@pid} #{WINDOWS ? '->' : "\u2192"} http://localhost:#{PORT}\n")
   end
 end

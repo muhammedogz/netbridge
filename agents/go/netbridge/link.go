@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"strconv"
 	"sync"
@@ -76,8 +75,6 @@ type connection struct {
 }
 
 var link = &connection{lock: make(chan struct{}, 1), retry: firstRetry}
-
-var announced bool
 
 // errNotYet is what a read or write gets that would have to wait.
 var errNotYet = errors.New("netbridge: not yet")
@@ -347,7 +344,6 @@ func (l *connection) meet(patience time.Duration) error {
 		}
 	}
 	l.known.Store(true)
-	announce()
 	return nil
 }
 
@@ -520,17 +516,4 @@ func (l *connection) close() {
 			return
 		}
 	}
-}
-
-// announce is for a person at a terminal only: a program that runs this one may read what it prints.
-func announce() {
-	if announced || os.Getenv("NETBRIDGE_QUIET") == "1" {
-		return
-	}
-	// Close enough: a pipe or a file is not a device.
-	if info, err := os.Stderr.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return
-	}
-	announced = true
-	fmt.Fprintf(os.Stderr, "[netbridge] capturing HTTP in pid %d \u2192 http://localhost:%d\n", os.Getpid(), port)
 }

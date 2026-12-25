@@ -259,7 +259,6 @@ class _Link(object):
         finally:
             self.socket.settimeout(0)
         self.is_known = True
-        _announce()
 
     def read(self):
         """Take in what the collector sent. True if it was the list of rules."""
@@ -325,14 +324,6 @@ def _start_over():
     _link.__init__()
     if inherited:
         inherited.close()
-
-
-@quiet
-def _announce():
-    # For a person at a terminal only: a program that runs this one may read what it prints.
-    if os.environ.get('NETBRIDGE_QUIET') != '1' and os.isatty(2):
-        arrow = '->' if os.name == 'nt' else '\u2192'
-        os.write(2, ('[netbridge] capturing HTTP in pid %d %s http://localhost:%d\n' % (os.getpid(), arrow, PORT)).encode('utf-8'))
 
 
 def send_files(file):

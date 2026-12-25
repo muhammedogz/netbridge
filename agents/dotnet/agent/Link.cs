@@ -287,7 +287,6 @@ internal static class Link
             if (!WaitFor(SelectMode.SelectRead, patience < 0 ? patience : (int)Math.Max(0, until - Now))) return false;
             if (!Read()) continue;
             isKnown = true;
-            Quiet.Run(Announce);
         }
         return true;
     }
@@ -424,15 +423,6 @@ internal static class Link
     public static void Ended()
     {
         if (isEnding && !isOver) Close(isLast: false);
-    }
-
-    private static void Announce()
-    {
-        // For a person at a terminal only: a program that runs this one may read what it prints.
-        if (Environment.GetEnvironmentVariable("NETBRIDGE_QUIET") == "1" || Console.IsErrorRedirected) return;
-        var arrow = OperatingSystem.IsWindows() ? "->" : "\u2192";
-        using var stderr = Console.OpenStandardError();
-        stderr.Write(Encoding.UTF8.GetBytes($"[netbridge] capturing HTTP in pid {Environment.ProcessId} {arrow} http://localhost:{Port}\n"));
     }
 
     /// <summary>Tell the collector what the types in .proto files look like, unless it knows. Each has its name and what is in it.</summary>

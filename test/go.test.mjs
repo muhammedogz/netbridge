@@ -304,7 +304,7 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
 
   describe('with a collector', () => {
     const program = async () => (await both('ends', './ends')).ours;
-    const at = (port) => ({ more: { NETBRIDGE_PORT: String(port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' } });
+    const at = (port) => ({ more: { NETBRIDGE_PORT: String(port), NETBRIDGE_TOKEN: 'x' } });
 
     it('that is not there', async () => {
       const { stdout, stderr, ended } = await run(await program(), ['quick'], at(1));
@@ -732,7 +732,7 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
     const wrong = [];
     const work = async () => {
       for (let name; (name = left.pop()); ) {
-        const seen = await run(file, cases, { more: { STRIKE: name, NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' } });
+        const seen = await run(file, cases, { more: { STRIKE: name, NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' } });
         if (JSON.stringify(seen) !== JSON.stringify(plain)) wrong.push({ name, ...seen });
       }
     };

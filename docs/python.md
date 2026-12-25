@@ -1,9 +1,9 @@
 # Python
 
 ```bash
-netbridge python manage.py runserver
-netbridge uvicorn main:app --reload
-netbridge python import.py
+npx netbridge python manage.py runserver
+npx netbridge uvicorn main:app --reload
+npx netbridge python import.py
 ```
 
 This works from Python 3.8 on, and you don't install or import anything in your Python project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
@@ -33,9 +33,9 @@ Put `netbridge` in front of the command that starts your app for development. Ea
 
 | Framework | Command |
 |---|---|
-| Django 6.1, sync and async views | `netbridge python manage.py runserver` |
-| FastAPI 0.168 | `netbridge fastapi dev` |
-| FastAPI under uvicorn | `netbridge uvicorn main:app --reload` |
-| Flask 3.1 | `netbridge flask run --debug` |
+| Django 6.1, sync and async views | `npx netbridge python manage.py runserver` |
+| FastAPI 0.168 | `npx netbridge fastapi dev` |
+| FastAPI under uvicorn | `npx netbridge uvicorn main:app --reload` |
+| Flask 3.1 | `npx netbridge flask run --debug` |
 
-None of them needs a setting. With uv, start its command: `netbridge uv run python manage.py runserver`.
+None of them needs a setting. With uv, start its command: `npx netbridge uv run python manage.py runserver`.

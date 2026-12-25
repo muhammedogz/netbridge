@@ -1,9 +1,9 @@
 # Ruby
 
 ```bash
-netbridge bin/rails server
-netbridge bin/dev                    # or foreman start, for all that the Procfile runs
-netbridge --keep-open ruby import.rb
+npx netbridge bin/rails server
+npx netbridge bin/dev                    # or foreman start, for all that the Procfile runs
+npx netbridge --keep-open ruby import.rb
 ```
 
 This works from Ruby 2.7 on, and you don't add a gem to your app. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
@@ -29,9 +29,9 @@ Put `netbridge` in front of the command that starts your app for development. Ea
 
 | Framework | Command |
 |---|---|
-| Rails 8.1 | `netbridge bin/rails server` |
-| Sinatra 4.2 | `netbridge ruby app.rb` |
-| Sinatra 4.2, Grape and other Rack apps | `netbridge rackup` |
-| Sinatra 4.2 with a restart after each change | `netbridge rerun --background 'ruby app.rb'` |
+| Rails 8.1 | `npx netbridge bin/rails server` |
+| Sinatra 4.2 | `npx netbridge ruby app.rb` |
+| Sinatra 4.2, Grape and other Rack apps | `npx netbridge rackup` |
+| Sinatra 4.2 with a restart after each change | `npx netbridge rerun --background 'ruby app.rb'` |
 
 Rails loads changed code itself, and the calls of the new code show up with their new lines. On Ruby 4.0 rerun 0.14 crashes in a terminal without `--background`, with or without netbridge.

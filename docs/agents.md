@@ -1,13 +1,19 @@
 # Agents for other languages
 
-netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. There is one for [Python](../agents/python), one for [Ruby](../agents/ruby), one for [.NET](../agents/dotnet), one for [Java](../agents/java) and one for [libcurl](../agents/c).
+netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. They are in [agents](../agents): [Python](../agents/python), [Ruby](../agents/ruby), [.NET](../agents/dotnet), [Java](../agents/java), [PHP](../agents/php), [Go](../agents/go), [Rust](../agents/rust), [Dart](../agents/dart) and [libcurl](../agents/c).
 
 This page is for people who change an agent or write a new one. It says what an agent has to do and what it sends.
 
 ## What an agent does
 
-1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, for Ruby `RUBYOPT`, with an option that loads a file, for .NET `DOTNET_STARTUP_HOOKS`, with the path of a DLL, and for Java `JAVA_TOOL_OPTIONS`, with a `-javaagent` option. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own. The agent for libcurl is loaded with `LD_PRELOAD`, which can stop programs that have nothing to do with it. So [src/curl.ts](../src/curl.ts) gives that to one process only, to `curl` or to the program that netbridge starts. It compiles the agent on the user's machine.
-2. It wraps the HTTP clients of the language. If the language itself reports what they do, as .NET does through a `DiagnosticListener`, it listens to that instead.
+1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, for Ruby `RUBYOPT`, with an option that loads a file, for .NET `DOTNET_STARTUP_HOOKS`, with the path of a DLL, for Java `JAVA_TOOL_OPTIONS`, with a `-javaagent` option, and for PHP `PHP_INI_SCAN_DIR`, with a folder whose `.ini` file has an `auto_prepend_file`. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own. The agent for libcurl is loaded with `LD_PRELOAD`, which can stop programs that have nothing to do with it. So [src/curl.ts](../src/curl.ts) gives that to one process only, to `curl` or to the program that netbridge starts. It compiles the agent on the user's machine.
+
+   Some languages have no such variable:
+
+   - A Go program has the agent built in. [src/go.ts](../src/go.ts) puts a `go` in front of the `PATH` that adds `-overlay` to a build, so Go compiles changed copies of a few of its own files.
+   - The same goes for Rust. [src/rust.ts](../src/rust.ts) sets `RUSTC_WRAPPER`, and [src/rust-patches.ts](../src/rust-patches.ts) has what changes in the crates.
+   - For Dart netbridge adds options to the command, loads the agent through the VM service, and reads its messages from files, or over the VM service for Flutter. [src/dart.ts](../src/dart.ts) then opens the connection to the collector for the app.
+2. It wraps the HTTP clients of the language. If the language itself reports what they do, as .NET does through a `DiagnosticListener`, it listens to that instead. The agent for PHP rewrites the calls in the source while PHP loads it.
 3. It knows which request the app's server is handling when a call is made.
 4. It applies the mock rules.
 
@@ -17,7 +23,7 @@ An agent reports what it sees, as it happens. The collector does everything else
 
 ## The connection
 
-A process opens one connection to the collector, no later than for its first call, and keeps it until it ends:
+A process opens one connection to the collector, no later than for its first call, and keeps it until it ends. On PHP that is one connection for each web request that makes a call:
 
 ```
 POST /ingest HTTP/1.1
@@ -45,7 +51,6 @@ These variables are set in every process:
 | `NETBRIDGE_PORT` | the collector's port on 127.0.0.1. Without it an agent does nothing |
 | `NETBRIDGE_TOKEN` | the token for the header above |
 | `NETBRIDGE_BODY_LIMIT` | how many bytes of each body to send |
-| `NETBRIDGE_QUIET` | `1`: don't print the `capturing HTTP in pid …` line. Without it, print that line only if stderr is a terminal |
 | `NETBRIDGE_DEBUG` | print errors of the agent, for the people who work on it |
 
 ## Messages
@@ -136,7 +141,7 @@ A request that a gRPC server of the app got is one with `"source":"inbound"` and
 
 - `delayMs`: hold back the answer for this long. On its own it lets the call go out at once. A timeout that the app has set still applies.
 - `fail`: fail with the error of a refused connection, with this text in it.
-- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend. An agent that can't change the headers of a call without the app noticing, like the ones for libcurl and .NET, puts `?token=<token>` at the end of that URL. The headers of the backend may stay then.
+- `response`: send the call to `http://127.0.0.1:<port>/__mock/<id of the rule>` instead, with the `x-netbridge-token` header and without `host`, `origin` and `referer`. The collector answers in place of the backend. An agent that can't change the headers of a call without the app noticing, like the ones for libcurl and .NET, puts `?token=<token>` at the end of that URL. The headers of the backend may stay then. Where the app could get to see that URL, `?key=<key>` keeps the token out of it: the key is the HMAC-SHA256 of the rule's id with the token as its key, in hex. Or the call keeps the path and query of the backend's URL and has the header `x-netbridge-mock: <id of the rule, url-encoded>.<key>`.
 
 What the app sees, such as the url of the response, is still that of the real backend.
 
@@ -146,4 +151,4 @@ An app can read the list of its calls or change the mock rules through [the HTTP
 
 ## Tests
 
-[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs), [test/ruby.test.mjs](../test/ruby.test.mjs), [test/dotnet.test.mjs](../test/dotnet.test.mjs), [test/java.test.mjs](../test/java.test.mjs), [test/shell.test.mjs](../test/shell.test.mjs) and [test/c.test.mjs](../test/c.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.
+[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs), [test/ruby.test.mjs](../test/ruby.test.mjs), [test/dotnet.test.mjs](../test/dotnet.test.mjs), [test/java.test.mjs](../test/java.test.mjs), [test/php.test.mjs](../test/php.test.mjs), [test/go.test.mjs](../test/go.test.mjs), [test/rust.test.mjs](../test/rust.test.mjs), [test/dart.test.mjs](../test/dart.test.mjs), [test/shell.test.mjs](../test/shell.test.mjs) and [test/c.test.mjs](../test/c.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.

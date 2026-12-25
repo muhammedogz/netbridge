@@ -258,16 +258,13 @@ final class Link {
     }
 
     private static void met(Socket own, Rule[] now) {
-        boolean isFirst;
         synchronized (LOCK) {
             if (socket != own) return;
             rules = now;
-            isFirst = !isKnown;
             isKnown = true;
             retry = RETRY;
             LOCK.notifyAll();
         }
-        if (isFirst) Terminal.announce();
     }
 
     private static void disconnect(Socket own) {

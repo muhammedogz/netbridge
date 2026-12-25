@@ -7,7 +7,7 @@ npx netbridge ./deploy.sh
 npx netbridge bash scripts/smoke-test.sh
 npx netbridge make deploy
 npx netbridge npm run release
-netbridge --mocks mocks.json -- ./deploy.sh
+npx netbridge --mocks mocks.json ./deploy.sh
 ```
 
 A script is often over before you look at the list. `--keep-open` keeps it there until Ctrl+C.

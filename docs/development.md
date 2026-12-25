@@ -21,6 +21,17 @@ The agent for .NET needs the .NET SDK, version 10 or later, and the one for Java
 
 `node test/run.mjs java` compiles an app with the JDK in `JAVA_HOME` or on the `PATH`, which has to be version 17 or later, and tests that. It gets the libraries from Maven Central the first time. `NETBRIDGE_TEST_JAVA=path/to/java` runs the app on another Java, from version 8 on.
 
+These work alike. Each one takes the program from the `PATH`, or the one that the variable names, and gets its packages the first time:
+
+| Suite | Needs | Variable |
+|---|---|---|
+| `node --test test/php.test.mjs` | PHP 8.0 or later | `NETBRIDGE_TEST_PHP` |
+| `node --test test/go.test.mjs` | Go 1.22 or later | `NETBRIDGE_TEST_GO` |
+| `node --test test/rust.test.mjs` | Rust 1.79 or later | `NETBRIDGE_TEST_RUST=new` or `old`, for the set of crates |
+| `node --test test/dart.test.mjs` | the Dart SDK | `NETBRIDGE_TEST_DART` |
+
+`NETBRIDGE_TEST_FRAMEWORKS=node node test/run.mjs frameworks` starts an app in each framework of a language. [ci.yml](../.github/workflows/ci.yml) shows what the others need, and how to test React Native.
+
 `node --test test/shell.test.mjs test/c.test.mjs` runs scripts with `curl` and a program in C, on Linux with `cc`.
 
 ## How it works
@@ -32,7 +43,8 @@ netbridge next dev
    └─ spawns your command with NODE_OPTIONS="--require netbridge/preload"
         │  (Deno reads that too, for Bun it's BUN_INSPECT_PRELOAD,
         │  for Python a folder in PYTHONPATH, for Ruby RUBYOPT,
-        │  for .NET DOTNET_STARTUP_HOOKS and for Java JAVA_TOOL_OPTIONS)
+        │  for .NET DOTNET_STARTUP_HOOKS, for Java JAVA_TOOL_OPTIONS,
+        │  for PHP PHP_INI_SCAN_DIR; Go and Rust programs are built with it)
         │
         └─ the preload runs in EVERY Node, Bun and Deno process your tool spawns
            (Next.js workers included; env vars propagate where CLI flags can't)
@@ -49,6 +61,6 @@ netbridge next dev
 
 - The preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
 - If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
-- In Python, Ruby, .NET and Java an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. In Java it adds a few instructions to the classes of the clients and servers as the JVM loads them. [docs/agents.md](agents.md) describes what an agent has to do, for anyone who'd like to add a language.
+- In every other language an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. In Java it adds a few instructions to the classes of the clients and servers as the JVM loads them. In PHP it changes the calls in the source as PHP loads a file. Go and Rust compile changed copies of their HTTP libraries. [docs/agents.md](agents.md) describes what an agent has to do, for anyone who'd like to add a language.
 - netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
 - The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.

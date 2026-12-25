@@ -29,7 +29,7 @@ It finds the dev command of your project and starts it. You can also put it in f
 
 ![A product page and the seven backend calls it made: three steps that waited for each other, one call made twice from two files, one answered from the cache](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/screenshot.png)
 
-Open the URL. Each call is in the list as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. There is no proxy, no certificate and no code to change.
+Open the URL. Each call is in the list as it happens, with its headers, bodies, status and timing, the line of your code that made it, and the page or API request it was made for. There is no proxy, no certificate and no code to change. It works for servers, scripts and tests in most languages, and for mobile apps.
 
 ## Pick your language
 
@@ -42,8 +42,18 @@ Open the URL. Each call is in the list as it happens, with its headers, bodies, 
 | .NET | `npx netbridge dotnet watch` | [.NET](https://github.com/muhammedogz/netbridge/blob/main/docs/dotnet.md) |
 | Java | `npx netbridge ./gradlew bootRun` | [Java](https://github.com/muhammedogz/netbridge/blob/main/docs/java.md) |
 | Kotlin | `npx netbridge ./gradlew run` | [Kotlin](https://github.com/muhammedogz/netbridge/blob/main/docs/kotlin.md) |
+| PHP | `npx netbridge php artisan serve` | [PHP](https://github.com/muhammedogz/netbridge/blob/main/docs/php.md) |
+| Go | `npx netbridge go run .` | [Go](https://github.com/muhammedogz/netbridge/blob/main/docs/go.md), on Linux and macOS |
+| Rust | `npx netbridge cargo run` | [Rust](https://github.com/muhammedogz/netbridge/blob/main/docs/rust.md), on Linux and macOS |
+| Dart | `npx netbridge dart run bin/server.dart` | [Dart](https://github.com/muhammedogz/netbridge/blob/main/docs/dart.md) |
 | Shell scripts | `npx netbridge ./deploy.sh` | [Shell scripts](https://github.com/muhammedogz/netbridge/blob/main/docs/shell.md), on Linux |
 | C, C++ | `npx netbridge ./build/my-server` | [C and C++](https://github.com/muhammedogz/netbridge/blob/main/docs/c.md), on Linux |
+| React Native, Expo | `npx netbridge expo start` | [React Native and Expo](https://github.com/muhammedogz/netbridge/blob/main/docs/react-native.md) |
+| Flutter | `npx netbridge flutter run` | [Flutter](https://github.com/muhammedogz/netbridge/blob/main/docs/flutter.md) |
+
+The pages list the commands for your framework. Tested with Next.js, NestJS, Express, Fastify, Hono, Nuxt, SvelteKit, React Router, TanStack Start, Astro, Django, FastAPI, Flask, Rails, Sinatra, Grape, Laravel, Symfony, Slim, Gin, Echo, chi, Fiber, Axum, Actix Web, Rocket, Spring Boot, Ktor and ASP.NET Core.
+
+With a mobile app you see the calls that the app makes on the phone or in the emulator. Run its backend with netbridge too, and you see what that calls.
 
 It follows every process that the command starts. If one command runs your Next.js app and the Rails API behind it, the calls of both are in one list.
 
@@ -64,11 +74,11 @@ gRPC calls show their messages as JSON and the code they ended with. A JWT shows
 Options go before the command:
 
 ```bash
-netbridge --open next dev                     # open the UI in the browser
-netbridge --port 5000 next dev                # another port for the UI
-netbridge --hide localhost:4318 pnpm dev      # hide noise, such as OpenTelemetry exports
-netbridge --mocks api.mocks.json pnpm dev     # load and save mock rules
-netbridge --overlay next dev                  # a bubble on your pages with their server calls
+npx netbridge --open next dev                     # open the UI in the browser
+npx netbridge --port 5000 next dev                # another port for the UI
+npx netbridge --hide localhost:4318 pnpm dev      # hide noise, such as OpenTelemetry exports
+npx netbridge --mocks api.mocks.json pnpm dev     # load and save mock rules
+npx netbridge --overlay next dev                  # a bubble on your pages with their server calls
 ```
 
 [Configuration](https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md) lists the environment variables.

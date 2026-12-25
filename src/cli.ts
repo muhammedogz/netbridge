@@ -318,16 +318,6 @@ async function main(): Promise<void> {
   // that only runs through a shell, so the argv becomes one quoted command
   // line. Anything else starts directly: signals and arguments stay exact.
   const program = process.platform === 'win32' && !shellCommand ? windowsProgram(toRun[0], env) : toRun[0];
-  const child = shellCommand
-    ? spawn(shellCommand, { stdio: 'inherit', env, shell: true })
-    : program
-      ? spawn(program, toRun.slice(1), { stdio: 'inherit', env })
-      : spawn(toRun.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
-
-  child.on('error', (err) => {
-    fail(`failed to start ${command[0]}: ${err.message}`, 1);
-  });
-
   // Never exit before the child does: handle the signal here and pass it on.
   // Terminals never send SIGTERM, SIGHUP reaches a child that is already gone
   // at worst, and nodemon restarts what it runs with SIGUSR2.
@@ -361,6 +351,17 @@ async function main(): Promise<void> {
     setTimeout(() => {
       if (running) child.kill('SIGINT');
     }, grace);
+  });
+
+  // After the above, or a signal that comes right now ends netbridge alone.
+  const child = shellCommand
+    ? spawn(shellCommand, { stdio: 'inherit', env, shell: true })
+    : program
+      ? spawn(program, toRun.slice(1), { stdio: 'inherit', env })
+      : spawn(toRun.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
+
+  child.on('error', (err) => {
+    fail(`failed to start ${command[0]}: ${err.message}`, 1);
   });
 
   child.on('exit', async (exitCode, signal) => {

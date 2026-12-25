@@ -1,10 +1,10 @@
 # Java
 
 ```bash
-netbridge ./gradlew bootRun
-netbridge mvn spring-boot:run
-netbridge java -jar build/libs/shop.jar
-netbridge --keep-open ./gradlew test
+npx netbridge ./gradlew bootRun
+npx netbridge mvn spring-boot:run
+npx netbridge java -jar build/libs/shop.jar
+npx netbridge --keep-open ./gradlew test
 ```
 
 This works from Java 8 on, for Kotlin as well, and you don't add a dependency to your project. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
@@ -24,10 +24,10 @@ It groups the calls of a server under the request they were made for. Spring Boo
 
 | Framework | Command |
 | --- | --- |
-| Spring Boot with Gradle | `netbridge ./gradlew bootRun` |
-| Spring Boot with Maven | `netbridge mvn spring-boot:run` |
-| Quarkus | `netbridge ./mvnw quarkus:dev` |
-| Micronaut | `netbridge ./mvnw mn:run` |
+| Spring Boot with Gradle | `npx netbridge ./gradlew bootRun` |
+| Spring Boot with Maven | `npx netbridge mvn spring-boot:run` |
+| Quarkus | `npx netbridge ./mvnw quarkus:dev` |
+| Micronaut | `npx netbridge ./mvnw mn:run` |
 
 - Spring Boot: `RestClient`, `RestTemplate`, `@Async` methods and virtual threads work. With devtools the app stays in the list after a restart. `WebClient` isn't captured.
 - Spring Boot with Gradle: it doesn't matter if the daemon of Gradle was there before netbridge.

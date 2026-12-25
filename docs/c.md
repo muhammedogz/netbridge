@@ -5,7 +5,7 @@ netbridge shows the calls that a program makes with libcurl.
 ```bash
 npx netbridge ./build/my-server
 npx netbridge ./import --all
-netbridge --mocks mocks.json -- ./build/my-server
+npx netbridge --mocks mocks.json ./build/my-server
 ```
 
 Start the program itself, not a script or `make run`. netbridge only gets into the program that it starts.

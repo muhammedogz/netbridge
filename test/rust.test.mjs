@@ -357,7 +357,7 @@ for (const app of (given ?? 'new,old').split(',')) {
         const collector = await startSlowCollector({ after: 1 });
         const results = [];
         for (const file of [plain, ours]) {
-          const env = { ...rustEnv(path.join(ROOT, 'dist'), {}), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' };
+          const env = { ...rustEnv(path.join(ROOT, 'dist'), {}), NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
           const child = spawn(file, ['ends', way], { env: { ...process.env, ...envOf(env) }, stdio: ['ignore', 'pipe', 'pipe'] });
           let said = '';
           child.stdout.on('data', (text) => (said += text));
@@ -435,7 +435,7 @@ for (const app of (given ?? 'new,old').split(',')) {
       /** Start an app that makes a call, two more after `goOn()`, and then stays until `end()`. `line()` waits for the next line that it prints. */
       async function start(options, { size = 1, env } = {}) {
         const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
-        const own = { NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x', NETBRIDGE_QUIET: '1' };
+        const own = { NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
         const child = spawn(ours, ['slow', String(size)], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
         const printed = { stdout: '', stderr: '' };
         for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text));

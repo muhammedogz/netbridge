@@ -397,6 +397,142 @@ jobs:
           NETBRIDGE_TEST_CURL: '1'
         run: node --test test/shell.test.mjs test/c.test.mjs
 
+  # Apps on a phone. There is no phone here: a stand-in for one runs the
+  # bundle that the real Metro makes. The versions of Expo and of React Native
+  # go by the same calendar, so one job takes a pair of them.
+  react-native:
+    name: react-native ${{ matrix.react-native }}, expo ${{ matrix.expo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - react-native: '0.76'
+            expo: '52'
+          - react-native: '0.89'
+            expo: '58'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Make the projects
+        run: |
+          node test/fixtures/react-native/project.mjs react-native ${{ matrix.react-native }} "$RUNNER_TEMP/bare"
+          node test/fixtures/react-native/project.mjs expo ${{ matrix.expo }} "$RUNNER_TEMP/expo"
+
+      - name: Test apps on React Native and Expo
+        env:
+          NETBRIDGE_REACT_NATIVE: ${{ runner.temp }}/bare
+          NETBRIDGE_EXPO: ${{ runner.temp }}/expo
+        run: node test/run.mjs react-native
+
+  # Apps on the frameworks that people use, in their newest versions, each
+  # started by its command for development. What they need is installed apart
+  # from the rest.
+  frameworks:
+    name: frameworks on ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [node, python, ruby]
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/test/fixtures/frameworks/ruby/Gemfile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        if: matrix.language == 'python'
+        with:
+          python-version: '3.x'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.language == 'ruby'
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Get the frameworks for Node
+        if: matrix.language == 'node'
+        run: npm install --prefix test/fixtures/frameworks/node --ignore-scripts --no-audit --no-fund --no-package-lock
+
+      - name: Get the frameworks for Python
+        if: matrix.language == 'python'
+        run: python -m pip install -r test/fixtures/frameworks/python/requirements.txt
+
+      - name: Test apps on frameworks
+        env:
+          NETBRIDGE_TEST_FRAMEWORKS: ${{ matrix.language }}
+          NETBRIDGE_TEST_PYTHON: python
+        run: ${{ matrix.language == 'ruby' && 'bundle exec' || '' }} node test/run.mjs frameworks
+
+  # Apps on the frameworks of Java, Kotlin and .NET, started as people do while
+  # they develop. The test has more than it does here, such as Quarkus and
+  # Micronaut: they take too long.
+  frameworks-jvm:
+    name: frameworks on the JVM and .NET
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      # Virtual threads need Java 21. Maven and Gradle are on the machine.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Keep what Maven and Gradle get
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gradle/caches
+          key: frameworks-jvm-${{ hashFiles('test/fixtures/frameworks/java/*/*', 'test/fixtures/frameworks/kotlin/*/*') }}
+
+      - name: Build (cli + ui)
+        run: pnpm build
+
+      - name: Test apps on frameworks
+        env:
+          NETBRIDGE_TEST_FRAMEWORKS: java kotlin dotnet
+          NETBRIDGE_TEST_ONLY: Spring Boot|Ktor on netty with okhttp|a minimal API|a typed client|worker
+          # There can be several of these at a time.
+          GRADLE_OPTS: -Xmx512m
+          MAVEN_OPTS: -Xmx512m
+        run: node test/run.mjs frameworks-jvm
+
   # Apps on PHP: the oldest version that works and the newest, and those between
   # them that need code of their own.
   php:

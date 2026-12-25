@@ -14,6 +14,7 @@ AGENT = self
 HOOKS = {
   '/net/http.rb' => :NetHttp,
   '/puma/server.rb' => :Servers,
+  '/rack/handler/puma.rb' => :Servers,
   '/unicorn/http_server.rb' => :Servers,
   '/pitchfork/http_server.rb' => :Servers,
   '/webrick/httpserver.rb' => :Servers,

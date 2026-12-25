@@ -20,6 +20,22 @@ netbridge captures calls made with:
 
 It groups the calls of a server under the request they were made for. Spring Boot works with Tomcat, Jetty or Undertow, and so do these servers without Spring, the `HttpServer` of the JDK and the servers of grpc-java. netbridge follows a request into thread pools, virtual threads, `CompletableFuture`, `@Async` methods and Kotlin coroutines. The files that Maven and Gradle download for the build aren't in the list.
 
+## With your framework
+
+| Framework | Command |
+| --- | --- |
+| Spring Boot with Gradle | `netbridge ./gradlew bootRun` |
+| Spring Boot with Maven | `netbridge mvn spring-boot:run` |
+| Quarkus | `netbridge ./mvnw quarkus:dev` |
+| Micronaut | `netbridge ./mvnw mn:run` |
+
+- Spring Boot: `RestClient`, `RestTemplate`, `@Async` methods and virtual threads work. With devtools the app stays in the list after a restart. `WebClient` isn't captured.
+- Spring Boot with Gradle: it doesn't matter if the daemon of Gradle was there before netbridge.
+- Quarkus: its REST client isn't captured, nor are the requests that the app gets, because both are built on Vert.x. Calls through `java.net.http` are in the list, with their lines, but each stands on its own.
+- Micronaut: the same, as its HTTP client and its server are built on Netty.
+
+## Limits
+
 A few things don't work, or work differently:
 
 - Calls through clients built on Netty don't show up yet. That is `WebClient`, `AsyncHttpClient`, Vert.x and the async clients of AWS. Neither do those of the Jetty client and of Apache's async client. The requests that a WebFlux app gets don't show up either, so its calls stand on their own.

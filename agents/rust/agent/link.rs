@@ -14,7 +14,7 @@ use super::stack;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant, SystemTime};
@@ -523,6 +523,15 @@ pub fn wait_for_rules() -> Arc<Vec<Rule>> {
             Err(poisoned) => poisoned.into_inner().0,
         };
     }
+}
+
+/// The app makes a call with a client that netbridge can't see.
+pub fn unseen(client: &'static str) {
+    static TOLD: AtomicBool = AtomicBool::new(false); // each crate that calls this has one client
+    if !is_active() || TOLD.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    quiet("unseen", (), || send(0, move || Message::new().text("kind", "unseen").text("client", client).done()));
 }
 
 /// The app takes connections on that port.

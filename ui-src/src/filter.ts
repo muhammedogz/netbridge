@@ -9,6 +9,7 @@
  *   status:not_found     a status, or the code of a gRPC call by name
  *   host:localhost:4318  keyed: url, host, path, method, status, source, from, op (GraphQL), kind
  *   host:=localhost:80   a leading "=" takes the whole attribute, not a part of it
+ *   path:=/orders        that path, with any query or none
  *   op:=getuser          of an operation, its type or its name
  *   from:lib/user.ts:12  made from this code: a file, a line of it, or a function
  *
@@ -16,7 +17,7 @@
  * `localhost:4318` needs no escaping. No input can throw, and terms still
  * being typed ("-", "host:") are ignored rather than blanking the table.
  */
-import { madeFrom, readableBody, seenFrom, sideOf, statusName, statusOf, statusReason } from '../../src/protocol';
+import { hostOf, madeFrom, readableBody, seenFrom, sideOf, statusName, statusOf, statusReason } from '../../src/protocol';
 import type { CapturedRequest } from './types';
 
 export type FilterKey = 'url' | 'host' | 'path' | 'method' | 'status' | 'source' | 'from' | 'op' | 'kind';
@@ -115,8 +116,8 @@ function contains(r: CapturedRequest, text: string, hay: () => string): boolean 
 interface UrlParts {
   /** As it stands in the url, and with the port it goes to by default. */
   hosts: string[];
-  /** With the query. */
-  path: string;
+  /** With the query, and without it. */
+  paths: string[];
 }
 
 /** What the keyed terms look at. */
@@ -124,11 +125,11 @@ function urlParts(url: string): UrlParts {
   try {
     const u = new URL(url);
     const hosts = u.port ? [u.host] : [u.host, `${u.host}:${u.protocol === 'https:' ? 443 : 80}`];
-    return { hosts: hosts.map((host) => host.toLowerCase()), path: (u.pathname + u.search).toLowerCase() };
+    return { hosts: hosts.map((host) => host.toLowerCase()), paths: [u.pathname + u.search, u.pathname].map((path) => path.toLowerCase()) };
   } catch {
     // Unparseable url: match host: and path: against the whole string.
     const whole = url.toLowerCase();
-    return { hosts: [whole], path: whole };
+    return { hosts: [whole], paths: [whole] };
   }
 }
 
@@ -165,7 +166,7 @@ export function matchesFilter(r: CapturedRequest, terms: readonly FilterTerm[]):
         hit = (parts ??= urlParts(r.url)).hosts.some(has);
         break;
       case 'path':
-        hit = has((parts ??= urlParts(r.url)).path);
+        hit = (parts ??= urlParts(r.url)).paths.some(has);
         break;
       case 'method':
         hit = r.method.toLowerCase() === t.value;
@@ -229,6 +230,46 @@ export function withExclusions(filter: string, patterns: readonly string[]): str
 }
 
 // ---------------------------------------------------------------------------
+// Terms made from an entry: its menu, and the hosts dialog.
+// ---------------------------------------------------------------------------
+
+/** The term that hides an entry and those like it: the same operation, action or path, whatever the query. */
+export function hidingTerm(r: CapturedRequest): string {
+  const [, op] = r.gql?.length === 1 ? r.gql[0].split(' ') : [];
+  if (op) return `-op:=${op}`;
+  // On the path of the page it is called from, which would go too.
+  if (r.serverAction?.name) return `-${r.serverAction.name}`;
+  try {
+    return `-path:=${new URL(r.url).pathname}`;
+  } catch {
+    return `-url:=${r.url}`;
+  }
+}
+
+export function withTerm(filter: string, term: string): string {
+  return filter.split(/\s+/).includes(term) ? filter : `${filter.trim()} ${term}`.trim();
+}
+
+export function withoutTerm(filter: string, term: string): string {
+  return filter
+    .split(/\s+/)
+    .filter((t) => t && t !== term)
+    .join(' ');
+}
+
+/** What a hidingTerm() is about: the path, or the name of the operation or action. */
+export const termText = (term: string) => term.replace(/^-(?:\w+:=)?/, '');
+
+/** The filter for the calls to one host. The rest stays, but for what would hide each of its calls, such as an --hide. */
+export function onlyHost(filter: string, host: string, requests: readonly CapturedRequest[]): string {
+  const calls = requests.filter((r) => r.source !== 'inbound' && hostOf(r.url) === host);
+  const rest = filter
+    .split(/\s+/)
+    .filter((t) => t && !/^-?(host|domain):/i.test(t) && calls.some((r) => matchesFilter(r, parseFilter(t))));
+  return [...rest, `host:=${host}`].join(' ');
+}
+
+// ---------------------------------------------------------------------------
 // Structured filters: chip toggles ANDed with the text query. Within one
 // dimension selected values are ORed; an empty dimension matches everything.
 // ---------------------------------------------------------------------------
@@ -268,6 +309,12 @@ export function statusClassOf(r: CapturedRequest): StatusClass | null {
   return null;
 }
 
+/** A call worth a look: 4xx, 5xx, no answer at all, or a GraphQL answer that has errors in its 200. */
+export function isFailed(r: CapturedRequest): boolean {
+  const cls = statusClassOf(r);
+  return cls === '4xx' || cls === '5xx' || cls === 'error' || !!r.gqlErrors?.length;
+}
+
 export function matchesStructured(r: CapturedRequest, f: StructuredFilter): boolean {
   if (f.methods.size > 0 && !f.methods.has(r.method.toUpperCase())) return false;
   if (f.statuses.size > 0) {
@@ -283,4 +330,57 @@ export function matchesStructured(r: CapturedRequest, f: StructuredFilter): bool
     if (f.maxMs != null && d > f.maxMs) return false;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// What is picked in the Filters panel, durations as they were typed.
+// ---------------------------------------------------------------------------
+
+export interface Picks {
+  methods: ReadonlySet<string>;
+  statuses: ReadonlySet<StatusClass>;
+  sources: ReadonlySet<string>;
+  durMin: string;
+  durMax: string;
+}
+
+/** The sources to pick from: those there are, and any that is picked. `inbound` only where the list has `requests`: it would leave nothing. */
+export function sourceChoices(entries: readonly CapturedRequest[], picked: ReadonlySet<string>, requests: boolean): Set<string> {
+  const seen = new Set<string>(entries.map((r) => r.source));
+  if (!requests) seen.delete('inbound');
+  for (const source of picked) seen.add(source);
+  return seen;
+}
+
+export const NO_PICKS: Picks = { methods: new Set(), statuses: new Set(), sources: new Set(), durMin: '', durMax: '' };
+
+export function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
+  const next = new Set(set);
+  if (!next.delete(value)) next.add(value);
+  return next;
+}
+
+/** The duration bounds in ms. What can't be read, or a min above the max, is flagged and doesn't filter. */
+export function durationBounds({ durMin, durMax }: Picks): {
+  minMs: number | null;
+  maxMs: number | null;
+  minBad: boolean;
+  maxBad: boolean;
+} {
+  const minMs = parseDurationMs(durMin);
+  const maxMs = parseDurationMs(durMax);
+  if (minMs != null && maxMs != null && minMs > maxMs) return { minMs: null, maxMs: null, minBad: true, maxBad: true };
+  return { minMs, maxMs, minBad: minMs == null && durMin.trim() !== '', maxBad: maxMs == null && durMax.trim() !== '' };
+}
+
+/** Each pick that filters, by the name to show for it, with the picks that are left without it. */
+export function activePicks(p: Picks): { label: string; without: Picks }[] {
+  const { minMs, maxMs } = durationBounds(p);
+  return [
+    ...[...p.statuses].map((s) => ({ label: s, without: { ...p, statuses: toggled(p.statuses, s) } })),
+    ...[...p.methods].map((m) => ({ label: m, without: { ...p, methods: toggled(p.methods, m) } })),
+    ...[...p.sources].map((s) => ({ label: s, without: { ...p, sources: toggled(p.sources, s) } })),
+    ...(minMs == null ? [] : [{ label: `≥ ${minMs} ms`, without: { ...p, durMin: '' } }]),
+    ...(maxMs == null ? [] : [{ label: `≤ ${maxMs} ms`, without: { ...p, durMax: '' } }]),
+  ];
 }

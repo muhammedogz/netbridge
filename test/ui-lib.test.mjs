@@ -25,6 +25,7 @@ const {
   pathOf,
   placeParts,
 } = loadUi('lib.ts');
+const { isFailed } = loadUi('filter.ts');
 const { parseSse, streamedText } = loadUi('components/Stream.tsx');
 
 const entry = (over = {}) => ({
@@ -386,5 +387,23 @@ describe('the text of a stream', () => {
   it('keeps several answers apart', () => {
     const delta = (index, content) => ({ choices: [{ index, delta: { content } }] });
     assert.equal(textOf(delta(0, 'yes'), delta(1, 'no'), delta(0, ' sir'), delta(1, 'pe')), '[choice 0]\nyes sir\n\n[choice 1]\nnope');
+  });
+});
+
+describe('a failed call', () => {
+  it('errored, answered 4xx or 5xx, or reports GraphQL errors', () => {
+    const failed = [
+      { state: 'error', status: undefined, error: 'connect ECONNREFUSED' },
+      { status: 404 },
+      { status: 503 },
+      { status: 200, grpc: { code: 5 } },
+      { status: 200, gqlErrors: ['no such user'] },
+    ];
+    assert.deepEqual(failed.map((over) => isFailed(entry(over))), failed.map(() => true));
+  });
+
+  it('is not one that is redirected, still waits or was cut', () => {
+    const fine = [{}, { status: 302 }, { status: 200, grpc: { code: 0 } }, { state: 'pending', status: undefined }, { cancelled: true }];
+    assert.deepEqual(fine.map((over) => isFailed(entry(over))), fine.map(() => false));
   });
 });

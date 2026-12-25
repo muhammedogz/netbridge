@@ -1,504 +1,380 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
-import { LIMITS_URL, startedAt } from '../../../src/protocol';
-import type { CodeLine, InboundKind } from '../../../src/protocol';
-import { statusClassOf } from '../filter';
-import { cutNote, fmtBytes, fmtMs, fmtWaited, isGrpcCall, messageOf, pathOf, queryOf, stackText, timingTitle } from '../lib';
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { failedAlone, findings } from '../findings';
+import { isFailed } from '../filter';
+import { isInbound, newRows, sameCalls, unseen } from '../list';
+import { counted } from '../names';
+import type { Tab } from '../nav';
+import { drawnRange, type InView, keptTop, rowsAbove, shownTop, wholeRows } from '../scroll';
+import { useSettings } from '../settings';
 import { type Row, type Tree, madeAt } from '../tree';
-import type { Connection } from '../useRequests';
 import type { CapturedRequest } from '../types';
 import { useNow } from '../useNow';
-import { CacheTag } from './CacheTag';
-import { CodePlace } from './CodePlace';
-import { MockTag } from './MockTag';
-import { StatusBadge } from './StatusBadge';
+import { type CallsNote, ListRow } from './ListRow';
+import { endOfAll } from './TimeBar';
 
-// An id segment (`/users/42`, `/orders/<uuid>`) says little on its own.
-const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,})$/i;
-
-// Name first, like the DevTools Network tab: the last path segment is what
-// tells requests apart, so a narrow column truncates the host, not the name.
-export function UrlCell({ url, gql, inbound }: { url: string; gql?: string[]; inbound?: boolean }) {
-  try {
-    const u = new URL(url);
-    if (inbound) {
-      // The app's own routes: the whole path tells them apart, and `/` is one too.
-      return (
-        <>
-          <span className="name">{pathOf(url)}</span>
-          <span className="host">{u.host}</span>
-        </>
-      );
-    }
-    if (gql?.length) {
-      // GraphQL: every operation shares the url, so its name leads.
-      const [type, ...name] = gql[0].split(' ');
-      return (
-        <>
-          <span className={`tag gql ${type}`}>{type === 'subscription' ? 'sub' : type}</span>
-          <span className="name">
-            {name.join(' ')}
-            {gql.length > 1 ? ` +${gql.length - 1}` : ''}
-          </span>
-          <span className="host">{u.host + u.pathname}</span>
-        </>
-      );
-    }
-    const path = u.pathname.length > 1 && u.pathname.endsWith('/') ? u.pathname.slice(0, -1) : u.pathname;
-    let cut = path.lastIndexOf('/') + 1;
-    if (cut > 1 && ID_SEGMENT.test(path.slice(cut))) cut = path.lastIndexOf('/', cut - 2) + 1;
-    const segment = path.slice(cut);
-    return (
-      <>
-        <span className="name">{(segment || u.host) + queryOf(u)}</span>
-        {segment && <span className="host">{u.host + path.slice(0, cut)}</span>}
-      </>
-    );
-  } catch {
-    return <>{url}</>;
-  }
+/** Where a tab's list stood. It outlives the list itself, which goes when the other tab shows. */
+export interface Place {
+  inView: InView;
+  /** The rows that all of was in view. */
+  whole: readonly string[];
+  /** Whether it follows new rows: it was at its end, with nothing open. */
+  stick: boolean;
+  /** The selection that was last brought into view. */
+  shown: string | null;
+  /** The ids of rows that are no news, see unseen(). */
+  known: Set<string>;
+  /** The view that `known` is for: another filter shows other rows, but no new ones. */
+  view: string;
 }
 
-export const KIND_TITLE: Record<InboundKind, string> = {
-  page: 'a full page load',
-  navigation: 'a client-side navigation: the RSC payload of the next page',
-  prefetch: 'a prefetch of a page the user may open next',
-  action: 'a server action call',
-  api: 'an API route',
-};
+export const newPlace = (): Place => ({ inView: { ids: [], offset: 0 }, whole: [], stick: true, shown: null, known: new Set(), view: '' });
 
-/** A server action names its function, not the page it was called from. */
-function ActionCell({ r }: { r: CapturedRequest }) {
-  const action = r.serverAction;
-  let where = r.url;
-  try {
-    const u = new URL(r.url);
-    where = u.host + u.pathname;
-  } catch {
-    /* keep the raw url */
-  }
-  return (
-    <>
-      <span className="name" title={action?.file ?? `action ${action?.id}`}>
-        {action?.name ?? `${action?.id.slice(0, 10)}…`}
-      </span>
-      <span className="host">{where}</span>
-    </>
-  );
-}
-
-export const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
-
-/** An inbound request, and when it or its last call ended. */
-interface Span {
-  parent: CapturedRequest;
-  end: number;
-}
-
-/**
- * When a call ran within the request that made it, as a bar: calls that
- * waited on each other step down, parallel ones line up, as in the
- * request's waterfall. Rows outside a request have none.
- */
-function Timeline({ r, parent, spanEnd, now }: { r: CapturedRequest; parent: CapturedRequest; spanEnd: number; now: number }) {
-  const from = startedAt(parent);
-  const width = spanEnd - from || 1;
-  const start = startedAt(r);
-  const end = r.state === 'pending' ? now : start + (r.durationMs ?? 0);
-  const left = Math.max(0, Math.min(100, ((start - from) / width) * 100));
-  const cls = statusClassOf(r);
-  const into = Math.max(0, Math.round(start - from));
-  const title =
-    r === parent
-      ? `${r.method} ${pathOf(r.url)} and its calls: ${fmtMs(width)}`
-      : `starts ${fmtMs(into)} into ${parent.method} ${pathOf(parent.url)}`;
-  return (
-    <span className="tl" title={title}>
-      <span
-        className={`wf-bar ${BAR_CLASS[cls ?? ''] ?? 'pending'}${r === parent ? ' parent' : ''}`}
-        style={{ left: `${left}%`, width: `max(2px, ${Math.min(100 - left, ((end - start) / width) * 100)}%)` }}
-      />
-    </span>
-  );
-}
-
-/** Row height in px; every row is one line (see `tbody tr` in styles.css). */
-const ROW_HEIGHT = 24;
 /** Rows rendered beyond the viewport on each side, so fast scrolls don't flash. */
 const OVERSCAN = 20;
+
+/** Whether the list is scrolled to its end, give or take two rows. */
+const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+
+const NO_CALLS: readonly CapturedRequest[] = [];
+const NO_NEWS = { count: 0, failed: 0 };
+/** As long as `tr.fresh` in styles.css lights up. */
+const FRESH_MS = 600;
 
 /** Stands in for the rows outside the rendered window. */
 function Spacer({ height }: { height: number }) {
   return (
     <tr className="spacer" style={{ height }} aria-hidden>
-      <td colSpan={8} />
+      <td />
     </tr>
   );
 }
 
-/** How long a call has been waiting so far; most are over before it is worth a mention. */
-function Waited({ ms }: { ms: number }) {
-  return ms < 1000 ? null : <span className="pending">{fmtWaited(ms)}</span>;
+/** What a request's row says of its calls: how many, and what is worth a look. */
+function callsNote(r: CapturedRequest, tree: Tree, folded: boolean): CallsNote {
+  const calls = tree.children.get(r.id) ?? NO_CALLS;
+  const cached = calls.filter((c) => c.cache).length;
+  return {
+    text: [counted(calls.length, 'call'), cached > 0 && `${cached} cached`, ...findings(r, tree).map((f) => f.text)]
+      .filter(Boolean)
+      .join(' · '),
+    // The status of a request that failed says enough, unless its calls are folded away.
+    failed: folded || !isFailed(r) ? calls.filter(isFailed).length : 0,
+    alone: failedAlone(r, tree),
+  };
 }
-
-/** Up to this many calls made outside a request (at startup, say) are followed by a line on where the rest go. */
-const FIRST_RUN_ROWS = 50;
-
-/** What the list says before the first request: how to get one, and what to check when none comes. */
-function FirstRun({ connection, calls, onHelp }: { connection: Connection; calls: boolean; onHelp: () => void }) {
-  // Calls came in, so the setup works; a script or a worker never answers a request at all.
-  if (calls)
-    return (
-      <p id="outside" role="status">
-        these ran outside any request: open a page or an API route of your app, and its calls show up under it
-      </p>
-    );
-  if (connection === 'lost')
-    return (
-      <div id="empty" role="status">
-        <p className="empty-lead">not connected to netbridge</p>
-        <p>
-          start your app through it, e.g. <code>npx netbridge next dev</code>, and this page picks it up
-        </p>
-      </div>
-    );
-  return (
-    <div id="empty" role="status">
-      <p className="empty-lead">
-        <span className="pending">●</span> waiting for your server's first request
-      </p>
-      <ol className="empty-steps">
-        <li>open a page of your app, or call one of its API routes</li>
-        <li>each request it answers shows up here, with the calls its server made for it underneath</li>
-      </ol>
-      <p className="empty-head">nothing after a page load?</p>
-      <ul className="empty-checks">
-        <li>
-          the app has to run under netbridge: <code>npx netbridge &lt;your dev command&gt;</code>
-        </li>
-        <li>only the server's calls show here; the browser's own are in its DevTools</li>
-        <li>
-          some languages and HTTP clients{' '}
-          <a href={LIMITS_URL} target="_blank" rel="noreferrer">
-            don't work yet
-          </a>
-        </li>
-        <li>
-          a shell file or Makefile that sets <code>NODE_OPTIONS</code>, <code>PYTHONPATH</code>, <code>RUBYOPT</code> or{' '}
-          <code>DOTNET_STARTUP_HOOKS</code> can leave netbridge out; have it add to the value: <code>NODE_OPTIONS="$NODE_OPTIONS --inspect"</code>,{' '}
-          <code>PYTHONPATH="src:$PYTHONPATH"</code>, <code>RUBYOPT="-W0 $RUBYOPT"</code>
-        </li>
-      </ul>
-      <button type="button" className="linkbtn" onClick={onHelp}>
-        keys and filter syntax (?)
-      </button>
-    </div>
-  );
-}
-
-interface RowProps {
-  r: CapturedRequest;
-  /** Entries change in place: a new number is what draws the row again. */
-  rev: number;
-  depth: 0 | 1;
-  selected: boolean;
-  collapsed: boolean;
-  /** How many calls an inbound request made, and how many of them a cache answered. */
-  calls?: number;
-  cached: number;
-  repeats?: number;
-  /** The line of code to show for a call, see madeAt(). */
-  line?: CodeLine;
-  /** The request whose time the bar is drawn in, and when that ended. */
-  parent?: CapturedRequest;
-  spanEnd: number;
-  /** The current time, for a row that still waits; 0 for the others. */
-  now: number;
-  onSelect: (id: string) => void;
-  onToggleCollapsed: (id: string) => void;
-}
-
-/** One row. Moving the selection or a new call leaves the others alone. */
-const RequestRow = memo(function RequestRow({
-  r,
-  depth,
-  selected,
-  collapsed,
-  calls,
-  cached,
-  repeats,
-  line,
-  parent,
-  spanEnd,
-  now,
-  onSelect,
-  onToggleCollapsed,
-}: RowProps) {
-  const inbound = r.source === 'inbound';
-  const cls = [selected ? 'selected' : '', inbound ? 'inbound' : '', depth ? 'child' : '', r.cache ? 'cached' : '']
-    .filter(Boolean)
-    .join(' ');
-  const via = `${r.source || ''}${r.pid ? ` #${r.pid}` : ''}`;
-  return (
-    <tr className={cls} onClick={() => onSelect(r.id)}>
-      <td className="seq c-seq">{r.seq}</td>
-      <td className={`method c-method ${r.method}`}>{r.method}</td>
-      <td className="url" title={r.url}>
-        {inbound && (
-          <button
-            type="button"
-            className="caret"
-            aria-label={collapsed ? 'show calls' : 'hide calls'}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleCollapsed(r.id);
-            }}
-          >
-            {collapsed ? '▸' : '▾'}
-          </button>
-        )}
-        {r.kind && (
-          <span className={`tag kind ${r.kind}`} title={KIND_TITLE[r.kind]}>
-            {r.kind === 'navigation' ? 'nav' : r.kind}
-          </span>
-        )}
-        <MockTag r={r} />
-        <CacheTag r={r} />
-        {isGrpcCall(r) && <span className="tag gql">gRPC</span>}
-        {r.gqlErrors && (
-          <span className="tag gqlerr" title={r.gqlErrors.join('\n')}>
-            {r.gqlErrors.length} error{r.gqlErrors.length === 1 ? '' : 's'}
-          </span>
-        )}
-        {repeats && (
-          <span className="tag dup" title={`the same call ran ${repeats} times for this request`}>
-            ×{repeats}
-          </span>
-        )}
-        {calls != null && (
-          <span className="tag calls" title="outbound calls made while handling this request">
-            {calls} call{calls === 1 ? '' : 's'}
-            {cached > 0 && ` · ${cached} cached`}
-          </span>
-        )}
-        {r.hops && (
-          <span className="tag hops" title={r.hops.map((h) => `${h.status ?? '…'} ${h.method} ${h.url}`).join('\n')}>
-            redirected
-          </span>
-        )}
-        {r.serverAction ? <ActionCell r={r} /> : <UrlCell url={r.url} gql={r.gql} inbound={inbound} />}
-      </td>
-      <td>
-        <StatusBadge r={r} />
-      </td>
-      <td className="c-time" title={timingTitle(r)}>
-        {r.durationMs != null ? fmtMs(r.durationMs) : r.state === 'pending' ? <Waited ms={now - startedAt(r)} /> : ''}
-      </td>
-      <td className="c-wf">{parent && <Timeline r={r} parent={parent} spanEnd={spanEnd} now={now} />}</td>
-      <td className="c-size" title={r.resBodyTruncated ? `kept: ${cutNote(messageOf(r, 'response'))}` : undefined}>
-        {r.size == null ? '' : fmtBytes(r.size)}
-      </td>
-      <td className="c-from" title={r.stack ? `${stackText(r.stack)}\nvia ${via}` : 'what made it, and the process it ran in'}>
-        {line ? <CodePlace line={line} /> : <span className="host">{via}</span>}
-      </td>
-    </tr>
-  );
-});
 
 interface Props {
-  rows: Row[];
-  total: number;
+  tab: Tab;
+  rows: readonly Row[];
   tree: Tree;
   /** Every entry by id, to find the request a call was made for. */
   byId: ReadonlyMap<string, CapturedRequest>;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  grouped: boolean;
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (id: string) => void;
-  connection: Connection;
-  /** Whether any inbound request was captured: before one, a line under the rows says where its calls will be. */
-  answered: boolean;
-  onClearFilter: () => void;
-  onHelp: () => void;
+  sorted: boolean;
+  onSort: (on: boolean) => void;
+  place: Place;
+  /** Changes with whatever chooses the rows: the filter, the order, the grouping. */
+  view: string;
+  /** What counts as failed in this tab. */
+  failed: (r: CapturedRequest) => boolean;
+  /** The entry whose menu is open. */
+  menuFor: string | null;
+  onMenu: (id: string, x: number, y: number) => void;
+  /** The menu of what is open, for a key. */
+  onOpenMenu: () => void;
+  /** Instead of the rows, or under them. */
+  children?: ReactNode;
 }
 
 /**
- * The request list. Only the rows in view (plus OVERSCAN) are in the DOM, so
+ * The list of a tab. Only the rows in view (plus OVERSCAN) are in the DOM, so
  * a full buffer of thousands of requests scrolls and updates like a short one.
  */
 export function RequestTable({
+  tab,
   rows,
-  total,
   tree,
   byId,
   selectedId,
   onSelect,
+  grouped,
   collapsed,
   onToggleCollapsed,
-  connection,
-  answered,
-  onClearFilter,
-  onHelp,
+  sorted,
+  onSort,
+  place: at,
+  view,
+  failed,
+  menuFor,
+  onMenu,
+  onOpenMenu,
+  children,
 }: Props) {
+  const { rowHeight, sizeColumn, timeBar } = useSettings();
+  const requests = tab === 'requests';
   const listRef = useRef<HTMLElement>(null);
-  const stickRef = useRef(true);
-  const [view, setView] = useState({ top: 0, height: 800 });
-  /** The rows in view, and how far the first one is scrolled out of it. */
-  const inViewRef = useRef<{ ids: string[]; offset: number }>({ ids: [], offset: 0 });
-  /** The selection that was last brought into view. */
-  const shownRef = useRef<string | null>(null);
+  const [port, setPort] = useState({ top: 0, height: 800 });
+  const [news, setNews] = useState(NO_NEWS);
+  /** The ids of the rows that came in last. */
+  const [fresh, setFresh] = useState<ReadonlySet<string> | null>(null);
+  const foldsRef = useRef(collapsed);
+  /** Where the list goes with the next change of its rows, rather than to stay. */
+  const goRef = useRef<'top' | 'end' | null>(null);
+  const open = selectedId !== null;
 
+  /** Takes in what is on screen now. */
   const look = () => {
     const el = listRef.current;
-    if (!el) return;
-    const top = el.scrollTop;
-    const first = Math.floor(top / ROW_HEIGHT);
-    const count = Math.ceil(el.clientHeight / ROW_HEIGHT) + 1;
-    inViewRef.current = { ids: rows.slice(first, first + count).map((row) => row.r.id), offset: top - first * ROW_HEIGHT };
-    setView((v) => (v.top === top && v.height === el.clientHeight ? v : { top, height: el.clientHeight }));
+    if (!el || el.clientHeight === 0) return;
+    const { scrollTop: top, clientHeight: height } = el;
+    const first = Math.floor(top / rowHeight);
+    at.inView = {
+      ids: rows.slice(first, first + Math.ceil(height / rowHeight) + 1).map((row) => row.r.id),
+      offset: top - first * rowHeight,
+    };
+    at.whole = wholeRows(rows, top, height, rowHeight).map((row) => row.r.id);
+    setPort((v) => (v.top === top && v.height === height ? v : { top, height }));
+    if (at.view !== view) {
+      at.view = view;
+      at.known = new Set(rows.map((row) => row.r.id));
+      // What is folded away is no news once it is unfolded.
+      for (const id of collapsed) for (const c of tree.children.get(id) ?? NO_CALLS) at.known.add(c.id);
+    }
+    const { count, failed: bad } = unseen(rows, rowsAbove(top + height, rowHeight), at.known, failed);
+    setNews((n) => (n.count === count && n.failed === bad ? n : { count, failed: bad }));
   };
+
+  /** After the rows or the size of the list changed. `still`: leave the first row where it is, whatever is open. */
+  const place = (still = false) => {
+    const el = listRef.current;
+    if (!el) return;
+    if (el.clientHeight === 0) {
+      // On a narrow screen the open call covers the list, which comes back to where it was.
+      if (at.inView.ids.length > 0) at.stick = false;
+      return;
+    }
+    if (goRef.current === 'top') {
+      el.scrollTop = 0;
+    } else if (goRef.current === 'end' || (at.stick && !open && !sorted)) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      // Rows can come in between, too: with a filter such as "failed" a call gets its row when it ends.
+      const seen = selectedId !== null && at.inView.ids.includes(selectedId);
+      const reading = seen ? selectedId : el.querySelector<HTMLElement>('tr[data-id]:hover')?.dataset.id;
+      const top = keptTop(rows.map((row) => row.r.id), at.inView, still ? null : (reading ?? null), rowHeight);
+      if (top !== undefined) el.scrollTop = top;
+    }
+    goRef.current = null;
+    // Rows that came in below an open call may have left the end far away.
+    at.stick = atEnd(el);
+    look();
+  };
+
+  /** Brings a row into view. */
+  const show = (idx: number) => {
+    const el = listRef.current;
+    if (!el) return;
+    const top = shownTop(idx, el.scrollTop, el.clientHeight, rowHeight);
+    if (top === undefined) return;
+    el.scrollTop = top;
+    at.stick = false;
+    look();
+  };
+
+  /** Another height, also for the button about new rows: the open row doesn't end up below the edge. */
+  const resized = () => {
+    const seen = selectedId !== null && at.whole.includes(selectedId);
+    place(true);
+    if (seen && listRef.current?.clientHeight) show(rows.findIndex((row) => row.r.id === selectedId));
+  };
+  const resizedRef = useRef(resized);
+  resizedRef.current = resized;
 
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    const update = () => {
-      if (stickRef.current) el.scrollTop = el.scrollHeight;
-      setView({ top: el.scrollTop, height: el.clientHeight });
-    };
-    update();
-    const ro = new ResizeObserver(update);
+    const ro = new ResizeObserver(() => resizedRef.current());
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  // Follow new rows while the user is at the bottom. Anywhere else, what they
-  // are looking at stays put when rows above it come (the list is grouped) or
-  // go (the buffer is full).
+  // Follow new rows while the user is at the bottom and has no call open. If
+  // not, what they are looking at stays put when rows above it come (the list
+  // is grouped) or go (the buffer is full): the open call if it is in view,
+  // or the row under the pointer. Around a fold it is the first row, so the
+  // caret stays under the pointer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run whenever the rows change
   useLayoutEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    if (stickRef.current) {
-      el.scrollTop = el.scrollHeight;
-    } else {
-      const { ids, offset } = inViewRef.current;
-      const at = new Map(rows.map((row, i) => [row.r.id, i]));
-      const kept = ids.findIndex((id) => at.has(id));
-      if (kept >= 0) el.scrollTop = ((at.get(ids[kept]) as number) - kept) * ROW_HEIGHT + offset;
-    }
-    look();
-  }, [rows]);
+    place(foldsRef.current !== collapsed);
+    foldsRef.current = collapsed;
+  }, [rows, rowHeight]);
 
   // A selection made elsewhere (a link in the detail pane) scrolls into view,
   // once its row is there: the page may have been opened with it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only on a new selection, or until its row shows up
   useLayoutEffect(() => {
     const el = listRef.current;
-    if (!el || shownRef.current === selectedId) return;
+    if (!el || el.clientHeight === 0 || at.shown === selectedId) return;
     const idx = selectedId ? rows.findIndex((row) => row.r.id === selectedId) : -1;
     if (idx < 0 && selectedId) return;
-    shownRef.current = selectedId;
-    if (idx < 0) return;
-    const y = idx * ROW_HEIGHT;
-    // The sticky header covers the first row's worth of the viewport.
-    if (y < el.scrollTop + ROW_HEIGHT || y > el.scrollTop + el.clientHeight - 2 * ROW_HEIGHT) {
-      stickRef.current = false;
-      el.scrollTop = Math.max(0, y - el.clientHeight / 3);
-      look();
-    }
+    at.shown = selectedId;
+    if (idx >= 0) show(idx);
   }, [selectedId, rows]);
 
-  const start = Math.max(0, Math.floor(view.top / ROW_HEIGHT) - OVERSCAN);
-  const end = Math.min(rows.length, Math.ceil((view.top + view.height) / ROW_HEIGHT) + OVERSCAN);
-  const drawn = rows.slice(start, end);
-  const now = useNow(drawn.some(({ r }) => r.state === 'pending'));
+  useEffect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => setFresh(null), FRESH_MS);
+    return () => clearTimeout(t);
+  }, [fresh]);
 
-  // The span of each request whose rows are drawn, worked out once per render.
-  const spans = new Map<string, Span | undefined>();
-  const spanOf = (r: CapturedRequest): Span | undefined => {
-    const id = r.source === 'inbound' ? r.id : r.parentId;
-    if (!id) return undefined;
-    if (spans.has(id)) return spans.get(id);
-    const calls = tree.children.get(id);
-    const parent = r.source === 'inbound' ? r : byId.get(id);
-    let span: Span | undefined;
-    if (parent && calls?.length) {
-      const endOf = (c: CapturedRequest) => (c.state === 'pending' ? now : startedAt(c) + (c.durationMs ?? 0));
-      let end = endOf(parent);
-      for (const c of calls) end = Math.max(end, endOf(c));
-      span = { parent, end };
+  const sort = () => {
+    // Back in the order they came, the newest rows are at the end, and so was the list.
+    if (!sorted) goRef.current = 'top';
+    else if (!open) goRef.current = 'end';
+    onSort(!sorted);
+  };
+
+  const toNewest = () => {
+    const el = listRef.current;
+    if (!el) return;
+    setFresh(new Set(newRows(rows, at.known).map((row) => row.r.id)));
+    goRef.current = 'end';
+    if (sorted) onSort(false);
+    else place();
+    el.focus({ preventScroll: true });
+  };
+
+  const openMenu = (e: MouseEvent) => {
+    const row = (e.target as Element).closest<HTMLElement>('tr[data-id]');
+    if (e.button !== 2 && open) {
+      e.preventDefault();
+      onOpenMenu();
+    } else if (row?.dataset.id) {
+      e.preventDefault();
+      const box = row.getBoundingClientRect();
+      onMenu(row.dataset.id, e.button === 2 ? e.clientX : box.left + 60, e.button === 2 ? e.clientY : box.bottom);
     }
-    spans.set(id, span);
-    return span;
+  };
+
+  const { start, end } = drawnRange(rows.length, port.top, port.height, rowHeight, OVERSCAN);
+  const drawn = rows.slice(start, end);
+  const callsOf = (r: CapturedRequest) => tree.children.get(r.id) ?? NO_CALLS;
+  const parentOf = (r: CapturedRequest) => (r.parentId ? byId.get(r.parentId) : undefined);
+  const now = useNow(
+    drawn.some(({ r }) => r.state === 'pending' || (timeBar && isInbound(r) && callsOf(r).some((c) => c.state === 'pending')))
+  );
+  const openCall = selectedId ? byId.get(selectedId) : undefined;
+
+  /** The bars next to the time of a row, worked out for the rows in view only. */
+  const barsFor = (r: CapturedRequest) => {
+    const parent = isInbound(r) ? r : parentOf(r);
+    if (!parent) return { bars: NO_CALLS };
+    const calls = callsOf(parent);
+    return { bars: sameCalls(r, parent === r ? calls : [r]), barsOf: parent, barsEnd: endOfAll(parent, calls, now) };
   };
 
   return (
-    <section
-      id="list"
-      ref={listRef}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take focus for the keyboard to scroll it
-      tabIndex={0}
-      aria-label="requests: ↑ ↓ to move, ? for all keys"
-      onScroll={() => {
-        const el = listRef.current;
-        if (!el) return;
-        stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-        look();
-      }}
-    >
-      <table>
-        <thead>
-          <tr>
-            <th className="c-seq">#</th>
-            <th className="c-method">method</th>
-            <th>name</th>
-            <th>status</th>
-            <th className="c-time">time</th>
-            <th className="c-wf">timeline</th>
-            <th className="c-size">size</th>
-            <th className="c-from" title="the line of your code that made the call; where it isn't known, what sent it">
-              from
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {start > 0 && <Spacer height={start * ROW_HEIGHT} />}
-          {drawn.map(({ r, depth }) => {
-            const span = spanOf(r);
-            const calls = r.source === 'inbound' ? tree.children.get(r.id) : undefined;
-            return (
-              <RequestRow
-                key={r.id}
-                r={r}
-                rev={r.rev}
-                depth={depth}
-                selected={r.id === selectedId}
-                collapsed={collapsed.has(r.id)}
-                calls={calls?.length}
-                cached={calls?.filter((c) => c.cache).length ?? 0}
-                repeats={tree.repeats.get(r.id)?.length}
-                line={madeAt(r, tree)}
-                parent={span?.parent}
-                spanEnd={span?.end ?? 0}
-                now={r.state === 'pending' ? now : 0}
-                onSelect={onSelect}
-                onToggleCollapsed={onToggleCollapsed}
-              />
-            );
-          })}
-          {end < rows.length && <Spacer height={(rows.length - end) * ROW_HEIGHT} />}
-        </tbody>
-      </table>
-      {(total === 0 || (!answered && rows.length > 0 && total < FIRST_RUN_ROWS)) && (
-        <FirstRun connection={connection} calls={total > 0} onHelp={onHelp} />
-      )}
-      {total > 0 && rows.length === 0 && (
-        <div id="empty" role="status">
-          <p>no requests match the filter: {total} hidden</p>
-          <button type="button" onClick={onClearFilter}>
-            show them all
+    <div className="list-box">
+      <section
+        id="list"
+        ref={listRef}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take focus for the keyboard to scroll it
+        tabIndex={0}
+        aria-label={`${tab}: ↑ ↓ to move, m for a menu, ? for all keys`}
+        onContextMenu={openMenu}
+        onScroll={() => {
+          const el = listRef.current;
+          if (!el || el.clientHeight === 0) return;
+          at.stick = atEnd(el);
+          look();
+        }}
+      >
+        <table className={tab} aria-label={tab} aria-rowcount={rows.length + 1}>
+          <thead>
+            <tr>
+              <th className="c-status">Status</th>
+              <th className="c-method">Method</th>
+              <th className="c-time" aria-sort={sorted ? 'descending' : undefined}>
+                <button type="button" title={sorted ? 'back to the order they came in' : 'slowest first'} onClick={sort}>
+                  Time{sorted && <span aria-hidden> ↓</span>}
+                </button>
+              </th>
+              {timeBar && (
+                <th className="c-bar">
+                  <span className="sr-only">{requests ? 'when its calls ran' : 'when it ran within its request'}</span>
+                </th>
+              )}
+              <th className="c-name">{requests ? 'Request' : 'Name'}</th>
+              {requests ? (
+                <th className="c-calls">Calls</th>
+              ) : (
+                <>
+                  {sizeColumn && <th className="c-size">Size</th>}
+                  <th className="c-request" title="what the server was answering when it made the call">
+                    Request
+                  </th>
+                  <th className="c-code" title="the line of your code that made the call; where it isn't known, what sent it">
+                    Code
+                  </th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {start > 0 && <Spacer height={start * rowHeight} />}
+            {drawn.map(({ r, depth, context, inside }, i) => {
+              const inbound = isInbound(r);
+              const note = inbound ? callsNote(r, tree, grouped && collapsed.has(r.id)) : undefined;
+              const { bars, barsOf, barsEnd = 0 } = timeBar ? barsFor(r) : {};
+              const waits = r.state === 'pending' || bars?.some((c) => c.state === 'pending');
+              return (
+                <ListRow
+                  key={r.id}
+                  r={r}
+                  rev={r.rev}
+                  index={start + i}
+                  depth={depth}
+                  requests={requests}
+                  selected={r.id === selectedId}
+                  kin={!requests && !grouped && r !== openCall && !!r.parentId && r.parentId === openCall?.parentId}
+                  held={r.id === menuFor}
+                  fresh={fresh?.has(r.id) ?? false}
+                  collapsed={inbound && grouped && !requests ? collapsed.has(r.id) : undefined}
+                  context={context}
+                  inside={inside}
+                  note={note?.text}
+                  failed={note?.failed ?? 0}
+                  alone={note?.alone ?? ''}
+                  repeats={tree.repeats.get(r.id)?.length}
+                  line={inbound ? undefined : madeAt(r, tree)}
+                  parent={parentOf(r)}
+                  size={sizeColumn}
+                  bars={bars}
+                  barsOf={barsOf}
+                  barsEnd={barsEnd}
+                  now={waits ? now : 0}
+                  onSelect={onSelect}
+                  onToggleCollapsed={onToggleCollapsed}
+                />
+              );
+            })}
+            {end < rows.length && <Spacer height={(rows.length - end) * rowHeight} />}
+          </tbody>
+        </table>
+        {children}
+      </section>
+      {news.count > 0 && (
+        <div className="news">
+          <button type="button" onClick={toNewest}>
+            <span aria-hidden>↓ </span>
+            {news.count} new{news.failed > 0 && `, ${news.failed} failed`}
           </button>
         </div>
       )}
-    </section>
+    </div>
   );
 }

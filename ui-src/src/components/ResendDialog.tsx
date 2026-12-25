@@ -36,11 +36,12 @@ function editedBody(r: CapturedRequest, draft: Draft): Pick<ResendPayload, 'body
 export function ResendDialog({
   r,
   onClose,
-  onResent,
+  onSend,
 }: {
   r: CapturedRequest;
   onClose: () => void;
-  onResent: (id: string) => void;
+  /** Called as it is sent: what it returns takes the id of the replay. */
+  onSend: () => (id: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(r));
   const [pending, setPending] = useState(false);
@@ -58,6 +59,7 @@ export function ResendDialog({
   const submit = async () => {
     setPending(true);
     setError(null);
+    const onSent = onSend();
     try {
       const entry = await resendRequest({
         id: r.id,
@@ -70,7 +72,7 @@ export function ResendDialog({
         replaceHeaders: true,
         ...editedBody(r, draft),
       });
-      onResent(entry.id);
+      onSent(entry.id);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -80,27 +82,26 @@ export function ResendDialog({
 
   return (
     <Modal label="edit and resend request" onClose={onClose}>
-        <h3>edit &amp; resend</h3>
+        <h2>Edit and resend</h2>
         {redacted && (
           <div className="modal-note">
-            what reads {REDACTED} was hidden at capture, and a header with it is dropped on
-            send — paste the real value to include it
+            What reads {REDACTED} was hidden at capture, and a header with it is left out. Paste the real value to
+            send it.
           </div>
         )}
         {hasDpop && (
           <div className="modal-note">
-            DPoP proof is bound to this request's method, URL and token (single-use jti) — a
-            resend will likely be rejected
+            The DPoP proof is for this very request and counts once: the server will likely reject the resend.
           </div>
         )}
         {leavesBody ? (
           <div className="modal-note">
-            a {method} goes out without the captured body — edit the body to send one along
+            A {method} goes out without the captured body. Edit the body to send one along.
           </div>
         ) : (
           r.reqBodyTruncated && (
             <div className="modal-note">
-              body was truncated at capture — only the captured bytes will be sent
+              The body was cut at capture: only the captured part is sent.
             </div>
           )
         )}
@@ -129,7 +130,7 @@ export function ResendDialog({
           />
         </div>
         <label className="modal-label" htmlFor="resend-headers">
-          headers — one "Key: value" per line
+          Headers, one "Key: value" per line
         </label>
         <textarea
           id="resend-headers"
@@ -141,18 +142,18 @@ export function ResendDialog({
           aria-label="headers"
         />
         <label className="modal-label" htmlFor="resend-body">
-          body
+          Body
           {isBinary && (
             <>
               {' '}
-              <span className="badge">binary — resent verbatim</span>
+              <span className="badge">Binary, sent as it is</span>
               <button
                 type="button"
                 className="iconbtn"
                 disabled={pending}
                 onClick={() => setDraft((d) => ({ ...d, body: '', bodyEncoding: 'utf8' }))}
               >
-                clear body
+                Clear body
               </button>
             </>
           )}
@@ -170,10 +171,10 @@ export function ResendDialog({
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">
           <button type="button" disabled={pending} onClick={onClose}>
-            cancel
+            Cancel
           </button>
           <button type="button" className="modal-send" disabled={pending} onClick={submit}>
-            {pending ? 'sending…' : 'resend'}
+            {pending ? 'Sending…' : 'Resend'}
           </button>
         </div>
     </Modal>

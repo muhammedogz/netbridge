@@ -2,6 +2,9 @@ import { type ReactNode, useEffect, useRef } from 'react';
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select, a[href], [tabindex="0"]';
 
+/** Tab goes to the checked radio of a group and skips the others. */
+const tabStop = (el: HTMLElement) => !(el instanceof HTMLInputElement && el.type === 'radio' && !el.checked);
+
 /**
  * A dialog over the page. Focus moves into it (to `[data-autofocus]`, or the
  * dialog itself so its name is read out), Tab stays inside, Esc and a click
@@ -33,13 +36,14 @@ export function Modal({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      if (before?.isConnected) before.focus();
+      // The button for the mocks is gone once the last one is off: ⋯ leads to all of them.
+      (before?.isConnected ? before : document.querySelector<HTMLElement>('header .more'))?.focus();
     };
   }, []);
 
   const trap = (e: React.KeyboardEvent) => {
     if (e.key !== 'Tab' || !boxRef.current) return;
-    const all = [...boxRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    const all = [...boxRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(tabStop);
     if (all.length === 0) return;
     const first = all[0];
     const last = all[all.length - 1];

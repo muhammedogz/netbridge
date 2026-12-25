@@ -1,45 +1,41 @@
-import { Bot, CircleHelp, FlaskConical, Server, Trash2 } from 'lucide-react';
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
-import { RequestTable } from './components/RequestTable';
-import { ThemeToggle } from './components/ThemeToggle';
+import { FIRST_RUN_ROWS, FirstRun, NothingMatches, OutsideNote } from './components/FirstRun';
+import { type Place, RequestTable, newPlace } from './components/RequestTable';
+import { useRowMenu } from './components/RowMenu';
 import { DetailPane } from './components/DetailPane';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ExportMenu } from './components/ExportMenu';
-import { FilterBar } from './components/FilterBar';
 import { AgentDialog } from './components/AgentDialog';
 import { HelpDialog } from './components/HelpDialog';
 import { HostsDialog } from './components/HostsDialog';
 import { MocksDialog } from './components/Mocks';
-import { SettingsMenu } from './components/SettingsMenu';
+import { SettingsDialog } from './components/SettingsDialog';
+import { Tabs } from './components/Tabs';
+import { TopBar } from './components/TopBar';
 import { UnseenClients } from './components/UnseenClients';
 import { hostOf, statusName } from '../../src/protocol';
+import { failedAlone } from './findings';
+import { countedIn, exportLabel, exported, failedIn, failedRows, isInbound, listedIn, matchingIn, ranked, slowestFirst, stopsAt } from './list';
+import { type Nav, START, type Tab, arrived, back, click, openCall, openId, settled, stepOf, switchTo, toNextFailed, toReplay, walk, walked } from './nav';
+import { menuPoint } from './scroll';
 import { buildTree, toRows } from './tree';
 import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
-  matchesFilter,
-  matchesStructured,
-  parseDurationMs,
+  NO_PICKS,
+  type Picks,
+  activePicks,
+  isFailed,
+  onlyHost,
   parseFilter,
-  type StatusClass,
+  toggled,
+  withTerm,
+  withoutTerm,
 } from './filter';
-import type { CapturedRequest, ViewConfig } from './types';
+import { useSettings } from './settings';
+import type { ViewConfig } from './types';
 
-const FILTER_HELP = [
-  'space-separated terms, all must match (case-insensitive)',
-  'text: url, method, status, error, headers, bodies',
-  '-term: hide what the term matches',
-  'url: host: path: method: status: source: from: op: kind: match one attribute',
-  'host:=localhost:80: with "=", the whole attribute and not a part of it',
-  'from: the code that made the call: a file, a line such as lib/user.ts:12, or a function',
-  'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
-  'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes the detail pane; ? shows them all',
-  'e.g. -host:localhost:4318 method:post status:5xx',
-].join('\n');
-
-/** '0' picks the flat list in settings; grouped is the default. */
-const GROUP_KEY = 'netbridge-group';
+const focusList = () => document.getElementById('list')?.focus({ preventScroll: true });
 
 function idFromHash(): string | null {
   try {
@@ -49,84 +45,140 @@ function idFromHash(): string | null {
   }
 }
 
-function storedGroup(): boolean {
-  try {
-    return localStorage.getItem(GROUP_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
-  const next = new Set(set);
-  if (next.has(value)) next.delete(value);
-  else next.add(value);
-  return next;
-}
-
 export function App({ config }: { config: ViewConfig }) {
-  const { requests, connection, clearAll, mocks, unseen } = useRequests(config.bufferLimit);
-  const [grouped, setGrouped] = useState(storedGroup);
+  const { requests, run, connection, clearAll, mocks, unseen } = useRequests(config.bufferLimit);
+  const { grouped } = useSettings();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [showMocks, setShowMocks] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
   const [showHosts, setShowHosts] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [filterText, setFilterText] = useFilterText(config);
-  const [methods, setMethods] = useState<ReadonlySet<string>>(new Set());
-  const [statuses, setStatuses] = useState<ReadonlySet<StatusClass>>(new Set());
-  const [sources, setSources] = useState<ReadonlySet<string>>(new Set());
-  const [durMin, setDurMin] = useState('');
-  const [durMax, setDurMax] = useState('');
-  // `#<id>` selects an entry: the overlay's "open in netbridge" links here.
-  const [selectedId, setSelectedId] = useState<string | null>(() => idFromHash());
+  const [picks, setPicks] = useState<Picks>(NO_PICKS);
+  const [failedOnly, setFailedOnly] = useState(false);
+  // Only for the run it was asked for: the ranks of rows that are gone say nothing about new ones.
+  const [sortedRuns, setSortedRuns] = useState<Readonly<Partial<Record<Tab, number>>>>({});
   // Defer the expensive scan (bodies can total hundreds of MB) so keystrokes
   // render immediately and the row list catches up a frame later.
   const deferredFilter = useDeferredValue(filterText);
   const terms = useMemo(() => parseFilter(deferredFilter, config.cwd), [deferredFilter, config]);
 
-  // An inverted range (min > max) is flagged in the bar and ignored here.
-  let minMs = parseDurationMs(durMin);
-  let maxMs = parseDurationMs(durMax);
-  if (minMs != null && maxMs != null && minMs > maxMs) minMs = maxMs = null;
-
-  const anyStructured = methods.size + statuses.size + sources.size > 0 || minMs != null || maxMs != null;
-
-  // The flat list is the classic view: outbound calls only, unless the
-  // inbound source is picked in the filter bar.
-  const showInbound = grouped || sources.has('inbound');
-  const listed = useMemo(
-    () => (showInbound ? requests : requests.filter((r) => r.source !== 'inbound')),
-    [requests, showInbound]
-  );
-  const filtered = useMemo(() => {
-    const structured = { methods, statuses, sources, minMs, maxMs };
-    const base = anyStructured ? listed.filter((r) => matchesStructured(r, structured)) : listed;
-    if (terms.length === 0) return base;
-    return base.filter((r) => matchesFilter(r, terms));
-  }, [listed, terms, methods, statuses, sources, minMs, maxMs, anyStructured]);
-  const hidden = listed.length - filtered.length;
+  const byId = useMemo(() => new Map(requests.map((r) => [r.id, r])), [requests]);
   const tree = useMemo(() => buildTree(requests), [requests]);
-  const rows = useMemo(() => toRows(filtered, tree, grouped, collapsed), [filtered, tree, grouped, collapsed]);
+  // A script or a worker answers no request: it has calls only, and no tabs.
+  const hasRequests = useMemo(() => requests.some(isInbound), [requests]);
+
+  // `#<id>` opens an entry: the overlay's "open in netbridge" links here.
+  const [navigation, setNavigation] = useState<Nav>(() => ({ ...START, wanted: idFromHash() }));
+  const there = arrived(navigation, byId, grouped);
+  if (there !== navigation) setNavigation(there);
+  const nav = useMemo(() => settled(navigation, byId, grouped, hasRequests), [navigation, byId, grouped, hasRequests]);
+  const settleRef = useRef((n: Nav) => n);
+  settleRef.current = (n) => settled(n, byId, grouped, hasRequests);
+  const go = useCallback((step: (nav: Nav) => Nav) => setNavigation((n) => step(settleRef.current(n))), []);
+  /** Also for one that is still on its way, such as a replay. */
+  const openEntry = useCallback((id: string) => go((n) => ({ ...n, wanted: id })), [go]);
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  /** For a resend, called as it starts: what it returns leads to the replay. */
+  const onSend = useCallback(() => {
+    const from = navRef.current;
+    return (id: string) => go((n) => toReplay(n, from, id));
+  }, [go]);
+  const close = useCallback(() => go(back), [go]);
+  const { tab } = nav;
+  const sorted = sortedRuns[tab] === run;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the lists of another run start over
+  const places = useMemo<Record<Tab, Place>>(() => ({ calls: newPlace(), requests: newPlace() }), [run]);
+
+  // Both tabs: Outgoing says how many requests failed that it has nothing on.
+  const listed = useMemo(() => listedIn(tab, requests, grouped), [tab, requests, grouped]);
+  const matching = useMemo(() => matchingIn(tab, listed, tree, terms, picks), [tab, listed, tree, terms, picks]);
+  const otherTab: Tab = tab === 'calls' ? 'requests' : 'calls';
+  const inOther = useMemo(
+    () => matchingIn(otherTab, listedIn(otherTab, requests, false), tree, terms, picks),
+    [otherTab, requests, tree, terms, picks]
+  );
+  const alone = useMemo(() => (tab === 'calls' ? inOther.filter((r) => failedAlone(r, tree)).length : 0), [tab, inOther, tree]);
+  const isBad = useMemo(() => failedIn(tab, tree), [tab, tree]);
+  const failed = useMemo(() => matching.filter(isBad).length, [matching, isBad]);
+  const filtered = useMemo(() => (failedOnly ? failedRows(tab, matching, tree) : matching), [failedOnly, tab, matching, tree]);
+  const total = useMemo(() => countedIn(tab, listed).length, [tab, listed]);
+  const shown = useMemo(() => countedIn(tab, filtered).length, [tab, filtered]);
+
+  /** Changes with whatever chooses the rows or their order. */
+  const chosen = [failedOnly, deferredFilter, ...activePicks(picks).map((p) => p.label)].join(' ');
+  const view = [tab, grouped, sorted, chosen].join(' ');
+  // Kept as it was when the list was sorted: a call that finishes would move rows under the pointer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when another view is asked for
+  const ranks = useMemo(() => (sorted ? slowestFirst(filtered, Date.now()) : null), [view]);
+  const rows = useMemo(() => {
+    const inOrder = toRows(listed, filtered, tree, grouped && tab === 'calls', collapsed);
+    return ranks ? ranked(inOrder, ranks, tree) : inOrder;
+  }, [listed, filtered, tree, grouped, tab, collapsed, ranks]);
+
+  // On a phone the open entry covers the list, and with it that nothing matches any more.
+  const chosenRef = useRef(chosen);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when another filter is chosen: a link may lead to an entry that it hides
+  useEffect(() => {
+    if (chosenRef.current === chosen) return;
+    chosenRef.current = chosen;
+    if (rows.length === 0 && document.getElementById('list')?.clientHeight === 0) go((n) => back({ ...n, inner: null }));
+  }, [chosen]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
-  // Stops at the first inbound request, so a long scan happens only in a short list.
-  const answered = useMemo(() => requests.length >= 50 || requests.some((r) => r.source === 'inbound'), [requests]);
 
   useEffect(() => {
-    const onHash = () => setSelectedId(idFromHash());
+    const onHash = () => {
+      const id = idFromHash();
+      if (id) openEntry(id);
+      else go((n) => back({ ...n, inner: null }));
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  }, [go, openEntry]);
 
-  // In step with what is selected, or the same link followed twice would do
+  // In step with what is open, or the same link followed twice would do
   // nothing the second time.
+  const shownId = nav.wanted ?? openId(nav);
   useEffect(() => {
-    if (idFromHash() === selectedId) return;
-    history.replaceState(null, '', selectedId ? `#${encodeURIComponent(selectedId)}` : location.pathname + location.search);
-  }, [selectedId]);
+    if (idFromHash() === shownId) return;
+    history.replaceState(null, '', shownId ? `#${encodeURIComponent(shownId)}` : location.pathname + location.search);
+  }, [shownId]);
 
-  // Escape: leave the filter box first, then close the detail pane. Open
-  // dropdown menus own the key themselves and must not also close the pane.
+  const { menuFor, openMenu, menu } = useRowMenu({
+    byId,
+    tree,
+    mocks,
+    grouped: grouped && tab === 'calls',
+    bothTabs: hasRequests,
+    stopped: connection === 'lost',
+    onHide: (r, term) => {
+      setFilterText(withTerm(filterText, term));
+      if (nav.selected[tab] === r.id) go((n) => back({ ...n, inner: null }));
+    },
+    onOnlyHost: (r) => setFilterText(onlyHost(filterText, hostOf(r.url), requests)),
+    onUnhide: (term) => setFilterText(withoutTerm(filterText, term)),
+    onSend,
+  });
+
+  const openMenuOfOpen = useCallback(() => {
+    const { inner, selected, tab } = navRef.current;
+    const id = openId(navRef.current);
+    if (!id) return false;
+    const boxOf = (el: Element | null) => {
+      const box = el?.getBoundingClientRect();
+      return box?.width ? box : null;
+    };
+    // A call that is open inside its request has no row of its own.
+    const row = tab === 'requests' && inner ? null : document.querySelector(`#list tr[data-id="${CSS.escape(selected[tab] ?? '')}"]`);
+    const at = menuPoint(boxOf(row), boxOf(document.getElementById('list')), boxOf(document.querySelector('.pane-title') ?? document.getElementById('detail')));
+    if (at) openMenu(id, at.x, at.y);
+    return at !== null;
+  }, [openMenu]);
+
+  // Escape: leave the filter box first, then go back to the request or the
+  // list. Open menus own the key themselves and must not also close the pane.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -136,14 +188,17 @@ export function App({ config }: { config: ViewConfig }) {
         active.blur();
         return;
       }
-      setSelectedId(null);
+      // What closes would take the focus with it.
+      if (active?.closest('#detail') && openId(back(navRef.current)) === null) focusList();
+      close();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  }, [close]);
 
-  // Keyboard: ↑/↓ (or k/j) walk the list, / jumps to the filter, ? shows them all. Typing in
-  // a field and open dialogs keep their keys.
+  // Keyboard: ↑/↓ (or k/j) walk the list or the calls of the open request, n goes to the next
+  // failure, Enter into the pane, m opens a menu, / jumps to the filter, ? shows them all. Typing in a field and
+  // open dialogs keep their keys, and the pane its arrows.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -160,181 +215,130 @@ export function App({ config }: { config: ViewConfig }) {
         setShowHelp(true);
         return;
       }
-      const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
-      if (!step || rows.length === 0) return;
+      if (e.key === 'Enter') {
+        // A button of the list has its own use for it.
+        if (t?.closest('button, a, [role="separator"], #detail')) return;
+        const pane = document.getElementById('detail');
+        if (!pane) return;
+        e.preventDefault();
+        pane.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key === 'm') {
+        if (openMenuOfOpen()) e.preventDefault();
+        return;
+      }
+      const step = stepOf(e.key, !!t?.closest('#detail'));
+      if (!step && e.key !== 'n') return;
       e.preventDefault();
-      setSelectedId((cur) => {
-        const at = cur ? rows.findIndex((row) => row.r.id === cur) : -1;
-        const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + step));
-        return rows[next].r.id;
+      go((n) => {
+        const among = walked(n, rows.map((row) => row.r), tree, byId);
+        // Inside a request it is about its calls, whatever failed in Incoming.
+        return step ? walk(n, among, step, places[n.tab].whole) : toNextFailed(n, among, n.inner && n.tab === 'requests' ? isFailed : stopsAt(n.tab, tree));
       });
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [rows]);
+  }, [rows, tree, byId, places, go, openMenuOfOpen]);
 
-  const byId = useMemo(() => new Map(requests.map((r) => [r.id, r])), [requests]);
-  const selected = selectedId ? (byId.get(selectedId) ?? null) : null;
+  const shownEntry = openId(nav);
+  const selected = shownEntry ? (byId.get(shownEntry) ?? null) : null;
   const parent = selected?.parentId ? (byId.get(selected.parentId) ?? null) : null;
   const original = selected?.replayOf ? (byId.get(selected.replayOf) ?? null) : null;
+  const inside = tab === 'requests' && nav.inner !== null;
 
   // The same functions on every render, so a row whose entry did not change is not drawn again.
-  const onRow = useCallback((id: string) => setSelectedId((cur) => (cur === id ? null : id)), []);
+  const onRow = useCallback((id: string) => go((n) => click(n, id)), [go]);
   const onFold = useCallback((id: string) => setCollapsed((s) => toggled(s, id)), []);
 
-  const clearChips = () => {
-    setMethods(new Set());
-    setStatuses(new Set());
-    setSources(new Set());
-    setDurMin('');
-    setDurMax('');
-  };
-
   // From what is on screen, so it works after netbridge has stopped, too.
-  const onExport = (kind: ExportKind, entries: readonly CapturedRequest[]) => {
+  const onExport = (kind: ExportKind, shownOnly: boolean) => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const entries = shownOnly ? exported(tab, filtered, requests) : requests;
     downloadBlob(exportFile(kind, entries, config.version ?? '0.0.0'), `netbridge-export-${stamp}.${kind}`);
   };
 
   return (
     <>
-      <header>
-        <div
-          id="live"
-          className={connection === 'live' ? 'on' : ''}
-          role="img"
-          aria-label={connection === 'live' ? 'live' : 'not connected'}
-          title={connection === 'live' ? 'live: new requests appear as they happen' : 'not connected to netbridge'}
-        />
-        <h1 title="the network tab your server never had">
-          netbridge{' '}
-          {config.version && (
-            <span className="version" title="netbridge version">
-              v{config.version}
-            </span>
-          )}
-        </h1>
-        <div className="filterbox">
-          <input
-            id="filter"
-            type="text"
-            placeholder="filter: text, status:5xx, -host:…"
-            aria-label="filter requests"
-            aria-describedby="count"
-            title={FILTER_HELP}
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-          />
-          <button
-            type="button"
-            className="help"
-            title="keys and filter syntax (?)"
-            aria-label="keys and filter syntax"
-            onClick={() => setShowHelp(true)}
-          >
-            <CircleHelp aria-hidden />
-          </button>
-          <span id="count" title={hidden > 0 ? `${hidden} hidden by the filter` : 'requests in the list'}>
-            {filterText || anyStructured ? `${filtered.length}/${listed.length}` : listed.length}
-          </span>
-        </div>
-        <div className="actions">
-          <button type="button" title="calls, failures and timing per backend" onClick={() => setShowHosts(true)}>
-            <Server aria-hidden />
-            <span className="lbl">hosts</span>
-          </button>
-          <button
-            type="button"
-            className={enabledMocks ? 'on' : ''}
-            title="mock rules: answer, delay or fail the app's outbound calls"
-            onClick={() => setShowMocks(true)}
-          >
-            <FlaskConical aria-hidden />
-            <span className="lbl-narrow">mocks</span>
-            {enabledMocks > 0 && <span title="rules on">{enabledMocks}</span>}
-          </button>
-          <button
-            type="button"
-            className="agent"
-            title="connect an AI agent: the MCP server or the HTTP API"
-            onClick={() => setShowAgent(true)}
-          >
-            <Bot aria-hidden />
-            <span className="lbl">AI agent</span>
-          </button>
-          <ExportMenu onExport={onExport} all={requests} shown={hidden > 0 ? filtered : null} />
-          <button
-            type="button"
-            title="clear the list"
-            aria-label="clear the list"
-            onClick={async () => {
-              await clearAll();
-              setSelectedId(null);
-            }}
-          >
-            <Trash2 aria-hidden />
-            <span className="lbl">clear</span>
-          </button>
-          <ThemeToggle />
-          <SettingsMenu
-            onAgent={() => setShowAgent(true)}
-            onHelp={() => setShowHelp(true)}
-            grouped={grouped}
-            onGrouped={(g) => {
-              setGrouped(g);
-              try {
-                localStorage.setItem(GROUP_KEY, g ? '1' : '0');
-              } catch {
-                /* ignore */
-              }
-            }}
-          />
-        </div>
-      </header>
+      <TopBar
+        tabs={hasRequests && <Tabs tab={tab} alone={alone} onTab={(to) => go((n) => switchTo(n, to))} />}
+        requests={requests}
+        text={filterText}
+        onText={setFilterText}
+        picks={picks}
+        onPicks={setPicks}
+        failed={failed}
+        failedOnly={failedOnly}
+        onFailedOnly={setFailedOnly}
+        shown={shown}
+        total={total}
+        withRequests={tab === 'requests' || grouped}
+        shownExport={() => exportLabel(tab, filtered, requests)}
+        withCalls={tab === 'requests'}
+        mocksOn={enabledMocks}
+        version={config.version}
+        actions={{
+          onHosts: () => setShowHosts(true),
+          onMocks: () => setShowMocks(true),
+          onAgent: () => setShowAgent(true),
+          onSettings: () => setShowSettings(true),
+          onHelp: () => setShowHelp(true),
+          onExport,
+          onClear: async () => {
+            await clearAll();
+            setNavigation((n) => ({ ...START, tab: n.tab }));
+          },
+        }}
+      />
       {connection === 'lost' && (
         <div id="lost" role="status">
           netbridge isn't running any more: this is what it had captured, and export still saves it. Once it runs again, the list starts over.
         </div>
       )}
       <UnseenClients clients={unseen} />
-      <FilterBar
-        requests={requests}
-        methods={methods}
-        statuses={statuses}
-        sources={sources}
-        durMin={durMin}
-        durMax={durMax}
-        onToggleMethod={(m) => setMethods((s) => toggled(s, m))}
-        onToggleStatus={(st) => setStatuses((s) => toggled(s, st))}
-        onToggleSource={(src) => setSources((s) => toggled(s, src))}
-        onDurMin={setDurMin}
-        onDurMax={setDurMax}
-        onClear={clearChips}
-      />
       <main className={selected ? 'has-detail' : ''}>
         <RequestTable
+          key={tab}
+          tab={tab}
           rows={rows}
-          total={listed.length}
           tree={tree}
           byId={byId}
-          selectedId={selectedId}
+          selectedId={nav.selected[tab]}
           onSelect={onRow}
+          grouped={grouped && tab === 'calls'}
           collapsed={collapsed}
           onToggleCollapsed={onFold}
-          connection={connection}
-          answered={answered}
-          onHelp={() => setShowHelp(true)}
-          onClearFilter={() => {
-            setFilterText('');
-            clearChips();
-          }}
-        />
+          sorted={sorted}
+          onSort={(on) => setSortedRuns((runs) => ({ ...runs, [tab]: on ? run : undefined }))}
+          place={places[tab]}
+          view={view}
+          failed={isBad}
+          menuFor={menuFor}
+          onMenu={openMenu}
+          onOpenMenu={openMenuOfOpen}
+        >
+          {requests.length === 0 && <FirstRun connection={connection} grouped={grouped} onHelp={() => setShowHelp(true)} />}
+          {grouped && !hasRequests && rows.length > 0 && total < FIRST_RUN_ROWS && <OutsideNote />}
+          {total > 0 && rows.length === 0 && (
+            <NothingMatches
+              hidden={total}
+              what={tab === 'requests' ? 'request' : 'call'}
+              elsewhere={hasRequests && !failedOnly && inOther.length > 0 ? `${inOther.length} in ${tab === 'calls' ? 'Incoming' : 'Outgoing'}` : null}
+              onElsewhere={() => go((n) => switchTo(n, otherTab))}
+              onClear={() => {
+                setFilterText('');
+                setPicks(NO_PICKS);
+                setFailedOnly(false);
+              }}
+            />
+          )}
+        </RequestTable>
         <ErrorBoundary
           resetKey={selected ? `${selected.id} ${selected.state}` : ''}
           fallback={(error) => (
             <div id="detail" className="open">
               <div className="inner">
-                <button type="button" className="close" aria-label="close" onClick={() => setSelectedId(null)}>
+                <button type="button" className="close" aria-label="close" onClick={close}>
                   ✕
                 </button>
                 <h2>{selected?.url}</h2>
@@ -353,8 +357,14 @@ export function App({ config }: { config: ViewConfig }) {
             parent={parent}
             original={original}
             tree={tree}
-            onClose={() => setSelectedId(null)}
-            onSelectEntry={setSelectedId}
+            inside={inside}
+            came={nav.came}
+            stopped={connection === 'lost'}
+            onClose={close}
+            onOpenRequest={openEntry}
+            onOpenCall={(id) => go((n) => openCall(n, id))}
+            onSelectEntry={openEntry}
+            onSend={onSend}
           />
         </ErrorBoundary>
       </main>
@@ -362,8 +372,10 @@ export function App({ config }: { config: ViewConfig }) {
       <div className="sr-only" aria-live="polite">
         {selected ? `${selected.method} ${pathOf(selected.url)} ${statusName(selected) || selected.state}` : ''}
       </div>
+      {menu}
       {showMocks && <MocksDialog rules={mocks} onClose={() => setShowMocks(false)} />}
       {showAgent && <AgentDialog onClose={() => setShowAgent(false)} />}
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
       {showHelp && <HelpDialog onClose={() => setShowHelp(false)} />}
       {showHosts && (
         <HostsDialog
@@ -371,13 +383,8 @@ export function App({ config }: { config: ViewConfig }) {
           onClose={() => setShowHosts(false)}
           onPick={(host) => {
             setShowHosts(false);
-            // Swap any host: term for this one; keep the rest of the filter,
-            // but for what would hide every call to it, such as an --hide.
-            const calls = requests.filter((r) => r.source !== 'inbound' && hostOf(r.url) === host);
-            const rest = filterText
-              .split(/\s+/)
-              .filter((t) => t && !/^-?(host|domain):/i.test(t) && calls.some((r) => matchesFilter(r, parseFilter(t))));
-            setFilterText([...rest, `host:=${host}`].join(' '));
+            setFilterText(onlyHost(filterText, host, requests));
+            if (tab === 'requests') go((n) => switchTo(n, 'calls'));
           }}
         />
       )}

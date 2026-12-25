@@ -26,9 +26,9 @@ claude mcp add netbridge -- npx -y netbridge mcp
 
 It finds the running collector on ports 4499 to 4518. With several running, it takes the one started in the agent's directory or closest to it, and names the others. The tools that change something (`resend_request`, `clear_requests`, `set_mock`, `delete_mock`) don't touch an app from an unrelated directory unless the agent passes its `port`. Set `NETBRIDGE_PORT` in its environment to pin one. It speaks the 2026-07-28 version of MCP as well as the older ones.
 
-**The briefing.** The **AI agent** button in the header, also under "connect an agent" in the settings menu, has the MCP command for Claude Code and a config block for Cursor, Claude Desktop and other clients. Its **copy briefing** button is for agents without MCP. It copies a short text that lists the endpoints below, with a curl example, and explains how to read an entry. Paste it into the chat and the agent can read your traffic on its own.
+**The briefing.** **Connect an AI agent** in the ⋯ menu has the MCP command for Claude Code and a config block for Cursor, Claude Desktop and other clients. Its **copy briefing** button is for agents without MCP. It copies a short text that lists the endpoints below, with a curl example, and explains how to read an entry. Paste it into the chat and the agent can read your traffic on its own.
 
-**The AI prompt.** "AI prompt" in a request's copy menu copies the whole call, the lines of code that made it, and a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
+**The AI prompt.** **Copy for agent** in the **⋯** menu of an open call copies the whole call, the lines of code that made it, and a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
 
 The endpoints, all on `127.0.0.1`:
 

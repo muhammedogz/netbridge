@@ -73,6 +73,24 @@ describe('LiveTable', () => {
     assert.deepEqual(seqs(t), ['b:1']);
   });
 
+  it('says when the rows are those of another run, or a clear took them', () => {
+    const t = new LiveTable();
+    t.opened();
+    t.snapshot([entry('a')]);
+    const first = t.run;
+    t.opened();
+    t.snapshot([entry('a'), entry('b')]);
+    t.event(event('c', 'end'));
+    assert.equal(t.run, first);
+    t.clear();
+    const second = t.run;
+    assert.notEqual(second, first);
+    t.event(event('d', 'end'));
+    t.opened();
+    t.snapshot([entry('x')]);
+    assert.notEqual(t.run, second);
+  });
+
   it('derives what the rows show from the bodies', () => {
     const t = new LiveTable();
     t.opened();

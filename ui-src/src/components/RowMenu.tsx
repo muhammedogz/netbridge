@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useR
 import type { MockRule } from '../../../src/protocol';
 import { copyText, downloadEntry, formatRequestCurl, formatRequestGrpcurl, formatRequestPrompt, isGrpcCall, resendRequest } from '../lib';
 import { formatForAgent, formatWithCalls } from '../requestText';
+import { hidingTerm, termText } from '../filter';
 import { type RowAction, mockOf, rowItems } from '../rowMenu';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
@@ -90,20 +91,25 @@ const failing = (r: CapturedRequest) => ({
 });
 
 const NOTE_MS = 3000;
+/** With a button to press. */
+const UNDO_MS = 8000;
 
 interface Options {
   byId: ReadonlyMap<string, CapturedRequest>;
   tree: Tree;
   mocks: readonly MockRule[];
   grouped: boolean;
-  onHide: (r: CapturedRequest) => void;
+  /** Whether there are two tabs: a filter counts for both. */
+  bothTabs: boolean;
+  onHide: (r: CapturedRequest, term: string) => void;
+  onUnhide: (term: string) => void;
   onOnlyHost: (r: CapturedRequest) => void;
-  /** Shows an entry that may be still on its way here. */
-  onOpen: (id: string) => void;
+  /** A resend starts: what it returns leads to the replay, unless the user went elsewhere in the meantime. */
+  onSend: () => (id: string) => void;
 }
 
 /** The menu of the rows, with the dialogs it opens and a line that says what became of an action. */
-export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onOpen }: Options): {
+export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, onHide, onUnhide, onOnlyHost, onSend }: Options): {
   /** The entry whose menu is open. */
   menuFor: string | null;
   openMenu: (id: string, x: number, y: number) => void;
@@ -111,13 +117,13 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
 } {
   const [at, setAt] = useState<{ r: CapturedRequest; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<{ kind: 'edit' | 'mock'; r: CapturedRequest } | null>(null);
-  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [note, setNote] = useState<{ text: string; bad?: boolean; hides?: string } | null>(null);
   const byIdRef = useRef(byId);
   byIdRef.current = byId;
 
   useEffect(() => {
     if (!note) return;
-    const t = setTimeout(() => setNote(null), NOTE_MS);
+    const t = setTimeout(() => setNote(null), note.hides ? UNDO_MS : NOTE_MS);
     return () => clearTimeout(t);
   }, [note]);
 
@@ -141,6 +147,11 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
     }
   };
 
+  const resend = async (id: string) => {
+    const onSent = onSend();
+    onSent((await resendRequest({ id })).id);
+  };
+
   const run = (r: CapturedRequest, action: RowAction) => {
     const inbound = r.source === 'inbound';
     close(true);
@@ -156,10 +167,7 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
       case 'agent':
         return said(copyText(inbound ? formatForAgent(r, tree) : formatRequestPrompt(r)), 'Copied for an agent');
       case 'resend':
-        return said(
-          resendRequest({ id: r.id }).then((sent) => onOpen(sent.id)),
-          'Sent again'
-        );
+        return said(resend(r.id), 'Sent again');
       case 'mock500':
         return said(saveMock(failing(r)), 'Mock on: the next call to this url gets a 500');
       case 'unmock':
@@ -167,8 +175,11 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
       case 'edit':
       case 'mock':
         return setDialog({ kind: action, r });
-      case 'hide':
-        return onHide(r);
+      case 'hide': {
+        const term = hidingTerm(r);
+        setNote({ text: `Hidden${bothTabs ? ' in both tabs' : ''}: ${termText(term)}`, hides: term });
+        return onHide(r, term);
+      }
       case 'only':
         return onOnlyHost(r);
       case 'download':
@@ -188,11 +199,24 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
           onClose={close}
         />
       )}
-      {dialog?.kind === 'edit' && <ResendDialog r={dialog.r} onClose={() => setDialog(null)} onResent={onOpen} />}
+      {dialog?.kind === 'edit' && <ResendDialog r={dialog.r} onClose={() => setDialog(null)} onSend={onSend} />}
       {dialog?.kind === 'mock' && <MockEditor initial={draftFromEntry(dialog.r)} onClose={() => setDialog(null)} />}
       {/* Always there: a status that comes with its text is not read out. */}
       <div role="status" className={note ? `toast${note.bad ? ' bad' : ''}` : 'sr-only'}>
         {note?.text}
+        {note?.hides && ' '}
+        {note?.hides && (
+          <button
+            type="button"
+            onClick={() => {
+              onUnhide(note.hides ?? '');
+              setNote(null);
+              document.getElementById('list')?.focus({ preventScroll: true });
+            }}
+          >
+            Undo
+          </button>
+        )}
       </div>
     </>
   );

@@ -7,10 +7,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadUi } from './ui-module.mjs';
 
-const { exported, failedIn, listedIn, matchingIn, ranked, slowestFirst, unseen } = loadUi('list.ts');
+const { exported, failedIn, listedIn, matchingIn, ranked, sameCalls, slowestFirst, unseen } = loadUi('list.ts');
 const nav = loadUi('nav.ts');
 const { codeParts, madeFor, nameTitle, rowName, statusText, tagsOf } = loadUi('rowText.ts');
-const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, withTerm } = loadUi('filter.ts');
+const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, termText, withTerm, withoutTerm } = loadUi('filter.ts');
 const { rowsAbove, shownTop, HEAD_HEIGHT } = loadUi('scroll.ts');
 const { rowItems } = loadUi('rowMenu.ts');
 const { buildTree, toRows } = loadUi('tree.ts');
@@ -76,8 +76,8 @@ describe('sorted by time', () => {
 
   it('has the slowest first, one that waits by the time so far', () => {
     const list = [quick, open, slow];
-    assert.equal(ids(ranked(flat(list), slowestFirst(list, 1500))), 'slow open quick');
-    assert.equal(ids(ranked(flat(list), slowestFirst(list, 9000))), 'open slow quick');
+    assert.equal(ids(ranked(flat(list), slowestFirst(list, 1500), tree)), 'slow open quick');
+    assert.equal(ids(ranked(flat(list), slowestFirst(list, 9000), tree)), 'open slow quick');
   });
 
   it('leaves every row where it is when a call ends, and new ones at the end', () => {
@@ -85,13 +85,41 @@ describe('sorted by time', () => {
     const ranks = slowestFirst(list, 1500);
     const ended = { ...open, state: 'done', durationMs: 5000 };
     const late = call('late', undefined, { durationMs: 7000 });
-    assert.equal(ids(ranked(flat([quick, ended, slow, late]), ranks)), 'slow open quick late');
+    assert.equal(ids(ranked(flat([quick, ended, slow, late]), ranks, tree)), 'slow open quick late');
   });
 
   it('keeps the calls of a request under it', () => {
     const grouped = toRows(all, all, tree, true, new Set());
     const ranks = new Map([['broken', 0], ['beat', 1], ['cart', 2]]);
-    assert.equal(ids(ranked(grouped, ranks)), 'broken fine beat cart me coupons');
+    assert.equal(ids(ranked(grouped, ranks, tree)), 'broken fine beat cart me coupons');
+  });
+
+  it('puts a request that is there for its calls only where the slowest of them belongs', () => {
+    const list = [
+      request('p1'), call('k1', 'p1', { durationMs: 10 }),
+      request('p2'), call('k2', 'p2', { durationMs: 90 }), call('k3', 'p2', { durationMs: 500 }),
+      // Matches itself, and goes by its own time then.
+      request('api.test', '/api.test', { durationMs: 200 }), call('k4', 'api.test', { durationMs: 900 }),
+    ];
+    const tree = buildTree(list);
+    const filtered = matchingIn('calls', list, tree, parseFilter('url:api.test'), NO_PICKS);
+    const sorted = (folded) => ids(ranked(toRows(list, filtered, tree, true, new Set(folded)), slowestFirst(filtered, 0), tree));
+    assert.equal(sorted([]), 'p2 k2 k3 api.test k4 p1 k1');
+    assert.equal(sorted(['p1', 'p2']), 'p2 api.test k4 p1');
+  });
+});
+
+describe('the bars of a row', () => {
+  it('are the same list until one of its calls changes', () => {
+    const [a, b] = [call('a', 'cart', { rev: 1 }), call('b', 'cart', { rev: 1 })];
+    const first = sameCalls(cart, [a, b]);
+    assert.equal(sameCalls(cart, [a, b]), first);
+    b.rev++;
+    const second = sameCalls(cart, [a, b]);
+    assert.notEqual(second, first);
+    assert.equal(sameCalls(cart, [a, b]), second);
+    assert.equal(sameCalls(cart, [a]).length, 1);
+    assert.equal(sameCalls(cart, [b])[0], b);
   });
 });
 
@@ -135,7 +163,7 @@ describe('what is new', () => {
 });
 
 describe('what is open', () => {
-  const { START, back, click, goTo, openCall, openId, settled, switchTo, toNextFailed, walk, walked } = nav;
+  const { START, arrived, back, click, goTo, openCall, openId, settled, switchTo, toNextFailed, toReplay, walk, walked } = nav;
   const inCalls = click(START, 'me');
   const inCart = openCall(goTo(START, cart), 'me');
 
@@ -191,6 +219,30 @@ describe('what is open', () => {
     assert.equal(openId(settled(inCalls, without('me'), false, true)), null);
     assert.equal(openId(settled(inCart, without('me'), false, true)), 'cart');
     assert.equal(openId(settled(inCart, without('cart'), false, true)), null);
+  });
+
+  it('leaves its tab as it is when it leaves the buffer, also after a link or an address led there', () => {
+    const later = new Map([...byId].filter(([key]) => key !== 'cart'));
+    for (const from of [{ ...inCalls, wanted: 'cart' }, click(START, 'cart')]) {
+      const there = arrived(from, byId, false);
+      assert.deepEqual([there.tab, openId(there), there.wanted], ['requests', 'cart', null]);
+      assert.equal(arrived(there, byId, false), there);
+      const after = settled(there, later, false, true);
+      assert.deepEqual([after.tab, openId(after), after.wanted], ['requests', null, null]);
+    }
+    assert.equal(arrived({ ...START, wanted: 'gone' }, byId, false).wanted, 'gone');
+  });
+
+  it('gives way to a replay only if it is still what was open when that was sent', () => {
+    const sent = (from, now) => toReplay(now, from, 'replay').wanted;
+    assert.equal(sent(inCalls, inCalls), 'replay');
+    assert.equal(sent(START, START), 'replay');
+    assert.equal(sent(inCart, inCart), 'replay');
+    assert.equal(sent(inCalls, back(inCalls)), null);
+    assert.equal(sent(inCalls, click(inCalls, 'fine')), null);
+    assert.equal(sent(inCart, back(inCart)), null);
+    assert.equal(sent(START, switchTo(START, 'requests')), null);
+    assert.equal(sent(START, { ...START, wanted: 'other' }), 'other');
   });
 
   it('stays open when the list is grouped or no longer is', () => {
@@ -287,11 +339,15 @@ describe('the menu of a row', () => {
     const samples = [at('/'), at('/orders'), at('/orders?a=1'), call('y', undefined, { gql: ['query GetUser'] }), at('/', { serverAction: { id: 'a', name: 'save' } })];
     for (const r of samples) assert.ok(hides(r, r), r.url);
     assert.ok(hides(at('/orders?a=1'), at('/orders?a=2')));
+    assert.ok(hides(at('/orders'), at('/orders?a=1')) && hides(at('/orders?a=1'), at('/orders')));
+    assert.ok(!hides(at('/orders?a=1'), at('/v2/orders?a=1')));
     assert.ok(!hides(at('/'), at('/orders')));
     assert.ok(!hides(at('/orders'), at('/orders/7')));
     assert.ok(!hides(samples[4], at('/')));
     assert.equal(withTerm('a ', '-b'), 'a -b');
     assert.equal(withTerm('a -b', '-b'), 'a -b');
+    assert.equal(withoutTerm('a -b c', '-b'), 'a c');
+    assert.deepEqual(samples.map((r) => termText(hidingTerm(r))), ['/', '/orders', '/orders', 'GetUser', 'save']);
   });
 
   it('shows one host, and keeps the rest of the filter', () => {

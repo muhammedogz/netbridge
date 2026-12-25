@@ -28,8 +28,10 @@ interface Props {
   onOpenRequest: (id: string) => void;
   /** Open a call of the request on screen. */
   onOpenCall: (id: string) => void;
-  /** Go to any other entry: a replay, or its original. */
+  /** Go to any other entry, such as the original of a replay. */
   onSelectEntry: (id: string) => void;
+  /** A resend starts: what it returns leads to the replay, unless the user went elsewhere in the meantime. */
+  onSend: () => (id: string) => void;
 }
 
 /** A dialog that belongs to an entry; it closes when another one is opened. */
@@ -40,15 +42,13 @@ export function DetailPane({ r, ...props }: Omit<Props, 'r'> & { r: CapturedRequ
 }
 
 function OpenEntry(props: Props) {
-  const { r, tree, onOpenCall, onSelectEntry } = props;
+  const { r, tree, onOpenCall, onSend } = props;
   const paneRef = useRef<HTMLDivElement>(null);
   const [asked, setDialog] = useState<Dialog | null>(null);
   const dialog = asked?.of === r.id ? asked : null;
   // By id: a resend that is under way, or failed, stays with its own entry.
   const [resending, setResending] = useState<ReadonlySet<string>>(new Set());
   const [failed, setFailed] = useState<{ id: string; error: string } | null>(null);
-  const currentRef = useRef(r.id);
-  currentRef.current = r.id;
 
   const shownRef = useRef(r.id);
   useLayoutEffect(() => {
@@ -61,14 +61,13 @@ function OpenEntry(props: Props) {
     if (document.activeElement === document.body) pane.focus({ preventScroll: true });
   }, [r.id]);
 
-  // It leads to the new entry, unless the user went elsewhere in the meantime.
   const resend = async () => {
     const { id } = r;
+    const onSent = onSend();
     setResending((all) => new Set(all).add(id));
     setFailed(null);
     try {
-      const entry = await resendRequest({ id });
-      if (currentRef.current === id) onSelectEntry(entry.id);
+      onSent((await resendRequest({ id })).id);
     } catch (err) {
       setFailed({ id, error: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -111,16 +110,7 @@ function OpenEntry(props: Props) {
         </div>
       </div>
       {dialog?.kind === 'mock' && <MockEditor initial={dialog.initial} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'resend' && (
-        <ResendDialog
-          r={r}
-          onClose={() => setDialog(null)}
-          onResent={(id) => {
-            setDialog(null);
-            if (currentRef.current === r.id) onSelectEntry(id);
-          }}
-        />
-      )}
+      {dialog?.kind === 'resend' && <ResendDialog r={r} onClose={() => setDialog(null)} onSend={onSend} />}
     </>
   );
 }

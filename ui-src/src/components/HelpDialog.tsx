@@ -14,7 +14,7 @@ const FILTER: [string, string][] = [
   ['-health', 'a leading minus hides what the word matches'],
   ['status:5xx', 'one attribute: url: host: path: method: status: source: from: op: kind:'],
   ['status:not_found', 'how a gRPC call ended, by the name of its code; status:404 finds it too'],
-  ['host:=localhost:80', 'with "=", the whole attribute and not a part of it'],
+  ['host:=localhost:80', 'with "=", the whole attribute and not a part of it; a path with any query'],
   ['from:lib/user.ts:12', 'made from this code: a file, a line of it, or a function'],
   ['op:GetUser', 'a GraphQL operation'],
   ['kind:page', 'what an inbound request was: page, navigation, prefetch, action or api'],

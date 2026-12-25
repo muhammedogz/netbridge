@@ -124,7 +124,7 @@ describe('the pane', () => {
     renderToStaticMarkup(
       createElement(DetailPane, {
         r, parent: null, original: null, tree: buildTree(all), inside: false,
-        onClose: noop, onOpenRequest: noop, onOpenCall: noop, onSelectEntry: noop, ...over,
+        onClose: noop, onOpenRequest: noop, onOpenCall: noop, onSelectEntry: noop, onSend: () => noop, ...over,
       })
     )
       .replace(/<[^>]+>/g, ' ')
@@ -135,6 +135,19 @@ describe('the pane', () => {
     const html = draw(call());
     for (const text of ['422 Unprocessable Entity', 'background', 'Sent', '1 header', 'Received', '129 ms waiting, 1 ms body', '2 headers', 'Resend'])
       assert.ok(html.includes(text), text);
+  });
+
+  it('shows the text of an event stream that has no events', () => {
+    const stream = (resBody) => draw(call({ status: 200, resHeaders: { 'content-type': 'text/event-stream' }, resBody }));
+    assert.match(stream('{"error":"overloaded"}'), /error.*overloaded/);
+    assert.match(stream('upstream gone'), /upstream gone/);
+    assert.match(stream('event: ping\ndata: 1\n\n'), /ping 1/);
+  });
+
+  it('names the operation of a GraphQL call that sent the bare query', () => {
+    const html = draw(call({ gql: ['query GetUser'], reqHeaders: { 'content-type': 'application/graphql' }, reqBody: 'query GetUser { me }' }));
+    assert.match(html, /1 header query GetUser query GetUser { me }/);
+    assert.ok(!html.includes('JSON as sent'));
   });
 
   it('links to the request, and back to it from inside', () => {

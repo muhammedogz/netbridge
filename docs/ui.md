@@ -6,7 +6,7 @@ Both tabs are in the order things came. A click on **Time** puts the slowest fir
 
 Click a row to open [it](#a-call) next to the list, which then keeps the status, method, time and name. In Calls, a grey bar on the left marks the other calls of the same request. Each tab remembers what you had open and where you were. The address of the page has the open entry in it, so a copied link leads back to it as long as netbridge has it.
 
-A right click on a row copies it, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host.
+A right click on a row copies it, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host. Hiding adds a term to the filter, which counts for both tabs; **Undo** in the note that says so takes it out again.
 
 | Key | Does |
 |---|---|
@@ -118,7 +118,7 @@ The filter box works like the one in the Chrome DevTools network panel. Terms se
 | `-order_id` | don't contain it. A leading `-` turns any term into an exclusion |
 | `url:/api/` | contain it in the url |
 | `host:localhost:4318` | go to that host (port included). `domain:` works too |
-| `host:=localhost:80` | go to exactly that host, so not to `localhost:8080`. A `=` after `host:`, `url:`, `path:`, `from:` or `op:` compares the whole value |
+| `host:=localhost:80` | go to exactly that host, so not to `localhost:8080`. A `=` after `host:`, `url:`, `path:`, `from:` or `op:` compares the whole value. `path:=/orders` finds `/orders?page=2` too, `path:=/orders?page=2` only that query |
 | `path:/v1/` | contain it in the path or query string |
 | `method:post` | use that method |
 | `status:404` `status:4xx` | got that status (`x` is any digit). `status:error` and `status:pending` match failed and in-flight requests, `status:not_found` a gRPC call that ended with this code |

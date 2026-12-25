@@ -17,19 +17,19 @@ import { UnseenClients } from './components/UnseenClients';
 import { hostOf, statusName } from '../../src/protocol';
 import { failedAlone } from './findings';
 import { exported, failedIn, isInbound, listedIn, matchingIn, ranked, slowestFirst } from './list';
-import { type Nav, START, type Tab, back, click, openCall, openId, settled, switchTo, toNextFailed, walk, walked } from './nav';
+import { type Nav, START, type Tab, arrived, back, click, openCall, openId, settled, switchTo, toNextFailed, toReplay, walk, walked } from './nav';
 import { buildTree, toRows } from './tree';
 import { type ExportKind, downloadBlob, downloadEntry, exportFile, pathOf } from './lib';
 import {
   NO_PICKS,
   type Picks,
   activePicks,
-  hidingTerm,
   isFailed,
   onlyHost,
   parseFilter,
   toggled,
   withTerm,
+  withoutTerm,
 } from './filter';
 import { useSettings } from './settings';
 import type { ViewConfig } from './types';
@@ -43,7 +43,7 @@ function idFromHash(): string | null {
 }
 
 export function App({ config }: { config: ViewConfig }) {
-  const { requests, connection, clearAll, mocks, unseen } = useRequests(config.bufferLimit);
+  const { requests, run, connection, clearAll, mocks, unseen } = useRequests(config.bufferLimit);
   const { grouped } = useSettings();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [showMocks, setShowMocks] = useState(false);
@@ -54,7 +54,9 @@ export function App({ config }: { config: ViewConfig }) {
   const [filterText, setFilterText] = useFilterText(config);
   const [picks, setPicks] = useState<Picks>(NO_PICKS);
   const [failedOnly, setFailedOnly] = useState(false);
-  const [sorted, setSorted] = useState(false);
+  // Only for the run it was asked for: the ranks of rows that are gone say nothing about new ones.
+  const [sortedRun, setSortedRun] = useState<number | null>(null);
+  const sorted = sortedRun === run;
   // Defer the expensive scan (bodies can total hundreds of MB) so keystrokes
   // render immediately and the row list catches up a frame later.
   const deferredFilter = useDeferredValue(filterText);
@@ -67,16 +69,25 @@ export function App({ config }: { config: ViewConfig }) {
 
   // `#<id>` opens an entry: the overlay's "open in netbridge" links here.
   const [navigation, setNavigation] = useState<Nav>(() => ({ ...START, wanted: idFromHash() }));
+  const there = arrived(navigation, byId, grouped);
+  if (there !== navigation) setNavigation(there);
   const nav = useMemo(() => settled(navigation, byId, grouped, hasRequests), [navigation, byId, grouped, hasRequests]);
   const settleRef = useRef((n: Nav) => n);
   settleRef.current = (n) => settled(n, byId, grouped, hasRequests);
   const go = useCallback((step: (nav: Nav) => Nav) => setNavigation((n) => step(settleRef.current(n))), []);
   /** Also for one that is still on its way, such as a replay. */
   const openEntry = useCallback((id: string) => go((n) => ({ ...n, wanted: id })), [go]);
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  /** For a resend, called as it starts: what it returns leads to the replay. */
+  const onSend = useCallback(() => {
+    const from = navRef.current;
+    return (id: string) => go((n) => toReplay(n, from, id));
+  }, [go]);
   const close = useCallback(() => go(back), [go]);
   const { tab } = nav;
-  const placesRef = useRef<Record<Tab, Place>>(null);
-  placesRef.current ??= { calls: newPlace(), requests: newPlace() };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the lists of another run start over
+  const places = useMemo<Record<Tab, Place>>(() => ({ calls: newPlace(), requests: newPlace() }), [run]);
 
   // Both tabs: Calls says how many requests failed that it has nothing on.
   const listed = useMemo(() => listedIn(tab, requests, grouped), [tab, requests, grouped]);
@@ -98,7 +109,7 @@ export function App({ config }: { config: ViewConfig }) {
   const ranks = useMemo(() => (sorted ? slowestFirst(filtered, Date.now()) : null), [view]);
   const rows = useMemo(() => {
     const inOrder = toRows(listed, filtered, tree, grouped && tab === 'calls', collapsed);
-    return ranks ? ranked(inOrder, ranks) : inOrder;
+    return ranks ? ranked(inOrder, ranks, tree) : inOrder;
   }, [listed, filtered, tree, grouped, tab, collapsed, ranks]);
   const enabledMocks = mocks.filter((m) => m.enabled).length;
 
@@ -125,12 +136,14 @@ export function App({ config }: { config: ViewConfig }) {
     tree,
     mocks,
     grouped: grouped && tab === 'calls',
-    onHide: (r) => {
-      setFilterText(withTerm(filterText, hidingTerm(r)));
+    bothTabs: hasRequests,
+    onHide: (r, term) => {
+      setFilterText(withTerm(filterText, term));
       if (nav.selected[tab] === r.id) go((n) => back({ ...n, inner: null }));
     },
     onOnlyHost: (r) => setFilterText(onlyHost(filterText, hostOf(r.url), requests)),
-    onOpen: openEntry,
+    onUnhide: (term) => setFilterText(withoutTerm(filterText, term)),
+    onSend,
   });
 
   // Escape: leave the filter box first, then go back to the request or the
@@ -233,7 +246,6 @@ export function App({ config }: { config: ViewConfig }) {
           onExport,
           onClear: async () => {
             await clearAll();
-            placesRef.current = null;
             setNavigation((n) => ({ ...START, tab: n.tab }));
           },
         }}
@@ -257,8 +269,8 @@ export function App({ config }: { config: ViewConfig }) {
           collapsed={collapsed}
           onToggleCollapsed={onFold}
           sorted={sorted}
-          onSort={setSorted}
-          place={placesRef.current[tab]}
+          onSort={(on) => setSortedRun(on ? run : null)}
+          place={places[tab]}
           view={view}
           latest={requests.at(-1)?.seq ?? 0}
           failed={isBad}
@@ -310,6 +322,7 @@ export function App({ config }: { config: ViewConfig }) {
             onOpenRequest={openEntry}
             onOpenCall={(id) => go((n) => openCall(n, id))}
             onSelectEntry={openEntry}
+            onSend={onSend}
           />
         </ErrorBoundary>
       </main>

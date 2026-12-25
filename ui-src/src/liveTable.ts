@@ -22,6 +22,8 @@ function derive(r: CapturedRequest): void {
  * looks at.
  */
 export class LiveTable {
+  /** Goes up when the table was emptied, or filled anew by another run of netbridge. */
+  run = 0;
   private store: RequestStore;
   private lastSeq = 0;
   /** The numbers rows had before a reconnect, to keep them. */
@@ -53,7 +55,10 @@ export class LiveTable {
       const sameRun = part.some((e) => seqs.has(e.id));
       this.store = new RequestStore(this.bufferLimit);
       this.seqs = sameRun ? seqs : new Map();
-      if (!sameRun) this.lastSeq = 0;
+      if (!sameRun) {
+        this.lastSeq = 0;
+        this.run++;
+      }
     }
     for (const { state, ...entry } of part) this.event({ ...entry, phase: PHASE[state] ?? 'start' });
   }
@@ -70,5 +75,6 @@ export class LiveTable {
   clear(): void {
     this.store.clear();
     this.lastSeq = 0;
+    this.run++;
   }
 }

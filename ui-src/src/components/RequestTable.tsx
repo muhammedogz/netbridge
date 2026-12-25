@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { failedAlone, findings } from '../findings';
 import { isFailed } from '../filter';
-import { isInbound, unseen } from '../list';
+import { isInbound, sameCalls, unseen } from '../list';
 import { counted } from '../names';
 import type { Tab } from '../nav';
 import { type InView, keptTop, rowsAbove, shownTop } from '../scroll';
@@ -245,7 +245,7 @@ export function RequestTable({
     const parent = isInbound(r) ? r : parentOf(r);
     if (!parent) return { bars: NO_CALLS };
     const calls = callsOf(parent);
-    return { bars: parent === r ? calls : [r], barsOf: parent, barsEnd: endOfAll(parent, calls, now) };
+    return { bars: sameCalls(r, parent === r ? calls : [r]), barsOf: parent, barsEnd: endOfAll(parent, calls, now) };
   };
 
   return (

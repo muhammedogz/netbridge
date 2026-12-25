@@ -36,11 +36,12 @@ function editedBody(r: CapturedRequest, draft: Draft): Pick<ResendPayload, 'body
 export function ResendDialog({
   r,
   onClose,
-  onResent,
+  onSend,
 }: {
   r: CapturedRequest;
   onClose: () => void;
-  onResent: (id: string) => void;
+  /** Called as it is sent: what it returns takes the id of the replay. */
+  onSend: () => (id: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(r));
   const [pending, setPending] = useState(false);
@@ -58,6 +59,7 @@ export function ResendDialog({
   const submit = async () => {
     setPending(true);
     setError(null);
+    const onSent = onSend();
     try {
       const entry = await resendRequest({
         id: r.id,
@@ -70,7 +72,7 @@ export function ResendDialog({
         replaceHeaders: true,
         ...editedBody(r, draft),
       });
-      onResent(entry.id);
+      onSent(entry.id);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

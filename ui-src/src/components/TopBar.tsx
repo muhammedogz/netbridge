@@ -11,7 +11,7 @@ const FILTER_HELP = [
   'text: url, method, status, error, headers, bodies',
   '-term: hide what the term matches',
   'url: host: path: method: status: source: from: op: kind: match one attribute',
-  'host:=localhost:80: with "=", the whole attribute and not a part of it',
+  'host:=localhost:80: with "=", the whole attribute and not a part of it; a path with any query',
   'from: the code that made the call: a file, a line such as lib/user.ts:12, or a function',
   'op: a GraphQL operation; kind: page, navigation, prefetch, action or api',
   'keys: / focuses this box; ↑ ↓ (or k j) walk the list; Esc closes what is open; ? shows them all',

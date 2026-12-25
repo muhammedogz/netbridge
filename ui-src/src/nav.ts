@@ -32,23 +32,37 @@ export function goTo(nav: Nav, r: CapturedRequest): Nav {
 }
 
 /**
- * What of it holds for the entries there are now. The oldest leave a full
- * buffer, and what was open goes with them. Without grouping, Calls has no
- * row for a request that was opened there, so that one is in Requests.
+ * Moves to where an entry is shown: to one that was waited for, once it is
+ * there, and without grouping from Calls to Requests with a request, which
+ * has no row in Calls then. To be kept: worked out anew each time, the old
+ * tab would be back when the entry leaves the buffer. The same object when
+ * there is nothing to move.
  */
-export function settled(nav: Nav, byId: ReadonlyMap<string, CapturedRequest>, grouped: boolean, hasRequests: boolean): Nav {
+export function arrived(nav: Nav, byId: ReadonlyMap<string, CapturedRequest>, grouped: boolean): Nav {
   const wanted = nav.wanted === null ? undefined : byId.get(nav.wanted);
   if (wanted) nav = goTo(nav, wanted);
+  const { calls, requests } = nav.selected;
+  if (grouped || !calls || byId.get(calls)?.source !== 'inbound') return nav;
+  if (nav.tab === 'requests') return { ...nav, selected: { calls: null, requests } };
+  return { ...nav, tab: 'requests', selected: { calls: null, requests: calls }, inner: null };
+}
+
+/**
+ * What of it holds for the entries there are now. The oldest leave a full
+ * buffer, and what was open closes with them; the tab stays. Not to be kept:
+ * after a reconnect the entries come back in parts.
+ */
+export function settled(nav: Nav, byId: ReadonlyMap<string, CapturedRequest>, grouped: boolean, hasRequests: boolean): Nav {
+  const { tab, selected, inner, wanted } = arrived(nav, byId, grouped);
   const held = (id: string | null) => (id !== null && byId.has(id) ? id : null);
-  let { tab } = nav;
-  let calls = held(nav.selected.calls);
-  let requests = held(nav.selected.requests);
-  let inner = requests && held(nav.inner);
-  if (!grouped && calls && byId.get(calls)?.source === 'inbound') {
-    if (tab === 'calls') [tab, requests, inner] = ['requests', calls, null];
-    calls = null;
-  }
-  return { tab: hasRequests ? tab : 'calls', selected: { calls, requests }, inner, wanted: nav.wanted };
+  const requests = held(selected.requests);
+  return { tab: hasRequests ? tab : 'calls', selected: { calls: held(selected.calls), requests }, inner: requests && held(inner), wanted };
+}
+
+/** To a replay, unless something else was opened since `from`, when it was sent, or that was closed. */
+export function toReplay(nav: Nav, from: Nav, id: string): Nav {
+  const same = nav.tab === from.tab && openId(nav) === openId(from) && nav.wanted === from.wanted;
+  return same ? { ...nav, wanted: id } : nav;
 }
 
 const select = (nav: Nav, id: string | null): Nav => ({

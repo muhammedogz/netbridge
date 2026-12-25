@@ -9,6 +9,7 @@
  *   status:not_found     a status, or the code of a gRPC call by name
  *   host:localhost:4318  keyed: url, host, path, method, status, source, from, op (GraphQL), kind
  *   host:=localhost:80   a leading "=" takes the whole attribute, not a part of it
+ *   path:=/orders        that path, with any query or none
  *   op:=getuser          of an operation, its type or its name
  *   from:lib/user.ts:12  made from this code: a file, a line of it, or a function
  *
@@ -115,8 +116,8 @@ function contains(r: CapturedRequest, text: string, hay: () => string): boolean 
 interface UrlParts {
   /** As it stands in the url, and with the port it goes to by default. */
   hosts: string[];
-  /** With the query. */
-  path: string;
+  /** With the query, and without it. */
+  paths: string[];
 }
 
 /** What the keyed terms look at. */
@@ -124,11 +125,11 @@ function urlParts(url: string): UrlParts {
   try {
     const u = new URL(url);
     const hosts = u.port ? [u.host] : [u.host, `${u.host}:${u.protocol === 'https:' ? 443 : 80}`];
-    return { hosts: hosts.map((host) => host.toLowerCase()), path: (u.pathname + u.search).toLowerCase() };
+    return { hosts: hosts.map((host) => host.toLowerCase()), paths: [u.pathname + u.search, u.pathname].map((path) => path.toLowerCase()) };
   } catch {
     // Unparseable url: match host: and path: against the whole string.
     const whole = url.toLowerCase();
-    return { hosts: [whole], path: whole };
+    return { hosts: [whole], paths: [whole] };
   }
 }
 
@@ -165,7 +166,7 @@ export function matchesFilter(r: CapturedRequest, terms: readonly FilterTerm[]):
         hit = (parts ??= urlParts(r.url)).hosts.some(has);
         break;
       case 'path':
-        hit = has((parts ??= urlParts(r.url)).path);
+        hit = (parts ??= urlParts(r.url)).paths.some(has);
         break;
       case 'method':
         hit = r.method.toLowerCase() === t.value;
@@ -239,8 +240,7 @@ export function hidingTerm(r: CapturedRequest): string {
   // On the path of the page it is called from, which would go too.
   if (r.serverAction?.name) return `-${r.serverAction.name}`;
   try {
-    const { pathname, search } = new URL(r.url);
-    return search ? `-path:${pathname}?` : `-path:=${pathname}`;
+    return `-path:=${new URL(r.url).pathname}`;
   } catch {
     return `-url:=${r.url}`;
   }
@@ -249,6 +249,16 @@ export function hidingTerm(r: CapturedRequest): string {
 export function withTerm(filter: string, term: string): string {
   return filter.split(/\s+/).includes(term) ? filter : `${filter.trim()} ${term}`.trim();
 }
+
+export function withoutTerm(filter: string, term: string): string {
+  return filter
+    .split(/\s+/)
+    .filter((t) => t && t !== term)
+    .join(' ');
+}
+
+/** What a hidingTerm() is about: the path, or the name of the operation or action. */
+export const termText = (term: string) => term.replace(/^-(?:\w+:=)?/, '');
 
 /** The filter for the calls to one host. The rest stays, but for what would hide each of its calls, such as an --hide. */
 export function onlyHost(filter: string, host: string, requests: readonly CapturedRequest[]): string {

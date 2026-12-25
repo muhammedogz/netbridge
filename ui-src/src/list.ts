@@ -62,16 +62,33 @@ export function slowestFirst(entries: readonly CapturedRequest[], now: number): 
 /**
  * Rows in the order of `ranks`, a request with its calls under it. The ranks
  * stand from when the list was sorted, so that nothing moves when a call
- * finishes; what came later is at the end.
+ * finishes; what came later is at the end. A request that is there for its
+ * calls only has no rank, and goes by the slowest of those.
  */
-export function ranked(rows: readonly Row[], ranks: ReadonlyMap<string, number>): Row[] {
-  const blocks: Row[][] = [];
+export function ranked(rows: readonly Row[], ranks: ReadonlyMap<string, number>, tree: Tree): Row[] {
+  const last = ranks.size;
+  const rankOf = (r: CapturedRequest) =>
+    ranks.get(r.id) ?? madeBy(r, tree).reduce((first, c) => Math.min(first, ranks.get(c.id) ?? last), last);
+  const blocks: { rank: number; rows: Row[] }[] = [];
   for (const row of rows) {
-    if (row.depth === 0) blocks.push([row]);
-    else blocks[blocks.length - 1]?.push(row);
+    if (row.depth === 0) blocks.push({ rank: rankOf(row.r), rows: [row] });
+    else blocks[blocks.length - 1]?.rows.push(row);
   }
-  const rank = ([row]: Row[]) => ranks.get(row.r.id) ?? ranks.size;
-  return blocks.sort((a, b) => rank(a) - rank(b)).flat();
+  return blocks.sort((a, b) => a.rank - b.rank).flatMap((block) => block.rows);
+}
+
+const lastDrawn = new WeakMap<CapturedRequest, { calls: readonly CapturedRequest[]; revs: number[] }>();
+
+/**
+ * `calls` for the bars in the row of `r`, or the list that this returned the
+ * last time if they are the same calls and none has changed. The tree is made
+ * anew for every call that comes in, and a new list would draw the row again.
+ */
+export function sameCalls(r: CapturedRequest, calls: readonly CapturedRequest[]): readonly CapturedRequest[] {
+  const known = lastDrawn.get(r);
+  if (known?.calls.length === calls.length && calls.every((c, i) => c === known.calls[i] && c.rev === known.revs[i])) return known.calls;
+  lastDrawn.set(r, { calls, revs: calls.map((c) => c.rev) });
+  return calls;
 }
 
 export interface Unseen {

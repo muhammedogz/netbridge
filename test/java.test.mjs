@@ -117,6 +117,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   const COMMON = {
     Big: ['GET /big > 200 OK b'],
     ClosedByTheServer: ['GET /boom > NoHttpResponseException: The target server failed to respond'],
+    // The garbage of the request goes before the app reads the response.
+    Collected: [echo('one ü'), JSON_],
     Form: [echo('a=b+c')],
     Get: [JSON_],
     GivenUp: ['GET /slow > 200 OK cancelled'],

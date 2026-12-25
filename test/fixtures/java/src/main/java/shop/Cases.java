@@ -3,6 +3,8 @@ package shop;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -43,6 +45,17 @@ public final class Cases {
             in.readFully(all);
             return new String(all, StandardCharsets.UTF_8);
         }
+    }
+
+    /** Has the garbage collected, and then makes another call. That is when netbridge looks for what has gone. */
+    static Object collected(Case other) throws Exception {
+        for (int i = 0; i < 2; i++) {
+            ReferenceQueue<Object> gone = new ReferenceQueue<>();
+            WeakReference<Object> one = new WeakReference<>(new Object(), gone);
+            System.gc();
+            if (gone.remove(5000) != one) throw new IllegalStateException("nothing was collected");
+        }
+        return other.run();
     }
 
     public static void run(String[] names) throws Exception {

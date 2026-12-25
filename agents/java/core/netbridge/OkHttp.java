@@ -20,8 +20,10 @@ final class OkHttp {
 
     /** By OkHttp's own Call. */
     private static final Attached<Origin> ORIGINS = new Attached<Origin>();
-    /** By that, and by the source that its response is read from. */
-    private static final Attached<Call> CALLS = new Attached<Call>() {
+    /** By that, and by what its request is written to. Both can be gone long before the app has read the response. */
+    private static final Attached<Call> CALLS = new Attached<Call>();
+    /** By what the body of the response is read from. Only once that is gone nobody can read the rest. */
+    private static final Attached<Call> BODIES = new Attached<Call>() {
         @Override
         void dropped(Call call) {
             if (call.isAnswered()) call.end(true, null, null);
@@ -210,7 +212,7 @@ final class OkHttp {
             call.response(status, (String) Its.call(response, "message"), headers, Its.call(response, "protocol").toString().equals("h2"));
             Object body = Its.call(response, "body");
             if (status == 101 || status == 204 || status == 304 || body == null || "0".equals(headers.get("content-length")) || Its.call(requestOf(args[0]), "method").equals("HEAD")) call.end();
-            else CALLS.put(Its.get(Its.call(body, "source"), "source"), call);
+            else BODIES.put(Its.get(Its.call(body, "source"), "source"), call);
             return response;
         }
 
@@ -255,7 +257,7 @@ final class OkHttp {
     private static final Hook RECEIVED = new Hook() {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call == null || call.isOver()) return result;
             long count = (Long) result;
             if (count < 0) call.end();
@@ -265,7 +267,7 @@ final class OkHttp {
 
         @Override
         void failed(Object state, Object self, Object[] args, Throwable error) {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call != null) call.fail(error);
         }
     };
@@ -274,7 +276,7 @@ final class OkHttp {
     private static final Hook OLD_ERROR = new Hook() {
         @Override
         void failed(Object state, Object self, Object[] args, Throwable error) {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call != null && CLOSING.get(self) == null) call.fail(error);
         }
     };
@@ -293,14 +295,14 @@ final class OkHttp {
     private static final Hook CLOSED = new Hook() {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call != null && !call.isOver()) call.end(!isRead(Its.call(self, "delegate")), null, null);
             return result;
         }
 
         @Override
         void failed(Object state, Object self, Object[] args, Throwable error) {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call != null) call.end(true, null, null);
         }
     };
@@ -316,7 +318,7 @@ final class OkHttp {
     private static final Hook OLD_END = new Hook() {
         @Override
         Object before(Object self, Object[] args) {
-            Call call = CALLS.get(self);
+            Call call = BODIES.get(self);
             if (call == null) return null;
             if (args.length > 1 && args[1] != null) call.fail((Throwable) args[1]);
             else call.end(!(Boolean) args[0], null, null);

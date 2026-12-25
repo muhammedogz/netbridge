@@ -30,13 +30,7 @@ final class UrlConnections {
     /** By the client that has it. */
     private static final Attached<Exchange> EXCHANGES = new Attached<Exchange>();
     /** By that client, by the connection, and by the streams of both sides. */
-    private static final Attached<Call> CALLS = new Attached<Call>() {
-        @Override
-        void dropped(Call call) {
-            // The app has asked for the status only, and nobody can read the rest anymore.
-            call.end(true, null, null);
-        }
-    };
+    private static final Attached<Call> CALLS = new Attached<Call>();
 
     private UrlConnections() {
     }
@@ -136,8 +130,14 @@ final class UrlConnections {
 
     /** The connection that this thread is writing a request for. */
     private static final ThreadLocal<Object> WRITING = new ThreadLocal<Object>();
-    /** Its last request. */
-    private static final Attached<Call> WRITTEN = new Attached<Call>();
+    /** Its last request. The streams have the connection too, so only once that is gone nobody can read the rest. */
+    private static final Attached<Call> WRITTEN = new Attached<Call>() {
+        @Override
+        void dropped(Call call) {
+            // The app may have asked for the status only.
+            call.end(true, null, null);
+        }
+    };
 
     /** It is the same client if the server only wants a password. */
     private static final Hook GO_ON = new Hook() {
@@ -246,7 +246,10 @@ final class UrlConnections {
             HttpURLConnection connection = (HttpURLConnection) args[args.length - 1];
             boolean isEmpty = "0".equals(headers.get("content-length")) || status == 204 || status == 304 || connection.getRequestMethod().equals("HEAD");
             if (isEmpty) call.end();
-            else CALLS.put(connection, call);
+            else {
+                CALLS.put(connection, call);
+                WRITTEN.put(connection, call);
+            }
             return result;
         }
 

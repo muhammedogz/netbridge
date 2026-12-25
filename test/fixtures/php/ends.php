@@ -43,7 +43,9 @@ switch ($argv[1]) {
         echo $code, "\n";
         break;
     case 'with_a_clean_environment':
-        $process = proc_open([PHP_BINARY, __FILE__, 'by_exit'], [1 => ['pipe', 'w']], $pipes, null, ['ORIGIN' => $origin]);
+        // Windows opens no connection without this one.
+        $system = PHP_OS_FAMILY === 'Windows' ? ['SystemRoot' => getenv('SystemRoot')] : [];
+        $process = proc_open([PHP_BINARY, __FILE__, 'by_exit'], [1 => ['pipe', 'w']], $pipes, null, ['ORIGIN' => $origin] + $system);
         echo stream_get_contents($pipes[1]), proc_close($process), "\n";
         break;
     case 'by_a_signal':

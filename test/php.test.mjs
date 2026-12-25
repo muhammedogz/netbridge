@@ -69,11 +69,14 @@ const queryOf = (call) => new URL(call.url).search.slice(1);
 describe('an app on PHP', { skip: !php && !given && 'not installed', concurrency: 3 }, () => {
   let origin;
   let dir;
+  let asGiven;
   before(async () => {
     assert.ok(php, `${given} is no PHP that netbridge works with`);
     if (given) assert.ok(fs.existsSync(vendor), 'the clients are missing');
     origin = await startOrigin();
-    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nb-php-')));
+    // PHP takes no `~` in a setting without quotes, and the folder on Windows in CI is C:\Users\RUNNER~1.
+    asGiven = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-php-'));
+    dir = fs.realpathSync.native(asGiven);
   });
   after(async () => {
     await origin?.close();
@@ -392,7 +395,8 @@ foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?
       assert.equal((await app.ask('/')).body, 'one 26');
       const { atime, mtime } = fs.statSync(file);
       fs.writeFileSync(file, code('two'));
-      fs.utimesSync(file, atime, mtime);
+      // Windows has no other time that would tell of it.
+      if (!windows) fs.utimesSync(file, atime, mtime);
       assert.equal((await app.ask('/')).body, 'two 26');
       const calls = await app.nb.waitForRequests((list) => list.length === 6);
       assert.deepEqual(calls.filter((call) => call.source !== 'inbound').map(queryOf).sort(), ['one', 'one', 'two']);
@@ -440,7 +444,8 @@ foreach (['json', 'echo', 'gzip', 'trailers', 'empty', 'refused', 'torn', 'json?
     const file = write('closed/index.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json");');
     const folder = path.dirname(file);
     for (const [folders, count] of [[folder, 0], [[folder, ROOT].join(path.delimiter), 1]]) {
-      const args = ['-d', `open_basedir=${folders}`, file];
+      // In the setting a `;` begins a comment.
+      const args = ['-d', `open_basedir=${windows ? `"${folders}"` : folders}`, file];
       const [plain, { calls, stderr, ...run }] = await Promise.all([alone(args), under(args)]);
       assert.deepEqual([run.stdout, run.ended, calls.length], ['{"route":"json","ok":true}', plain.ended, count]);
       assert.equal(/open_basedir, so calls/.test(stderr), count === 0);
@@ -595,12 +600,12 @@ foreach (["$o/s500?mock", "$o/?refuse", "$o/ok?answer", "$o/?late", 'https://x.t
 }
 print_r([$_SERVER, $_ENV, $GLOBALS]);
 echo 'the token is ', getenv('NETBRIDGE_TOKEN'), PHP_EOL;
-passthru(PHP_BINARY . ' -r ' . escapeshellarg('echo "a child has ", getenv("NETBRIDGE_TOKEN"), PHP_EOL;'));
+passthru(PHP_BINARY . ' -r ' . escapeshellarg("echo 'a child has ', getenv('NETBRIDGE_TOKEN'), PHP_EOL;"));
 // This is how Symfony's Process puts the variables of a child together.
 $env = $_ENV + array_intersect_key(getenv(), $_SERVER);
 $one = proc_open([PHP_BINARY, '-r', 'echo "another has ", getenv("NETBRIDGE_TOKEN"), PHP_EOL;'], [1 => ['pipe', 'w']], $pipes, null, $env);
 echo stream_get_contents($pipes[1]);
-$two = proc_open(['env'], [1 => ['pipe', 'w']], $pipes, null, array_filter($_SERVER, 'is_string'));
+$two = proc_open(PHP_OS_FAMILY === 'Windows' ? ['cmd', '/c', 'set', 'NETBRIDGE_TOKEN'] : ['env'], [1 => ['pipe', 'w']], $pipes, null, array_filter($_SERVER, 'is_string'));
 echo stream_get_contents($pipes[1]);`);
     const rules = rulesIn('prints.json', [
       { id: 'five', url: '*?mock', response: { status: 500, headers: {}, body: 'made up' } }, { id: 'refuse', url: '*?refuse', fail: 'ECONNREFUSED' },
@@ -609,7 +614,7 @@ echo stream_get_contents($pipes[1]);`);
     const { stdout, calls } = await under(['-d', 'variables_order=EGPCS', file], { options: ['--mocks', rules] });
     const [, token] = /^the token is (\w{20,})$/m.exec(stdout);
     // The last one is the environment of a program that got what is in $_SERVER.
-    assert.deepEqual(stdout.split('\n').filter((line) => line.includes(token)).map((line) => line.replace(token, '<token>')), ['the token is <token>', 'a child has <token>', 'another has <token>', ...(windows ? [] : ['NETBRIDGE_TOKEN=<token>'])]);
+    assert.deepEqual(stdout.split('\n').filter((line) => line.includes(token)).map((line) => line.replace(token, '<token>')), ['the token is <token>', 'a child has <token>', 'another has <token>', 'NETBRIDGE_TOKEN=<token>']);
     for (const [encoded] of stdout.matchAll(/eyJ[\w-]+/g)) assert.ok(!Buffer.from(encoded, 'base64url').includes(token), encoded);
     // A call over http keeps its URL in all of that.
     const answers = stdout.split('\n').filter((line) => line.startsWith('== '));
@@ -863,7 +868,7 @@ fgets(STDIN);
       // These only hand something on, and all the others are called through them. PHP or the app calls
       // them, so nothing could catch what the first line of one throws: that is where the fault goes.
       const simple = /^(mark|done|path|path_once|quiet|args|same|isUrl|before__|__construct|__destruct|stream_\w+|url_stat|setting|load|trouble|curl_\w+|file\w*|f\w+|readfile|copy|get_\w+|proc_\w+|atEnd|ask|take|uncover|stat|_netbridge_\w+)$/;
-      const agent = path.join(dir, 'faulty');
+      const agent = path.join(asGiven, 'faulty');
       const names = [];
       for (const name of fs.readdirSync(AGENT, { recursive: true }).map(String)) {
         const from = path.join(AGENT, name);
@@ -892,6 +897,19 @@ fgets(STDIN);
           }
         }));
         assert.deepEqual(harmed, []);
+      } finally {
+        collector.close();
+      }
+    });
+
+    it('is in it by another path of its folder too', async () => {
+      const file = write('linked/index.php', '<?php echo file_get_contents(getenv("ORIGIN") . "/json"), json_encode(get_included_files()), PHP_EOL;');
+      const link = path.join(dir, 'linked', 'agent');
+      fs.symlinkSync(AGENT, link, 'junction');
+      const collector = await startSlowCollector({ after: 1 });
+      try {
+        assert.deepEqual(await alone([file], { env: envForAgent(collector.port, link) }), await alone([file]));
+        assert.equal(collector.told.filter((message) => message.phase === 'start').length, 1);
       } finally {
         collector.close();
       }

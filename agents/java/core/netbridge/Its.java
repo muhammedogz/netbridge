@@ -33,8 +33,13 @@ final class Its {
 
     /** What a method returns that has this name and takes these. */
     static Object call(Object of, String name, Object... args) throws Exception {
+        return invoke(methodFor(of, name, args), of, args);
+    }
+
+    /** The one that `call` calls. */
+    static Method methodFor(Object of, String name, Object... args) throws NoSuchMethodException {
         for (Method method : methods(of.getClass(), name, args.length)) {
-            if (takes(method.getParameterTypes(), args)) return invoke(method, of, args);
+            if (takes(method.getParameterTypes(), args)) return method;
         }
         throw new NoSuchMethodException(of.getClass().getName() + "." + name);
     }

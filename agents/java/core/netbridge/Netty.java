@@ -8,14 +8,18 @@ import java.util.Map;
 /**
  * Netty, which most reactive clients and servers are built on. All that they send and get goes through its codecs for
  * HTTP, where the agent has it as it is on the wire. The requests of a server are known from that alone. Which call of the
- * app a request belongs to only the client can say, see ReactorNetty.
+ * app a request belongs to only the client can say, see ReactorNetty and Vertx.
  */
 final class Netty {
     /** A call of the app that a client makes on a channel. */
-    static final class Exchange {
-        final Call call, parent;
-        /** Where the collector answers it, or null. The client is connected to that, and has no idea. */
-        final Rule rule;
+    static class Exchange {
+        /** Null if it is none that is to be shown. */
+        final Call call;
+        final Call parent;
+        /** Where the collector answers it, or null. The client is connected to that, and has no idea. It's null too if that could not be done. */
+        Rule rule;
+        /** Set as soon as the answer has begun, and not just something in between, as 100 Continue. */
+        private boolean isAnswered;
 
         Exchange(Call call, Call parent, Rule rule) {
             this.call = call;
@@ -23,8 +27,14 @@ final class Netty {
             this.rule = rule;
         }
 
+        /** The url with this path, if the app has asked for another one at first. */
+        String movedTo(String path) {
+            return null;
+        }
+
         /** The app doesn't want the rest of it. */
         void drop() {
+            if (call == null) return;
             if (call.isAnswered()) call.end(true, null, null);
             else call.fail("CancellationException: the app has cancelled it", null);
         }
@@ -36,7 +46,10 @@ final class Netty {
 
     /** What is going on in a channel. There is one thread for that. */
     private static final class Line {
-        Exchange exchange;
+        /** What a client still waits for here, the next one first. Most send one request at a time. */
+        final ArrayDeque<Exchange> exchanges = new ArrayDeque<Exchange>();
+        /** The one whose request has gone out last. */
+        Exchange sent;
         /** Requests that a server has got here. It answers them in this order. */
         final ArrayDeque<Call> requests = new ArrayDeque<Call>();
         String scheme;
@@ -48,17 +61,24 @@ final class Netty {
     private static final String HTTP = "io/netty/handler/codec/http/", CONTEXT = "(Lio/netty/channel/ChannelHandlerContext;";
     private static final String STREAMS = "io/netty/handler/codec/http2/Http2StreamFrameToHttpObjectCodec";
     /** Whether a handler with this class reads HTTP/1.1. */
-    private static final ClassValue<Boolean> IS_HTTP = new ClassValue<Boolean>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            for (Class<?> one = type; one != null; one = one.getSuperclass()) {
-                if (one.getName().matches("io\\.netty\\.handler\\.codec\\.http\\.Http(ClientCodec|ServerCodec|ObjectDecoder)")) return true;
-            }
-            return false;
-        }
-    };
+    private static final ClassValue<Boolean> IS_HTTP = kindOf("http\\.Http(ClientCodec|ServerCodec|ObjectDecoder)");
+    /** Or all of a connection with HTTP/2. */
+    private static final ClassValue<Boolean> IS_HTTP2 = kindOf("http2\\.Http2ConnectionHandler");
 
     private Netty() {
+    }
+
+    /** Whether a class is, or extends, one that Netty has for a codec. */
+    static ClassValue<Boolean> kindOf(final String names) {
+        return new ClassValue<Boolean>() {
+            @Override
+            protected Boolean computeValue(Class<?> type) {
+                for (Class<?> one = type; one != null; one = one.getSuperclass()) {
+                    if (one.getName().matches("io\\.netty\\.handler\\.codec\\." + names)) return true;
+                }
+                return false;
+            }
+        };
     }
 
     static void addTo(Weaver weaver) {
@@ -74,12 +94,43 @@ final class Netty {
 
     /** The next request on this channel is that of a call, or of none that is to be shown. */
     static void expect(Object channel, Exchange exchange) {
-        lineOf(channel).exchange = exchange;
+        Line line = lineOf(channel);
+        line.exchanges.clear();
+        if (exchange != null) line.exchanges.add(exchange);
+        line.sent = exchange;
+    }
+
+    /** The same for a client that may still wait for others there. */
+    static void expectNext(Object channel, Exchange exchange) {
+        Line line = lineOf(channel);
+        line.exchanges.add(exchange);
+        line.sent = exchange;
     }
 
     static Exchange exchangeOn(Object channel) {
         Line line = LINES.get(channel);
-        return line == null ? null : line.exchange;
+        return line == null ? null : line.exchanges.peek();
+    }
+
+    /** What has begun with HTTP/1.1, and goes on as the first stream of HTTP/2. */
+    static Exchange upgraded(Object channel) {
+        Line line = LINES.get(channel);
+        return line == null ? null : line.exchanges.poll();
+    }
+
+    /** The same for a request that a server has got. */
+    static Call upgradedRequest(Object channel) {
+        Line line = LINES.get(channel);
+        return line == null ? null : line.requests.poll();
+    }
+
+    /** The connection of a client is of no use anymore. */
+    static void fail(Object channel, String error) {
+        Line line = LINES.get(channel);
+        if (line == null) return;
+        for (Exchange exchange : line.exchanges) {
+            if (exchange.call != null) exchange.call.fail(error, null);
+        }
     }
 
     /** The request that has come in as this message, for the first one to ask. */
@@ -111,14 +162,14 @@ final class Netty {
 
     private static final byte[] NOTHING = {};
 
-    private interface Side {
+    interface Side {
         int wanted(long count);
 
         void add(byte[] data, int count);
     }
 
     /** The part of a body that is in this message, if there is one. */
-    private static void tellBody(Object message, Side side) throws Exception {
+    static void tellBody(Object message, Side side) throws Exception {
         Object buffer = Its.isA(message, "io.netty.buffer.ByteBuf") ? message : isA(message, "HttpContent") ? Its.call(message, "content") : null;
         if (buffer == null) return;
         int count = (Integer) Its.call(buffer, "readableBytes");
@@ -126,6 +177,39 @@ final class Netty {
         byte[] data = new byte[side.wanted(count)];
         if (data.length > 0) Its.call(buffer, "getBytes", Its.call(buffer, "readerIndex"), data);
         side.add(data, count);
+    }
+
+    static void tellRequestBody(final Call call, Object message) throws Exception {
+        tellBody(message, new Side() {
+            @Override
+            public int wanted(long count) {
+                return call.wantedOfRequest(count);
+            }
+
+            @Override
+            public void add(byte[] data, int count) {
+                call.requestBody(data, 0, count, null);
+            }
+        });
+    }
+
+    static void tellResponseBody(final Call call, Object message) throws Exception {
+        tellBody(message, new Side() {
+            @Override
+            public int wanted(long count) {
+                return call.wantedOfResponse(count);
+            }
+
+            @Override
+            public void add(byte[] data, int count) {
+                call.responseBody(data, 0, count, null);
+            }
+        });
+    }
+
+    /** Not if more is to come: the real one, or all of it over HTTP/2. */
+    private static boolean isAnswer(int status, Object message) throws Exception {
+        return status >= 200 || status == 101 && !"h2c".equalsIgnoreCase(headersIn(Its.call(message, "headers"), false).get("upgrade"));
     }
 
     /** `encode(ctx, message, out)`: what a client or a server sends, the first part of it with the headers. */
@@ -141,31 +225,21 @@ final class Netty {
             Line line = LINES.get(Its.call(args[0], "channel"));
             if (line == null) return null;
             Object message = args[1];
-            if (isA(message, "HttpResponse") || line.exchange == null) {
+            if (isA(message, "HttpResponse") || line.sent == null) {
                 if (!line.requests.isEmpty()) answered(line, message);
                 return null;
             }
-            final Call call = line.exchange.call;
-            if (isA(message, "HttpRequest")) call.request(headersIn(Its.call(message, "headers"), isHttp2));
-            tellBody(message, new Side() {
-                @Override
-                public int wanted(long count) {
-                    return call.wantedOfRequest(count);
-                }
-
-                @Override
-                public void add(byte[] data, int count) {
-                    call.requestBody(data, 0, count, null);
-                }
-            });
-            return line.exchange.isDiverted() ? line.exchange : null;
+            if (line.sent.call == null) return null;
+            if (isA(message, "HttpRequest")) line.sent.call.request(headersIn(Its.call(message, "headers"), isHttp2), line.sent.movedTo((String) Its.call(message, "uri")));
+            tellRequestBody(line.sent.call, message);
+            return line.sent.isDiverted() ? line.sent : null;
         }
 
         private void answered(Line line, Object message) throws Exception {
             Call call = line.requests.peek();
             if (isA(message, "HttpResponse")) {
                 int status = (Integer) Its.call(Its.call(message, "status"), "code");
-                if (status < 200 && status != 101) return;
+                if (!isAnswer(status, message)) return;
                 call.response(status, "", headersIn(Its.call(message, "headers"), isHttp2), isHttp2);
             }
             if (!isA(message, "LastHttpContent")) return;
@@ -206,39 +280,34 @@ final class Netty {
             return;
         }
         Exchange exchange = exchangeOn(channel);
-        if (exchange == null || exchange.call.isOver() || !isA(message, "HttpObject")) return;
-        final Call call = exchange.call;
+        if (exchange == null || !isA(message, "HttpObject")) return;
+        if (isA(message, "HttpResponse")) exchange.isAnswered = isAnswer((Integer) Its.call(Its.call(message, "status"), "code"), message);
+        if (exchange.call != null && !exchange.call.isOver()) tellAnswer(exchange, message, isHttp2);
+        // Of whatever comes next it's not the answer.
+        if (exchange.isAnswered && isA(message, "LastHttpContent")) LINES.get(channel).exchanges.poll();
+    }
+
+    private static void tellAnswer(Exchange exchange, Object message, boolean isHttp2) throws Exception {
+        Call call = exchange.call;
         Object result = Its.call(message, "decoderResult");
         if ((Boolean) Its.call(result, "isFailure")) {
             call.fail((Throwable) Its.call(result, "cause"));
             return;
         }
+        if (!exchange.isAnswered) return;
         if (isA(message, "HttpResponse")) {
             Object status = Its.call(message, "status"), headers = Its.call(message, "headers");
-            int code = (Integer) Its.call(status, "code");
-            if (code < 200 && code != 101) return;
             // That is between the collector and us.
             if (exchange.isDiverted()) Its.call(headers, "remove", "connection");
-            call.response(code, (String) Its.call(status, "reasonPhrase"), headersIn(headers, isHttp2), isHttp2);
+            call.response((Integer) Its.call(status, "code"), (String) Its.call(status, "reasonPhrase"), headersIn(headers, isHttp2), isHttp2);
         }
-        if (!call.isAnswered()) return;
-        tellBody(message, new Side() {
-            @Override
-            public int wanted(long count) {
-                return call.wantedOfResponse(count);
-            }
-
-            @Override
-            public void add(byte[] data, int count) {
-                call.responseBody(data, 0, count, null);
-            }
-        });
+        tellResponseBody(call, message);
         if (!isA(message, "LastHttpContent")) return;
         List<String[]> trailers = headersIn(Its.call(message, "trailingHeaders"), isHttp2).list;
         call.end(false, trailers.isEmpty() ? null : trailers, null);
     }
 
-    private static InetSocketAddress addressOf(Object channel) throws Exception {
+    static InetSocketAddress addressOf(Object channel) throws Exception {
         Object address = Its.call(channel, "localAddress");
         return address instanceof InetSocketAddress ? (InetSocketAddress) address : null;
     }
@@ -250,11 +319,11 @@ final class Netty {
         return false;
     }
 
-    /** What the app does as it gets something from this channel it does for that request. */
-    private static Object enter(Object channel) {
+    /** What the app does as it gets something for this call, or else from this channel, it does for that request. */
+    private static Object enter(Object channel, Exchange exchange) {
+        if (exchange != null) return Context.during(exchange.parent);
         Line line = LINES.get(channel);
-        if (line == null || line.exchange == null && line.requests.isEmpty()) return null;
-        return Context.during(line.exchange != null ? line.exchange.parent : line.requests.peekLast());
+        return line == null || line.requests.isEmpty() ? null : Context.during(line.requests.peekLast());
     }
 
     /** Around what passes on to the app what has come in. What `before` returns is from Context.during(). */
@@ -277,8 +346,9 @@ final class Netty {
         Object before(Object self, Object[] args) throws Throwable {
             if (!IS_HTTP.get(Its.call(args[0], "handler").getClass())) return null;
             Object channel = Its.call(args[0], "channel");
+            Exchange exchange = exchangeOn(channel);
             for (int i = 0; i < (Integer) args[2]; i++) received(channel, ((List<?>) args[1]).get(i), false);
-            return enter(channel);
+            return enter(channel, exchange);
         }
     };
 
@@ -286,16 +356,21 @@ final class Netty {
     private static final Hook CLOSED = new Passing() {
         @Override
         Object before(Object self, Object[] args) throws Throwable {
-            return IS_HTTP.get(Its.call(args[0], "handler").getClass()) ? enter(Its.call(args[0], "channel")) : null;
+            Object channel = Its.call(args[0], "channel");
+            return IS_HTTP.get(Its.call(args[0], "handler").getClass()) ? enter(channel, exchangeOn(channel)) : null;
         }
 
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
             super.after(state, self, args, result);
-            if (state == null) return result;
-            Line line = LINES.remove(Its.call(args[0], "channel"));
+            Class<?> handler = Its.call(args[0], "handler").getClass();
+            if (!IS_HTTP.get(handler) && !IS_HTTP2.get(handler)) return result;
+            Object channel = Its.call(args[0], "channel");
+            Http2.closed(channel);
+            Line line = LINES.remove(channel);
+            if (line == null) return result;
             // The client would have said so by now if this were an error.
-            if (line.exchange != null) line.exchange.drop();
+            for (Exchange exchange : line.exchanges) exchange.drop();
             for (Call call : line.requests) call.end(true, null, null);
             return result;
         }
@@ -306,9 +381,10 @@ final class Netty {
         @Override
         Object after(Object state, Object self, Object[] args, Object result) throws Throwable {
             Object channel = Its.call(args[0], "channel");
+            Exchange exchange = exchangeOn(channel);
             for (Object message : (List<?>) args[2]) received(channel, message, true);
             // Until the end of the next one, which has called this.
-            enter(channel);
+            enter(channel, exchange);
             return result;
         }
     };

@@ -17,7 +17,7 @@ final class Lines {
     /** What sends what others ask it to. */
     private static final String[] CLIENTS = {
         "okhttp3.", "okio.", "retrofit2.", "feign.", "org.apache.http.", "org.apache.hc.", "org.apache.commons.httpclient.", "io.grpc.", "com.google.protobuf.", "com.google.common.",
-        "org.springframework.", "org.eclipse.jetty.", "org.apache.catalina.", "org.apache.tomcat.", "io.undertow.", "io.netty.", "reactor.", "io.vertx.", "io.micronaut.", "io.quarkus.",
+        "org.springframework.", "org.eclipse.jetty.", "org.apache.catalina.", "org.apache.tomcat.", "io.undertow.", "io.netty.", "reactor.", "io.vertx.", "io.micronaut.", "io.quarkus.", "io.smallrye.", "org.jboss.",
         "org.gradle.", "worker.org.gradle.", "org.apache.maven.", "kotlin.", "kotlinx.", "scala.", "groovy.", "org.codehaus.groovy.", "clojure.", "com.intellij.", "org.junit.", "org.testng.", "jakarta.", "javax.", "org.glassfish.jersey.", "kong.unirest.", "io.opentelemetry.",
     };
     private static final String[] SOURCES = {
@@ -73,7 +73,7 @@ final class Lines {
         } else if (isPacked || !origin.place.isFile() || isSource) {
             origin.isOfApp = true;
         } else {
-            origin.isOfApp = origin.place.equals(MAIN) && !isClient(name) || isNextToSources(origin.place);
+            origin.isOfApp = origin.place.equals(MAIN) && !isClient(name) || isNextToSources(origin.place) || isOfQuarkus(origin.place);
         }
         // The folder of its package. `java Shop.java` runs a file without one.
         origin.folder = isSource ? null : name.substring(0, name.lastIndexOf('.') + 1).replace('.', '/');
@@ -112,6 +112,12 @@ final class Lines {
         File build = jar.getParentFile();
         if (build != null && build.getName().equals("libs")) build = build.getParentFile();
         return build != null && (build.getName().equals("target") || build.getName().equals("build")) && new File(build.getParentFile(), "src/main").isDirectory();
+    }
+
+    /** The jar of the app in what Quarkus builds: quarkus-app/app/shop.jar, with quarkus-app/quarkus-run.jar to start it. */
+    private static boolean isOfQuarkus(File jar) {
+        File app = jar.getParentFile();
+        return app != null && app.getName().equals("app") && new File(app.getParentFile(), "quarkus-run.jar").isFile();
     }
 
     /** If the file isn't on this machine, its path in the project has to do. */

@@ -46,7 +46,10 @@ public final class Agent {
         Servers.addTo(weaver);
         Grpc.addTo(weaver);
         Netty.addTo(weaver);
+        Http2.addTo(weaver);
         ReactorNetty.addTo(weaver);
+        Vertx.addTo(weaver);
+        Quarkus.addTo(weaver);
         Unseen.addTo(weaver);
         End.addTo(weaver);
         instrumentation.addTransformer(weaver, true);

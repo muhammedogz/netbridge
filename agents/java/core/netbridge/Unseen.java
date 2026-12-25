@@ -22,7 +22,8 @@ final class Unseen extends Hook {
         String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client", micronaut = "the client of Micronaut";
         // From 1.0 on ReactorNetty has them, and this class is gone.
         add(weaver, "Reactor Netty 0.9 (WebClient)", "reactor/netty/http/client/HttpClientConfiguration", "getAndClean");
-        add(weaver, "the client of Vert.x", "io/vertx/core/http/impl/HttpClientImpl", "request");
+        // From 4.0 on Vertx has them. The method was there before, with other parameters.
+        weaver.add("io/vertx/core/http/impl/HttpClientImpl", "createRequest", "(Lio/vertx/core/http/HttpMethod;", new Unseen("the client of Vert.x 3"));
         // Up to 4.4 it has the first two, then the last one, which 5 has in the second class.
         add(weaver, micronaut, "io/micronaut/http/client/netty/DefaultHttpClient", "sendRequestThroughChannel", "streamRequestThroughChannel", "sendRawRequest");
         add(weaver, micronaut, "io/micronaut/http/client/netty/NettyHttpClient", "sendRawRequest");
@@ -44,9 +45,13 @@ final class Unseen extends Hook {
         for (String method : methods) weaver.add(type, method, "", new Unseen(client));
     }
 
+    static void tell(String client) {
+        if (!TOLD.contains(client) && !Agent.isForBuild() && TOLD.add(client)) Link.send(new Message().add("kind", "unseen").add("client", client));
+    }
+
     @Override
     Object before(Object self, Object[] args) {
-        if (!TOLD.contains(client) && !Agent.isForBuild() && TOLD.add(client)) Link.send(new Message().add("kind", "unseen").add("client", client));
+        tell(client);
         return null;
     }
 }

@@ -9,7 +9,7 @@ npx netbridge --keep-open ./gradlew test
 
 `npx` needs [Node.js](https://nodejs.org) 18 or later on your machine. Your app doesn't.
 
-Kotlin on the JVM works like [Java](java.md), from Java 8 on and with nothing to add to your project. OkHttp, Retrofit, `HttpURLConnection`, `java.net.http`, Apache HttpClient, Spring's `WebClient` and grpc-java are in the list, and mock rules apply to all but gRPC.
+Kotlin on the JVM works like [Java](java.md), from Java 8 on and with nothing to add to your project. OkHttp, Retrofit, `HttpURLConnection`, `java.net.http`, Apache HttpClient, Spring's `WebClient`, the client of Vert.x and grpc-java are in the list, and mock rules apply to all but gRPC.
 
 netbridge follows a request through coroutines: a call after a `delay()` or on another dispatcher still belongs to the request that started it. That works from kotlinx-coroutines 1.3.9 on.
 

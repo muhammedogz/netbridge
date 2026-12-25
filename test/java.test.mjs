@@ -212,6 +212,34 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       TooSlow: ['GET /slow > 200 OK ReadTimeoutException'],
       WebSocket: ['GET /socket > 101 Switching Protocols'],
     },
+    // The client of Vert.x, and the WebClient that is made of it.
+    vertx: {
+      AtTheSameTime: Array(12).fill(JSON_),
+      Cancelled: ['GET /silent > CancellationException: the app has cancelled it'],
+      ClosedByTheServer: ['GET /boom > HttpClosedException: Connection was closed'],
+      Collected: undefined,
+      Elsewhere: [JSON_],
+      Handlers: [JSON_],
+      Http2: Array(3).fill('POST /Echo hello > 201 hello{"route":"terse"}'),
+      Http2AtOnce: Array(3).fill('POST /Echo hello > 201 hello{"route":"terse"}'),
+      Http2Reset: ['GET /Reset > StreamResetException: Stream reset: 2', 'GET /Silent > CancellationException: the app has cancelled it'],
+      Http2Secure: Array(3).fill('POST /Echo hello > 201 hello{"route":"terse"}'),
+      InWorker: [JSON_],
+      JustEnough: undefined,
+      Paused: COMMON.Big,
+      Pipelined: [],
+      Pipelining: ['GET /slow-ish > 200 OK ok', JSON_, echo('three')],
+      Redirect: ['GET /moved > 302 Found it is somewhere else', JSON_],
+      TooSlow: [/^GET \/silent > NoStackTraceTimeoutException: The timeout period of 200ms has been exceeded /],
+      Web: [JSON_],
+      WebOfHost: [JSON_],
+      WebPost: [echo('one ü')],
+      WebRedirect: ['GET /moved > 302 Found it is somewhere else', JSON_],
+      WebRefused: COMMON.Refused,
+      WebSocket: ['GET /socket > 101 Switching Protocols'],
+      WebSocketRefused: ['GET /socket > refused'],
+      WebTooSlow: [/^GET \/silent > NoStackTraceTimeoutException: The timeout period of 200ms has been exceeded /],
+    },
     secure: Object.fromEntries(['Url', 'OkHttp', 'Apache4', 'Apache5'].flatMap((name) => [[name, [HERE]], [`${name}Proxied`, [HERE]], ...(name === 'Apache5' ? [] : [[`${name}Untrusted`, [UNTRUSTED]]])])),
   };
   /** All cases of these clients, with their calls. */
@@ -347,8 +375,27 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     });
   }
 
+  /** Vert.x 4, which is for Java 8 too, and 5. */
+  const VERTX = ['vertx4', ...(version >= 11 ? ['vertx5'] : [])];
+  for (const app of VERTX) {
+    it(`is captured with the client of Vert.x, in ${app}`, async () => {
+      const { calls, seen } = await compared(app, ['vertx*']);
+      const names = Object.keys(seen);
+      assertCalls(expected('vertx'), calls, names);
+      assert.ok(names.length >= 35, String(names));
+      const wanted = [...['vertxHttp2', 'vertxHttp2AtOnce', 'vertxHttp2Secure'].flatMap((name) => Array(3).fill(name)), 'vertxPipelinedOne', 'vertxPipelinedOne', 'vertxPipelinedTwo'];
+      assert.deepEqual(assertParents(calls).map(caseOf).sort(), wanted.map((name) => `in-${name}`).sort());
+      for (const call of calls.filter((one) => caseOf(one).startsWith('vertx'))) {
+        if (call.source !== 'inbound') assert.ok(call.stack.some(({ name }) => name === `VertxClients.${caseOf(call)}`), `${call.url} is from ${JSON.stringify(call.stack)}`);
+        if (call.status) assert.equal(call.http2 ?? false, /^vertxHttp2/.test(caseOf(call)), call.url);
+      }
+      assert.deepEqual(calls.find((call) => caseOf(call) === 'vertxGet').reqHeaders, { 'x-of': 'the app', host: new URL(origin.url).host });
+      assert.match(calls.find((call) => caseOf(call) === 'vertxWeb').reqHeaders['user-agent'], /^Vert\.x-WebClient\//);
+    });
+  }
+
   // Those of Java 17 and later, and those that came before.
-  const SERVERS = { javax: ['tomcat9', 'jetty9', 'httpServers'], ...Object.fromEntries(WEBFLUX.map((app) => [app, ['onNetty']])), ...(version >= 17 && { jakarta: ['tomcat11', 'jetty12', 'undertow2'] }) };
+  const SERVERS = { javax: ['tomcat9', 'jetty9', 'httpServers'], ...Object.fromEntries(WEBFLUX.map((app) => [app, ['onNetty']])), ...Object.fromEntries(VERTX.map((app) => [app, ['onVertx']])), ...(version >= 17 && { jakarta: ['tomcat11', 'jetty12', 'undertow2'] }) };
   for (const [app, servers] of Object.entries(SERVERS)) {
     it(`has the calls of its server under the requests they were made for, with ${servers.join(', ')} in ${app}`, async () => {
       const { calls, seen } = await compared(app, servers.map((server) => `${server}*`));
@@ -474,6 +521,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         ['javax', ...of('hc4', 'hc5'), 'unseenApache5', 'secureApache4', 'secureApache5', 'httpServersPool', 'httpServersFails'],
         ['grpc', 'grpcUnary', 'grpcStreams', 'grpcRefused', 'grpcCancelled'],
         ['webflux5', ...of('web'), 'webBig', 'webElsewhere', 'webHttp2', 'webReactor', 'webCancelled', 'onNettyClient', 'onNettyDelayed', 'onNettyRefused', 'onNettyFails', 'onNettyPool'],
+        ...VERTX.map((app) => [app, ...of('vertx'), 'vertxWeb', 'vertxElsewhere', 'vertxPipelining', 'vertxHttp2', 'vertxHttp2AtOnce', 'vertxWebSocket', 'onVertxClient', 'onVertxDelayed', 'onVertxFails', 'onVertxBus']),
         ['javax', 'tomcat9Pool', 'tomcat9Async', 'tomcat9Fails', 'tomcat9Timer', 'tomcat9Chain', 'jetty9Dispatch', 'jetty9Fork', ...(version >= 11 ? ['jdkAsync', 'jdkWebSocket', 'jdkSecure', 'jdkBadRequests', ...of('jdk')] : [])],
       ];
       for (const { stdout, ended } of await Promise.all(runs.map(([app, ...cases]) => under(['Faults', names, '0', '1', ...cases], { app, options, cli, env: { NETBRIDGE_DEBUG: '' }, timeoutMs: 170_000 })))) {
@@ -518,6 +566,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   const MOCKED = {
     javax: ['url', 'ok', 'ok-async', 'hc4', 'hc5', ...(version >= 11 ? ['jdk', 'jdk-async'] : [])],
     ...Object.fromEntries(WEBFLUX.map((app) => [app, ['web', 'reactor']])),
+    ...Object.fromEntries(VERTX.map((app) => [app, ['vertx', 'vertx-http2', 'vertx-web']])),
   };
   for (const [app, clients] of Object.entries(MOCKED)) it(`gets the answers that mock rules have, with ${clients.join(', ')} in ${app}`, async () => {
     const file = writeRules('mocks.json', [
@@ -544,13 +593,16 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         hc4: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
         hc5: seen(200, NONE, `${HOST}/gone?by=${name}`, '{"route":"json","ok":true}'),
         web: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
+        vertx: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
+        'vertx-http2': seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
+        'vertx-web': seen(302, NONE, `${HOST}/gone?by=${name}`, NONE),
       }[name] ?? seen(200, NONE, `${HOST}/json?after`, '{"route":"json","ok":true}');
       const refused = found.filter((line) => line.startsWith('refuse'));
       for (const line of refused) assert.match(line, /^refuse(-late late| in time) [\w$]*Exception: .*\(ECONNREFUSED\)/, name);
-      assert.match(found[5], /^too-late in time (SocketTimeoutException: |HttpTimeoutException: request timed out|(WebClientRequestException: .* < )?ReadTimeoutException: )/, name);
+      assert.match(found[5], /^too-late in time (SocketTimeoutException: |HttpTimeoutException: request timed out|(WebClientRequestException: .* < )?ReadTimeoutException: |NoStackTraceTimeoutException: The timeout period of 300ms )/, name);
       assert.deepEqual(found.filter((line) => !refused.includes(line) && !line.startsWith('too-late')), [
         `answer in time ${seen(418, 'yes', `${HOST}/answer?by=${name}`, '{"mocked":true}')}`,
-        `nowhere in time ${seen(200, NONE, `https://nowhere.test/items?by=${name}`, 'here')}`,
+        `nowhere in time ${seen(200, NONE, `https://nowhere.test${/^vertx(-http2)?$/.test(name) ? ':443' : ''}/items?by=${name}`, 'here')}`,
         `late late ${seen(200, NONE, `${HOST}/echo?late&by=${name}`, '{"echoed":"sent"}')}`,
         `moved in time ${moved}`,
         `real in time ${seen(200, NONE, `${HOST}/echo?by=${name}`, '{"echoed":"sent"}')}`,

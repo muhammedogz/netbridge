@@ -733,6 +733,19 @@ static pid_t parent_of(pid_t pid) {
   return parent;
 }
 
+/* Whether netbridge has started this process. Further up are netbridge itself and the shell of the user. */
+static bool is_under_netbridge(pid_t pid) {
+  char path[64];
+  size_t size;
+  snprintf(path, sizeof path, "/proc/%d/environ", (int)pid);
+  char *variables = read_file(path, 4 * 1024 * 1024, &size);
+  const char *one = variables;
+  while (one && !starts(one, "NETBRIDGE_PORT=")) one = next_argument(one, variables + size);
+  bool found = one != NULL;
+  free(variables);
+  return found;
+}
+
 /* The full path of a script by the name that its shell was given. It may have gone to another folder since. */
 static bool find_script(pid_t pid, const char *name, char *path, size_t room) {
   const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
@@ -866,7 +879,7 @@ static void find_caller(void) {
   if (!own) return;
   search_until = clock_ms(CLOCK_THREAD_CPUTIME_ID) + SEARCH;
   pid_t pid = getppid();
-  for (int i = 0; i < 6 && pid > 1 && !script_line; i++, pid = parent_of(pid)) {
+  for (int i = 0; i < 6 && pid > 1 && !script_line && is_under_netbridge(pid); i++, pid = parent_of(pid)) {
     size_t size;
     char *arguments = arguments_of(pid, &size);
     if (!arguments) break;

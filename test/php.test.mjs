@@ -55,7 +55,8 @@ const scan = (folder) => `${process.env.PHP_INI_SCAN_DIR ?? ''}${path.delimiter}
 const same = (text) => withoutLine(text.replaceAll('\r\n', '\n')).replace(/^ +\d+\.\d+ +\d+ +(\d+\. )/gm, '$1').replace(/[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ [\d:]+ \d{4}/g, 'now');
 
 /** See ruby.test.mjs. */
-let nextPort = 30_000 + (process.pid % 1000) * 10;
+// Below those that the system gives to whoever asks for any port, as netbridge does here.
+let nextPort = 30_000 + (process.pid % 250) * 10;
 const freePort = () =>
   new Promise((resolve) => {
     const port = nextPort++;

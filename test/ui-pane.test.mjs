@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { createElement } = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-const { failureText, headersLabel, noBodyText, originText, outcome, piecesText, positionText, receivedText, timingText, tokenTitle } = loadUi('paneText.ts');
+const { failureText, headersLabel, noBodyText, originText, isHandful, outcome, piecesText, positionText, queryParams, receivedText, timingText, tokenTitle } = loadUi('paneText.ts');
 const { formatForAgent, formatWithCalls } = loadUi('requestText.ts');
 const { findings } = loadUi('findings.ts');
 const { buildTree } = loadUi('tree.ts');
@@ -90,6 +90,32 @@ describe('the words of the pane', () => {
   });
 });
 
+describe('query parameters', () => {
+  const of = (query, over) => queryParams(call({ url: `https://api.test/v1/items${query}`, ...over }));
+
+  it('are decoded, in the order they were sent, each on its own', () => {
+    assert.deepEqual(of('?b=1&a=x%20y+z&b=2'), [['b', '1'], ['a', 'x y z'], ['b', '2']]);
+    assert.deepEqual(of('?eq=a=b&q=%3F%26&u=http://x/?y'), [['eq', 'a=b'], ['q', '?&'], ['u', 'http://x/?y']]);
+  });
+
+  it('are there without a value, too, and as they are when an escape is broken', () => {
+    assert.deepEqual(of('?flag&empty=&&=x'), [['flag', ''], ['empty', ''], ['', 'x']]);
+    assert.deepEqual(of('?p=100%+a&ok=%41&%zz=1'), [['p', '100%+a'], ['ok', 'A'], ['%zz', '1']]);
+  });
+
+  it('are none without a query, or for gRPC', () => {
+    for (const query of ['', '?', '#a?b=1']) assert.deepEqual(of(query), []);
+    assert.deepEqual(of('?a=1', { source: 'grpc' }), []);
+  });
+
+  it('are open for a handful', () => {
+    const many = (n, value = 'v') => Array.from({ length: n }, () => ['k', value]);
+    assert.ok(isHandful(many(8)));
+    assert.ok(!isHandful(many(9)));
+    assert.ok(!isHandful(many(1, 'v'.repeat(2000))));
+  });
+});
+
 describe('copying a request with its calls', () => {
   const calls = [
     call({ id: 'a', parentId: 'page', stack: [{ file: 'app/a.ts', line: 3 }] }),
@@ -148,6 +174,17 @@ describe('the pane', () => {
     const html = draw(call());
     for (const text of ['422 Unprocessable Entity', 'background', 'Sent', '1 header', 'Received', '129 ms waiting, 1 ms body', '2 headers', 'Resend'])
       assert.ok(html.includes(text), text);
+  });
+
+  it('has the query parameters of a call instead of saying that it has no body', () => {
+    const get = (url, over) => draw(call({ method: 'GET', reqBody: undefined, url, ...over }));
+    assert.match(get('https://api.test/v1/items?q=a%20b&q='), /2 query parameters.* q a b q empty/);
+    assert.ok(!get('https://api.test/v1/items?q=1').includes('No body.'));
+    assert.match(get('https://api.test/v1/items'), /No body\./);
+    assert.match(get('https://api.test/v1/items?q=1', { reqHeaders: { 'content-length': '9' } }), /The body was not captured/);
+    const many = get(`https://api.test/v1/items?${'secret=1&'.repeat(20)}`);
+    assert.match(many, /20 query parameters/);
+    assert.ok(!many.includes(' secret 1'));
   });
 
   it('shows the text of an event stream that has no events', () => {

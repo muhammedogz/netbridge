@@ -449,7 +449,8 @@ main.has-detail .list-box { flex: 0 0 var(--list-width, 340px); min-width: 180px
 .pairs { margin: 0 0 8px; font-family: var(--mono); }
 .pairs > div { display: grid; grid-template-columns: minmax(90px, 34%) minmax(0, 1fr); gap: 0 14px; padding: 1.5px 0; }
 .pairs dt { color: var(--fg-dim); overflow-wrap: anywhere; }
-.pairs dd { overflow-wrap: anywhere; }
+.pairs dd { overflow-wrap: anywhere; white-space: pre-wrap; }
+.empty-value { color: var(--fg-dim); font: italic 11px var(--sans); }
 .none { margin: 4px 0 8px; color: var(--fg-dim); }
 .none code { font-family: var(--mono); }
 #detail pre, .jsonview, .sse-text, .sse-events, .why { margin: 4px 0 10px; border: 0; border-radius: 6px; background: var(--bg2); color: var(--fg); }

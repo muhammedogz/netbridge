@@ -124,6 +124,8 @@ describe('curl in a script', { skip, concurrency: 3 }, () => {
       const { stdout, stderr, calls } = await under(command, { env, cwd: dir });
       assert.deepEqual([stdout, stderr], ['{"route":"json","ok":true}', ''], name);
       assert.deepEqual(calls.map((call) => `${caseOf(call)} ${told(call)}`), [`${name} GET /json > 200 {"route":"json","ok":true}`]);
+      // A command has no script. netbridge itself would be the next file above it.
+      if (['sh', 'itself', 'by_path'].includes(name)) assert.deepEqual(calls[0].stack ?? [], [], name);
     }
   });
 

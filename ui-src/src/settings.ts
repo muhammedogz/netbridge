@@ -3,15 +3,21 @@
  * a localStorage key of its own; what is missing or makes no sense there is
  * the default.
  *
- * What CSS can do alone is on <html>: `data-theme`, `data-method-colors` and
- * `--row`, the row height. A component that needs a setting itself takes it
+ * What CSS can do alone is on <html>: `data-theme`, `data-palette`,
+ * `data-method-colors` and `--row`, the row height. A component that needs a setting itself takes it
  * from useSettings().
  */
 import { useSyncExternalStore } from 'react';
 
+/** Sets of colours, each with a light and a dark version. styles.css has what is in them. */
+export const PALETTES = ['default', 'catppuccin', 'gruvbox', 'solarized', 'tokyo-night', 'high-contrast'] as const;
+export type Palette = (typeof PALETTES)[number];
+
 export interface Settings {
   /** 'system' follows the OS, also while the page is open. */
   theme: 'system' | 'light' | 'dark';
+  /** The colours, whichever theme is on. CSS does it. */
+  palette: Palette;
   /** In Calls: each call under the request that made it, rather than one flat list. */
   grouped: boolean;
   /** For the list to draw: a bar next to the time that shows when a call ran within its request. */
@@ -28,6 +34,7 @@ export interface Settings {
 
 export const DEFAULTS: Readonly<Settings> = {
   theme: 'system',
+  palette: 'default',
   grouped: false,
   timeBar: false,
   methodColors: false,
@@ -50,8 +57,9 @@ const onOff: Field<boolean>['values'] = [
 ];
 
 const FIELDS: { [K in keyof Settings]: Field<Settings[K]> } = {
-  // The scripts in index.html and overlay.html read this one before the first paint.
+  // The scripts in index.html and overlay.html read these two before the first paint.
   theme: { key: 'netbridge-theme', values: [['system', null], ['light', 'light'], ['dark', 'dark']] },
+  palette: { key: 'netbridge-palette', values: PALETTES.map((p) => [p, p === 'default' ? null : p] as const) },
   grouped: { key: 'netbridge-group', values: onOff },
   timeBar: { key: 'netbridge-time-bar', values: onOff },
   methodColors: { key: 'netbridge-method-colors', values: onOff },
@@ -111,6 +119,7 @@ const light = () => window.matchMedia('(prefers-color-scheme: light)');
 function apply(): void {
   const { dataset, style } = document.documentElement;
   dataset.theme = current.theme === 'system' ? (light().matches ? 'light' : 'dark') : current.theme;
+  dataset.palette = current.palette;
   dataset.methodColors = current.methodColors ? 'on' : 'off';
   style.setProperty('--row', `${current.rowHeight}px`);
 }

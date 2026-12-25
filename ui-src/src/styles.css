@@ -9,7 +9,8 @@
 }
 
 :root,
-html[data-theme='dark'] {
+[data-theme='dark'],
+[data-theme='dark'] [data-palette='default'] {
   color-scheme: dark;
   --bg: #0d1117; --bg2: #161b22; --bg3: #1c2230; --border: #2d333b;
   --fg: #c9d1d9; --fg-dim: #848d97; --accent: #58a6ff;
@@ -18,7 +19,8 @@ html[data-theme='dark'] {
   --green-strong: #56d364; --red-strong: #ff8f87; --yellow-strong: #e3b341; --purple-strong: #d2a8ff;
 }
 
-html[data-theme='light'] {
+[data-theme='light'],
+[data-theme='light'] [data-palette='default'] {
   color-scheme: light;
   --bg: #ffffff; --bg2: #f6f8fa; --bg3: #eef1f4; --border: #d0d7de;
   --fg: #1f2328; --fg-dim: #59636e; --accent: #0969da;
@@ -26,6 +28,95 @@ html[data-theme='light'] {
   --row-border: #eaeef2; --selected: #ddf4ff; --code: #0a3069; --mark: #818b98;
   --green-strong: #116329; --red-strong: #b31d28; --yellow-strong: #7d5200; --purple-strong: #6e3fcf;
 }
+
+/*
+ * The other palettes (a setting) replace the same tokens and nothing else.
+ * `data-palette` is on <html>. The settings have it on each swatch as well,
+ * which then shows that palette in the theme that is on.
+ * The hues are those of each scheme. Its text colours are lighter or darker
+ * where they were too weak for small text: test/ui-palettes.test.mjs.
+ */
+[data-theme='dark'][data-palette='catppuccin'],
+[data-theme='dark'] [data-palette='catppuccin'] {
+  --bg: #1e1e2e; --bg2: #181825; --bg3: #2a2b3c; --border: #45475a;
+  --fg: #cdd6f4; --fg-dim: #a6adc8; --accent: #7cadff;
+  --green: #a6e3a1; --yellow: #f5cd74; --red: #ff728e; --purple: #cba6f7;
+  --row-border: #292a3c; --selected: #2d3558; --code: #94e2d5; --mark: #7f849c;
+  --green-strong: #b1efac; --red-strong: #fe899d; --yellow-strong: #ffdd92; --purple-strong: #d5b3ff;
+}
+[data-theme='light'][data-palette='catppuccin'],
+[data-theme='light'] [data-palette='catppuccin'] {
+  --bg: #eff1f5; --bg2: #e6e9ef; --bg3: #dce0e8; --border: #bcc0cc;
+  --fg: #4c4f69; --fg-dim: #5d6076; --accent: #0954e2;
+  --green: #1b7000; --yellow: #8b5502; --red: #c30333; --purple: #802ce4;
+  --row-border: #dfe3ea; --selected: #d0def8; --code: #006c72; --mark: #7c7f93;
+  --green-strong: #166300; --red-strong: #b0002c; --yellow-strong: #7c4b00; --purple-strong: #7516d6;
+}
+[data-theme='dark'][data-palette='gruvbox'],
+[data-theme='dark'] [data-palette='gruvbox'] {
+  --bg: #1d2021; --bg2: #282828; --bg3: #32302f; --border: #504945;
+  --fg: #ebdbb2; --fg-dim: #afa08b; --accent: #74b0bd;
+  --green: #b8bb26; --yellow: #fabd2f; --red: #fe7a66; --purple: #cd8bd0;
+  --row-border: #2a2a29; --selected: #2a3b40; --code: #8ec07c; --mark: #928374;
+  --green-strong: #c3c637; --red-strong: #ff8e7c; --yellow-strong: #ffcb61; --purple-strong: #d996db;
+}
+[data-theme='light'][data-palette='gruvbox'],
+[data-theme='light'] [data-palette='gruvbox'] {
+  --bg: #fbf1c7; --bg2: #f2e5bc; --bg3: #ebdbb2; --border: #d5c4a1;
+  --fg: #3c3836; --fg-dim: #6b5e54; --accent: #076678;
+  --green: #466b00; --yellow: #885500; --red: #c1110f; --purple: #8f3f8f;
+  --row-border: #f2e5bc; --selected: #d9e2c4; --code: #326b49; --mark: #928374;
+  --green-strong: #3d5f00; --red-strong: #af0206; --yellow-strong: #794b00; --purple-strong: #823383;
+}
+[data-theme='dark'][data-palette='solarized'],
+[data-theme='dark'] [data-palette='solarized'] {
+  --bg: #002b36; --bg2: #073642; --bg3: #0a3a47; --border: #1f5563;
+  --fg: #b3bebe; --fg-dim: #95a3a3; --accent: #47a7f0;
+  --green: #7daf31; --yellow: #d2951d; --red: #ff766a; --purple: #b68bfb;
+  --row-border: #073642; --selected: #0a3a58; --code: #3fb1a7; --mark: #657b83;
+  --green-strong: #88ba3e; --red-strong: #ff8b7f; --yellow-strong: #dea02f; --purple-strong: #bf99ff;
+}
+[data-theme='light'][data-palette='solarized'],
+[data-theme='light'] [data-palette='solarized'] {
+  --bg: #fdf6e3; --bg2: #eee8d5; --bg3: #e8e1cb; --border: #d3cbb7;
+  --fg: #47595f; --fg-dim: #51676e; --accent: #0168a5;
+  --green: #466e00; --yellow: #865b00; --red: #c6131a; --purple: #794abd;
+  --row-border: #eee8d5; --selected: #d5e6ea; --code: #007069; --mark: #839496;
+  --green-strong: #3d6100; --red-strong: #b50010; --yellow-strong: #775100; --purple-strong: #6e3eb0;
+}
+[data-theme='dark'][data-palette='tokyo-night'],
+[data-theme='dark'] [data-palette='tokyo-night'] {
+  --bg: #1a1b26; --bg2: #16161e; --bg3: #24283b; --border: #3b4261;
+  --fg: #c0caf5; --fg-dim: #9aa5ce; --accent: #7aa2f7;
+  --green: #9ece6a; --yellow: #e0af68; --red: #ff748a; --purple: #c493f7;
+  --row-border: #232433; --selected: #28365c; --code: #7dcfff; --mark: #737aa2;
+  --green-strong: #a9d975; --red-strong: #fe8a9a; --yellow-strong: #ecba73; --purple-strong: #cea0ff;
+}
+[data-theme='light'][data-palette='tokyo-night'],
+[data-theme='light'] [data-palette='tokyo-night'] {
+  --bg: #e1e2e7; --bg2: #d5d6db; --bg3: #cdd0dc; --border: #a8aecb;
+  --fg: #2b52b0; --fg-dim: #465590; --accent: #0054b6;
+  --green: #276510; --yellow: #7c4e00; --red: #b10242; --purple: #762ac9;
+  --row-border: #d0d5e3; --selected: #bfd0f0; --code: #005f80; --mark: #7a80aa;
+  --green-strong: #1b5900; --red-strong: #9e013a; --yellow-strong: #6e4400; --purple-strong: #6b17bb;
+}
+[data-theme='dark'][data-palette='high-contrast'],
+[data-theme='dark'] [data-palette='high-contrast'] {
+  --bg: #000000; --bg2: #0a0a0a; --bg3: #1a1a1a; --border: #8c8c8c;
+  --fg: #ffffff; --fg-dim: #d0d0d0; --accent: #71b7ff;
+  --green: #4ae168; --yellow: #f0c000; --red: #ff8e83; --purple: #d2a8ff;
+  --row-border: #3c3c3c; --selected: #0c2244; --code: #a5d6ff; --mark: #a0a0a0;
+  --green-strong: #58ed73; --red-strong: #ffa197; --yellow-strong: #fccb25; --purple-strong: #d9b8ff;
+}
+[data-theme='light'][data-palette='high-contrast'],
+[data-theme='light'] [data-palette='high-contrast'] {
+  --bg: #ffffff; --bg2: #f5f5f5; --bg3: #e8e8e8; --border: #6e6e6e;
+  --fg: #000000; --fg-dim: #3a3a3a; --accent: #0044ac;
+  --green: #00581c; --yellow: #694300; --red: #9a061a; --purple: #5d25b6;
+  --row-border: #c4c4c4; --selected: #d6ebff; --code: #032563; --mark: #5c5c5c;
+  --green-strong: #004c16; --red-strong: #880014; --yellow-strong: #5b3900; --purple-strong: #5312a9;
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 /* One focus ring for everything reached by keyboard. */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -511,7 +602,8 @@ label.modal-label:has(input[type='checkbox'], input[type='radio']) { color: var(
 .settings-modal h3 { padding: 4px 0; }
 .settings-modal h2 { margin-bottom: 10px; }
 .setting + h3 { margin-top: 14px; }
-.setting { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 48px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
+/* Never squeezed: a dialog that is higher than the window scrolls. */
+.setting { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 48px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .setting p { color: var(--fg-dim); font-size: 12px; margin-top: 2px; }
 .setting > :last-child { flex-shrink: 0; }
 .settings-modal .modal-actions { margin-top: 14px; }
@@ -526,7 +618,21 @@ label.modal-label:has(input[type='checkbox'], input[type='radio']) { color: var(
 .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-dim); transition: translate 0.12s; }
 .switch[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
 .switch[aria-checked='true']::after { background: var(--bg); translate: 16px; }
-@media (max-width: 480px) { .setting:has(.segments) { flex-direction: column; align-items: flex-start; } }
+.setting:has(.palettes) { flex-direction: column; align-items: stretch; padding-bottom: 10px; }
+.palettes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.palettes label { position: relative; cursor: pointer; }
+.palettes input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.palettes .choice { display: flex; align-items: center; gap: 6px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; white-space: nowrap; }
+.palettes label:hover .choice { background: var(--bg3); }
+.palettes input:checked + .choice { background: var(--bg3); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.palettes input:focus-visible + .choice { outline: 2px solid var(--accent); outline-offset: 1px; }
+.swatch { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: 600 12px/22px var(--mono); }
+.swatch i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.swatch i + i { background: var(--red); }
+@media (max-width: 480px) {
+  .setting:has(.segments) { flex-direction: column; align-items: flex-start; }
+  .palettes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* "mcp / api" dialog */
 .agent-modal h3 { color: var(--fg); margin-top: 8px; }

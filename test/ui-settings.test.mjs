@@ -29,6 +29,7 @@ test('without anything stored, or a way to store it, the settings are the defaul
   for (const none of [storage(), blocked, null]) assert.deepEqual(readSettings(none), DEFAULTS);
   assert.deepEqual({ ...DEFAULTS }, {
     theme: 'system',
+    palette: 'default',
     grouped: false,
     timeBar: false,
     methodColors: false,
@@ -43,6 +44,7 @@ test('what makes no sense is the default, and the rest still counts', () => {
   const s = readSettings(
     storage({
       'netbridge-theme': 'pink',
+      'netbridge-palette': 'nord',
       'netbridge-group': 'yes',
       'netbridge-row-height': '1e9',
       'netbridge-mocks-button': '',
@@ -61,6 +63,7 @@ test('who chose a theme, or the grouped or flat list, before there were settings
 test('every setting comes back as it was written', () => {
   const other = {
     theme: 'dark',
+    palette: 'gruvbox',
     grouped: true,
     timeBar: true,
     methodColors: true,
@@ -78,6 +81,7 @@ test('every setting comes back as it was written', () => {
   assert.deepEqual(readSettings(store), DEFAULTS);
   // The script in index.html knows the system theme by the missing key.
   assert.equal(store.map.has('netbridge-theme'), false);
+  assert.equal(store.map.has('netbridge-palette'), false);
 });
 
 test('writing to a blocked storage does nothing', () => {

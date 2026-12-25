@@ -1,5 +1,5 @@
 import { type ReactNode, useId } from 'react';
-import { isDefault, resetSettings, type Settings, setSetting, useSettings } from '../settings';
+import { isDefault, type Palette, PALETTES, resetSettings, type Settings, setSetting, useSettings } from '../settings';
 import { Modal } from './Modal';
 
 /** The settings that are on or off. */
@@ -62,6 +62,38 @@ function ChoiceRow<K extends keyof Settings>({
   );
 }
 
+const PALETTE_NAMES: Record<Palette, string> = {
+  default: 'Default',
+  catppuccin: 'Catppuccin',
+  gruvbox: 'Gruvbox',
+  solarized: 'Solarized',
+  'tokyo-night': 'Tokyo Night',
+  'high-contrast': 'High contrast',
+};
+
+function PaletteRow() {
+  const id = useId();
+  const { palette } = useSettings();
+  return (
+    <SettingRow id={id} label="Colours" hint="Each has a light and a dark version.">
+      <div className="palettes" role="radiogroup" aria-labelledby={id} aria-describedby={`${id}-hint`}>
+        {PALETTES.map((p) => (
+          <label key={p}>
+            <input type="radio" name={id} checked={palette === p} onChange={() => setSetting('palette', p)} />
+            <span className="choice">
+              <span className="swatch" data-palette={p} aria-hidden="true">
+                Aa <i />
+                <i />
+              </span>
+              {PALETTE_NAMES[p]}
+            </span>
+          </label>
+        ))}
+      </div>
+    </SettingRow>
+  );
+}
+
 /** How the UI looks in this browser. Every change shows at once behind the dialog. */
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const same = isDefault(useSettings());
@@ -79,6 +111,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           ['dark', 'Dark'],
         ]}
       />
+      <PaletteRow />
       <ChoiceRow
         name="rowHeight"
         label="Row height"

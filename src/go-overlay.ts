@@ -96,11 +96,14 @@ class Overlay {
   constructor(
     readonly folder: string,
     readonly home: string,
-    readonly replace: Replace = {}
+    readonly replace: Replace = {},
+    /** A folder that a program isn't to know, and the one that it has in its traces instead. */
+    readonly shown?: { root: string; as: string }
   ) {}
 
   /** Have the go command find that text in a file. */
   put(file: string, text: string): void {
+    if (this.shown && file.startsWith(this.shown.root + path.sep)) text = `//line ${this.shown.as}${file.slice(this.shown.root.length)}:1\n${text}`;
     const own = path.join(this.folder, `${nameFor(text)}-${path.basename(file)}`);
     write(own, text);
     this.replace[file] = own;
@@ -247,7 +250,7 @@ func netbridgeVariable(one string) string {
 	if one == "GOROOT="+${ours} {
 		return "GOROOT=" + ${real}
 	}
-	if start := "PATH=" + ${ours} + "/bin"; hasPrefix(one, start) {
+	if start := "PATH=" + ${ours} + "/bin"; len(one) > len(start) && one[:len(start)] == start {
 		return "PATH=" + ${real} + "/bin" + one[len(start):]
 	}
 	return one
@@ -474,8 +477,8 @@ async function argumentsFor(go: string, [command, ...rest]: string[]): Promise<s
   const own = flag('overlay');
 
   const folderOfOurs = ownFolder();
-  const overlay = new Overlay(folderOfOurs, homeFor(env, run, flag('modfile') && path.resolve(cwd, flag('modfile')!)), own ? given(own, cwd) : {});
-  const before = Object.keys(overlay.replace);
+  const replaced = own ? given(own, cwd) : {};
+  const before = Object.keys(replaced);
   if (before.some((file) => file.startsWith(env.GOROOT + path.sep) || /go\.(mod|work)$/.test(file))) throw new NotThis('the overlay of the user is about the same files');
   const isDownloaded = env.GOROOT.startsWith(env.GOMODCACHE + path.sep);
   const root = isDownloaded ? linkedRoot(folderOfOurs, env) : env.GOROOT;
@@ -483,6 +486,9 @@ async function argumentsFor(go: string, [command, ...rest]: string[]): Promise<s
     go = path.join(root, 'bin', 'go');
     process.env.GOROOT = root;
   }
+  const isTrimmed = !['false', undefined].includes(flag('trimpath'));
+  const home = homeFor(env, run, flag('modfile') && path.resolve(cwd, flag('modfile')!));
+  const overlay = new Overlay(folderOfOurs, home, replaced, isDownloaded && !isTrimmed ? { root, as: env.GOROOT } : undefined);
   standardLibrary(overlay, env, root);
   const withoutModules = { ...overlay.replace };
 

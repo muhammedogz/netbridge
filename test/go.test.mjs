@@ -422,12 +422,105 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
       assert.match(await args(['run', '-v', '.', '-toolexec=time']), /-overlay=/);
     });
 
+    // go.mod can ask for a newer Go, which is put into the module cache then. Go lets nobody replace a file in there.
+    it('by a toolchain that it has downloaded', async () => {
+      const cache = path.join(CACHE, 'mod');
+      const GOROOT = path.join(cache, 'golang.org', `toolchain@v0.0.1-go1.${go.minor}.test`);
+      fs.rmSync(GOROOT, { recursive: true, force: true });
+      fs.mkdirSync(GOROOT, { recursive: true });
+      for (const name of fs.readdirSync(go.root)) fs.symlinkSync(path.join(go.root, name), path.join(GOROOT, name));
+      const more = { GOROOT, GOMODCACHE: cache };
+      for (const args of [['run', './roots'], ['run', '-trimpath', './roots']]) {
+        const [plain, { calls, ...seen }] = [await run(real, args, { more }), await under(['go', ...args], { more })];
+        assert.equal(plain.ended, 'exit code 0', plain.stderr);
+        assert.ok(plain.stdout.includes(GOROOT));
+        assert.deepEqual(seen, plain);
+        assert.deepEqual(urls({ calls }), ['roots']);
+        assert.equal(calls[0].stack[0].file, 'roots/main.go');
+      }
+    });
+
+    it('from a module that has the name of our package', async () => {
+      const cwd = path.join(dir, 'debug');
+      fs.mkdirSync(path.join(cwd, 'cmd'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, 'go.mod'), 'module debug\n\ngo 1.22\n');
+      fs.writeFileSync(path.join(cwd, 'debug.go'), 'package debug\n\nconst Name = "mine"\n');
+      fs.writeFileSync(path.join(cwd, 'cmd', 'main.go'), 'package main\n\nimport (\n\t"debug"\n\t"net/http"\n\t"os"\n)\n\nfunc main() {\n\t_, err := http.Get(os.Getenv("ORIGIN") + "/json?case=debug")\n\tprintln(debug.Name, err == nil)\n}\n');
+      const [plain, { calls, ...seen }] = [await run(real, ['run', './cmd'], { cwd }), await under(['go', 'run', './cmd'], { cwd })];
+      assert.deepEqual(plain, { stdout: '', stderr: 'mine true\n', ended: 'exit code 0' });
+      assert.deepEqual(seen, plain);
+      assert.deepEqual(urls({ calls }), ['debug']);
+    });
+
+    describe('for the first time', () => {
+      /** A go that can do everything but build. */
+      const broken = (name, script) => {
+        const bin = path.join(dir, name);
+        fs.mkdirSync(bin);
+        fs.writeFileSync(path.join(bin, 'go'), `#!/bin/sh\nif [ "$1" = build ]; then\n${script}\nfi\nexec '${real}' "$@"\n`, { mode: 0o755 });
+        return { bin, cache: path.join(bin, 'cache'), more: { ...inFront, PATH: `${bin}:${env.PATH}`, XDG_CACHE_HOME: path.join(bin, 'cache') } };
+      };
+
+      it('and tries again unless the files are at fault', async () => {
+        const line = '/go/src/net/http/roundtrip.go:33:2: undefined: nbBegin';
+        const TEXTS = {
+          full: ['# net/http\ncompile: writing output: write $WORK/b001/_pkg_.a: no space left on device', 0],
+          killed: ['# net/http\n/go/pkg/tool/compile: signal: killed', 0],
+          offline: ['../netbridge/go/modules/x/grpc/status.go:35:2: module lookup disabled by GOPROXY=off', 0],
+          wrong: [`# net/http\n${line}`, 1],
+        };
+        for (const [name, [text, count]] of Object.entries(TEXTS)) {
+          const { cache, more } = broken(`fails-${name}`, `cat >&2 <<'END'\n${text}\nEND\nexit 1`);
+          await run(OURS, ['build', '.'], { more });
+          const marks = fs.readdirSync(path.join(cache, 'netbridge', 'go')).filter((file) => /\.(fails|works)$/.test(file));
+          assert.equal(marks.length, count, `${name}: ${marks}`);
+        }
+      });
+
+      it('and leaves nothing running when it is stopped', async () => {
+        for (const signal of ['SIGTERM', 'SIGINT']) {
+          const { bin, more } = broken(`stopped-${signal}`, 'sleep 60 &\necho $! > "$0.pid"\nwait\nexit 1');
+          const child = spawn(OURS, ['build', '.'], { cwd: APP, env: { ...env, ...more }, stdio: 'ignore' });
+          const ended = new Promise((resolve) => child.on('close', (code, by) => resolve(by ?? code)));
+          const pid = Number(await waitFor(() => fs.readFileSync(path.join(bin, 'go.pid'), 'utf8').trim()));
+          child.kill(signal);
+          assert.equal(await ended, signal);
+          const isGone = () => {
+            try {
+              process.kill(pid, 0);
+              // One that nobody waits for is still there, but does nothing.
+              return process.platform === 'linux' && /\) Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'));
+            } catch {
+              return true;
+            }
+          };
+          await waitFor(isGone, { timeoutMs: 3000, label: `the end of what ${signal} stopped` });
+        }
+      });
+
+      it('twice at once', async () => {
+        const more = { ...inFront, XDG_CACHE_HOME: path.join(dir, 'twice') };
+        const args = [path.join(ROOT, 'dist', 'go-overlay.js'), real, 'build', '.'];
+        const [one, two] = await Promise.all([1, 2].map(() => run(process.execPath, args, { more })));
+        assert.match(one.stdout, /-overlay=/, one.stderr);
+        assert.deepEqual(two, one);
+        const folder = path.join(more.XDG_CACHE_HOME, 'netbridge', 'go');
+        // A file that isn't whole is written again.
+        const file = /-overlay=([^\0]+)/.exec(one.stdout)[1];
+        const [any] = Object.values(JSON.parse(fs.readFileSync(file, 'utf8')).Replace);
+        for (const name of [file, any]) fs.truncateSync(name, 10);
+        assert.deepEqual(await run(process.execPath, args, { more }), one);
+        assert.ok([file, any].every((name) => fs.statSync(name).size > 10));
+        assert.deepEqual(fs.readdirSync(folder).filter((name) => /\.\d+$/.test(name)), []);
+      });
+    });
+
     it('as ever once netbridge is gone', async () => {
       const files = await Promise.all(['one', 'two', 'three'].map((name, i) => build(name, './ends', i === 1 ? { by: OURS, more: inFront } : {})));
       const [one, two, three] = files.map((file) => fs.readFileSync(file));
       assert.ok(one.equals(three));
       assert.ok(!one.includes('NETBRIDGE_PORT') && two.includes('NETBRIDGE_PORT'));
-      assert.deepEqual(fs.readdirSync(APP).sort(), ['ends', 'go.mod', 'main.go', 'mocks', 'shop', 'unit']);
+      assert.deepEqual(fs.readdirSync(APP).sort(), ['ends', 'go.mod', 'main.go', 'mocks', 'roots', 'shop', 'unit']);
     });
 
     it('for its tests', async () => {
@@ -473,6 +566,7 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         'grpc POST /StreamingOutputCall {"response_parameters":[{"size":1},{"size":2}]} > 200 0 [{"payload":{"body":"MA=="}},{"payload":{"body":"MQ=="}}]',
         'grpc POST /StreamingInputCall [{"payload":{"body":"YWJj"}},{"payload":{"body":"ZGU="}}] > 200 0 {"aggregated_payload_size":5}',
         /^grpc POST \/StreamingOutputCall \{"response_parameters":\[\{\},\{\},\{\}\]\} > 200 1 context canceled \[.*\] cancelled$/,
+        'grpc POST /StreamingInputCall [{"payload":{"body":"Zg=="}}] > 1 grpc: the client connection is closing grpc: the client connection is closing',
         refused,
         ...Array(2).fill('http POST /h2c ab > 201 HTTP/2.0 ab'),
       ];
@@ -510,7 +604,7 @@ describe('an app in Go', { skip: !given && ((process.env.CI && 'another job in C
         const before = fs.readdirSync(cwd);
         const seen = await under(['go', 'run', '.'], { cwd, more: { ...more, GOWORK } });
         assert.equal(seen.ended, 'exit code 0', seen.stderr);
-        assert.equal(seen.calls.filter(({ source }) => source === 'grpc').length, 7, name);
+        assert.equal(seen.calls.filter(({ source }) => source === 'grpc').length, 8, name);
         assert.deepEqual(fs.readdirSync(cwd), before);
       }
     });

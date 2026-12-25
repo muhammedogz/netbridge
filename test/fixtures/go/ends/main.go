@@ -56,13 +56,6 @@ func main() {
 		go os.Exit(3)
 		time.Sleep(50 * time.Millisecond)
 		return
-	case "meanwhile":
-		go func() {
-			time.Sleep(time.Millisecond)
-			fmt.Println("too late")
-		}()
-		time.Sleep(200 * time.Microsecond)
-		return
 	case "signals":
 		signals := make(chan os.Signal, 100)
 		signal.Notify(signals)

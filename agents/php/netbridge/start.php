@@ -40,6 +40,7 @@ final class Agent
         }
         require __DIR__ . '/hooks.php';
         require __DIR__ . '/Cache.php';
+        require __DIR__ . '/Unseen.php';
         self::$isOn = \stream_wrapper_register(Source::SCHEME, Source::class);
         \register_shutdown_function([self::class, 'atEnd']);
     }

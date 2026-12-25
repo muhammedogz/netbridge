@@ -21,6 +21,7 @@ type message struct {
 	Files          []string  `json:"files,omitempty"`
 	Port           int       `json:"port,omitempty"`
 	PID            int       `json:"pid,omitempty"`
+	Client         string    `json:"client,omitempty"`
 	Source         string    `json:"source,omitempty"`
 	Method         string    `json:"method,omitempty"`
 	URL            string    `json:"url,omitempty"`
@@ -328,6 +329,25 @@ func ListensAt(listener net.Listener) {
 	defer Quiet()
 	if address, ok := listener.Addr().(*net.TCPAddr); ok && IsOn() {
 		Listens(address.Port)
+	}
+}
+
+var unseen sync.Map
+
+// Unseen tells of a client that the app makes a call with, and whose calls netbridge can't see.
+func Unseen(client string) {
+	if !On {
+		return
+	}
+	if _, isKnown := unseen.Load(client); isKnown {
+		return
+	}
+	defer Quiet()
+	if !IsOn() {
+		return
+	}
+	if _, isKnown := unseen.LoadOrStore(client, true); !isKnown {
+		link.send(&message{Kind: "unseen", Client: client})
 	}
 }
 

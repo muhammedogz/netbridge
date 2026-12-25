@@ -52,8 +52,8 @@ Fiber is built on fasthttp: netbridge shows the requests that it gets, but not t
 - `go test` on Go 1.22 and 1.23 runs without netbridge, unless you add `-vet=off`.
 - `go test` also runs without netbridge when `-coverpkg` names packages outside of your module.
 - These run without netbridge: `go install`, builds for another system or architecture, builds with `-toolexec` or `-linkshared`, and build modes that don't make a program.
-- Calls with the client of fasthttp don't show up.
-- With `-mod=mod`, `-modfile` or `go run program@version`, calls through grpc-go, `golang.org/x/net/http2` and the servers of fasthttp don't show up.
+- Calls with the client of fasthttp, which is also Fiber's, don't show up. netbridge names it above the list once your app makes a call with it.
+- With `-mod=mod`, `-modfile` or `go run program@version`, calls through grpc-go, `golang.org/x/net/http2` and the servers of fasthttp don't show up, and netbridge doesn't name the client of fasthttp.
 - Mock rules don't apply to gRPC.
 - A function that `time.AfterFunc` starts doesn't know the request it belongs to. Pass the context of the request to its calls.
 - A trace of your program shows another folder for the files of grpc-go, `golang.org/x/net` and fasthttp, and so does `go version -m`. `debug.ReadBuildInfo()` gives the same as ever, unless you replace one of them by a module with a very long name.

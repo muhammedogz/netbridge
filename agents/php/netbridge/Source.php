@@ -40,6 +40,7 @@ final class Source
             if ($once && isset(self::$known[$file])) {
                 return $file;
             }
+            Unseen::file($file);
             // A tool such as php-vcr has its own way to read files, and changes what is in them.
             if (!self::isPlain($file)) {
                 return $path;

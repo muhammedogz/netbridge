@@ -31,6 +31,10 @@ public final class Others {
             case "slow":
                 slow(text(Integer.parseInt(more)));
                 break;
+            case "slowThenHalted":
+                slow(text(Integer.parseInt(more)));
+                System.out.flush();
+                Runtime.getRuntime().halt(0);
             case "backlog":
                 backlog(text(200_000));
                 break;

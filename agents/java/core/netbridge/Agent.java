@@ -48,6 +48,7 @@ public final class Agent {
         Netty.addTo(weaver);
         ReactorNetty.addTo(weaver);
         Unseen.addTo(weaver);
+        End.addTo(weaver);
         instrumentation.addTransformer(weaver, true);
         List<Class<?>> loaded = new ArrayList<Class<?>>();
         for (Class<?> type : instrumentation.getAllLoadedClasses()) {

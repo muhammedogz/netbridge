@@ -9,6 +9,17 @@ final class End {
     private End() {
     }
 
+    /** Runtime.halt() leaves out all that runs at the end, and a call may have come right before it. */
+    static void addTo(Weaver weaver) {
+        weaver.add("java/lang/Shutdown", "halt", "(I)", new Hook() {
+            @Override
+            Object before(Object self, Object[] args) {
+                Link.close();
+                return null;
+            }
+        });
+    }
+
     /** Only once there is something to end. */
     static synchronized void watch() {
         if (isWatched) return;

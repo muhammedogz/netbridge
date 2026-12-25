@@ -218,6 +218,10 @@ $cases = [
             $out .= fread($stream, 8);
         }
         $about = \stream_get_meta_data($stream);
+        if (\PHP_OS_FAMILY === 'Windows') {
+            // There PHP says so whenever the end of the connection comes in later than the last of the body.
+            unset($about['timed_out']);
+        }
         fclose($stream);
         return [$out, $about];
     },

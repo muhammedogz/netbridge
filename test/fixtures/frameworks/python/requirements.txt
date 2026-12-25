@@ -1,0 +1,7 @@
+# The frameworks that frameworks.test.mjs starts, in the newest version there is for the Python in use.
+django
+fastapi[standard]
+flask
+httpx
+requests
+uvicorn[standard]

@@ -217,10 +217,10 @@ Next.js runs its server in a second process, and that one gets port 9230. Chrome
 You give it a command, whatever it starts:
 
 ```bash
-npx netbridge -- npm run dev
+npx netbridge npm run dev
 ```
 
-This is the Next.js app from above after the same save, started with `npx netbridge -- next dev`:
+This is the Next.js app from above after the same save, started with `npx netbridge next dev`:
 
 ![netbridge lists the page with its three calls and the API route with its one. The open call shows the lines lib/user.js:2 and app/page.js:5 and the JSON it got back](other-tools/netbridge.png)
 
@@ -259,7 +259,7 @@ Start it one way after the other, and open `http://localhost:3000` each time:
 |---|---|
 | `node --inspect --experimental-network-inspection app.mjs` | `server`, in the dedicated DevTools |
 | `npx -p node-network-devtools@2 nnd dev --open app.mjs` | `server` in one tab, `fork` in another |
-| `npx netbridge -- node app.mjs` | `server`, `fork`, `spawn` and `worker` |
+| `npx netbridge node app.mjs` | `server`, `fork`, `spawn` and `worker` |
 
 #### `register()` with Next.js
 

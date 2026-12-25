@@ -197,11 +197,11 @@ export function matchesFilter(r: CapturedRequest, terms: readonly FilterTerm[]):
 }
 
 // ---------------------------------------------------------------------------
-// Seeding from the CLI: `netbridge --exclude <pattern>` pre-fills the box.
+// Seeding from the CLI: `netbridge --hide <pattern>` pre-fills the box.
 // ---------------------------------------------------------------------------
 
 /**
- * The term that hides one --exclude pattern. Keyed patterns are negated as
+ * The term that hides one --hide pattern. Keyed patterns are negated as
  * given (`method:options` becomes `-method:options`); anything else is a url
  * substring (`localhost:4318` becomes `-url:localhost:4318`), so an exclusion
  * never reaches into bodies. Null when the pattern isn't a single term.

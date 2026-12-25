@@ -1,20 +1,39 @@
 # Node.js and Next.js
 
 ```bash
-npx netbridge -- next dev
-npx netbridge -- pnpm dev                 # NestJS, Express, Fastify, anything
-npx netbridge -- node server.js
-npx netbridge -- turbo run dev            # a monorepo, in Turborepo's strict env mode too
-npx netbridge --keep-open -- node import.js   # a script: keep the UI up after it ends
+npx netbridge next dev
+npx netbridge pnpm dev                 # NestJS, Express, Fastify, anything
+npx netbridge node server.js
+npx netbridge turbo run dev            # a monorepo, in Turborepo's strict env mode too
+npx netbridge node import.js           # a script: the UI stays up after it ends
 ```
 
 This works from Node 18 on. netbridge captures native `fetch`, ky, axios, got, superagent and node-fetch, and also undici's own API. Response bodies of the latter need undici 7 or later. Calls over [HTTP/2 and gRPC](grpc.md) are in the list too.
 
 netbridge covers every process that the command starts: a server that a watcher restarts, children from `fork()` and `spawn('node')`, the workers of a cluster, and on Node and Bun also worker threads. Their calls all go to one list. If one command starts your Next.js app and the Rails API behind it, you see the calls of both.
 
+## With your framework
+
+Put `netbridge` in front of the command that starts your app for development. Each of these was tested with the version named here. After a change to your code the reloaded app stays in the list.
+
+| Framework | Command |
+|---|---|
+| Next.js 16, App Router and Pages Router | `npx netbridge next dev` |
+| NestJS 12 | `npx netbridge nest start --watch` |
+| Express 5, Fastify 5 | `npx netbridge node --watch server.js` |
+| Hono 5 on Node | `npx netbridge tsx watch index.ts` |
+| Nuxt 4 | `npx netbridge nuxt dev` |
+| SvelteKit 2 and 3, TanStack Start 1 | `npx netbridge vite dev` |
+| React Router 7 and 8 in framework mode | `npx netbridge react-router dev` |
+| Astro 7 | `npx netbridge astro dev` |
+
+- The list has the calls that the server makes, in route handlers, loaders, server functions and pages that it renders. Calls that the browser makes are in its DevTools.
+- Next.js also asks the npm registry about newer versions of itself, and that call is in the list too. `--hide registry.npmjs.org` hides it.
+- When a coding agent runs `astro dev`, Astro moves the server to the background and the command ends, and netbridge with it. The agent has to run `netbridge astro dev --ignore-lock`.
+
 ## Your own NODE_OPTIONS
 
-netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge -- bun run dev` or `netbridge -- make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
+netbridge reaches your app through an option in `NODE_OPTIONS`. Your script may set that variable itself, as `NODE_OPTIONS=--inspect next dev` does, and netbridge adds its option to the new value. That works in a script run by npm, pnpm, Yarn, cross-env or another program on Node. On Linux and macOS it also works in a script, a Makefile or a shell file that netbridge starts directly, as in `netbridge bun run dev` or `netbridge make dev`. It doesn't in one that npm starts, nor under `deno task`, and the list stays empty. There, add to the variable instead of replacing it:
 
 ```bash
 NODE_OPTIONS="$NODE_OPTIONS --inspect" next dev

@@ -10,6 +10,7 @@
 import * as childProcess from 'child_process';
 import { delimiter, dirname, win32 } from 'path';
 import { dotnetAgent, dotnetHooks, hasDotnetAgent } from './dotnet';
+import { withCurl } from './front';
 import { isPreload } from './handover';
 import { hasJavaAgent, javaAgent, javaOptions } from './java';
 import { hasAgent, pythonAgent } from './python';
@@ -92,7 +93,12 @@ function keepInArgs({ file, args, windowsVerbatimArguments }: Start, loaders: Lo
 
 /** The variables of a program, with netbridge in those that came without. */
 function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined {
+  // On Node this has been taken out of the PATH, see takeOut(). One that is to
+  // have no options from us gets none of this either: it couldn't take it out.
+  const has = (variable: RegExp) => envPairs?.some((pair) => variable.test(pair));
+  const hasCurl = has(/^NETBRIDGE_CURL_LIBRARY=./) && has(/^NODE_OPTIONS=.*\S/s);
   return envPairs?.map((pair) => {
+    if (hasCurl && pair.startsWith('PATH=')) return `PATH=${withCurl(pair.slice(5))}`;
     const [, name, value] = /^(\w+)=(.*\S.*)$/s.exec(pair) ?? [];
     const loader = loaders.find((one) => one.name === name?.toUpperCase());
     // One that was emptied or taken out stays so: Electron apps can't have NODE_OPTIONS.

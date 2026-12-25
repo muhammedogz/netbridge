@@ -2,15 +2,13 @@
 /**
  * netbridge CLI
  *
- *   netbridge -- <command...>     run a command with HTTP capture enabled
- *   netbridge <command...>        same (the -- is optional)
- *   netbridge init                add a dev:netbridge script to package.json
- *   netbridge mcp                 MCP server for coding agents (stdio)
- *   netbridge --port 4500 -- ...  pick the UI port
- *   netbridge --exclude X -- ...  start the UI with urls containing X hidden
- *   netbridge --mocks F -- ...    load and save mock rules in file F
- *   netbridge --overlay -- ...    show the netbridge bubble on the app's pages
- *   netbridge --keep-open -- ...  keep the UI up after the command ends
+ *   netbridge                run the dev command of the project in this folder
+ *   netbridge <script>       run a script of package.json
+ *   netbridge <command...>   run a command with HTTP capture enabled
+ *   netbridge init           add a dev:netbridge script to package.json
+ *   netbridge mcp            MCP server for coding agents (stdio)
+ *
+ * The options are in args.ts.
  */
 import { spawn } from 'child_process';
 import { randomBytes } from 'crypto';
@@ -23,12 +21,18 @@ import { keepInChildren } from './children';
 import { startCollector } from './collector';
 import { parseAllowedHosts } from './collector/guard';
 import { MockStore } from './collector/mocks';
-import { pathForCommand } from './front';
+import { parseArgs, printHelp } from './args';
+import type { Options } from './args';
+import { curlAgent, preloading } from './curl';
+import { find, findCurl, pathForCommand, pathForDart, runsDart, withCurl } from './front';
 import { isPreload, preloadPath } from './handover';
-import { detectProject, runInit, runScriptCommand } from './init';
+import { runInit } from './init';
 import { BODY_LIMIT, parseBytes } from './limits';
 import { runMcp } from './mcp';
-import { DEFAULT_PORT } from './protocol';
+import { openInBrowser } from './open';
+import { devCommands, foldersWithApps, scriptCommand, scriptsOf, whyNot } from './project';
+import type { Choice } from './project';
+import { DartApps, dartAgent, newFolder } from './dart';
 import { dotnetAgent, dotnetHooks } from './dotnet';
 import { javaAgent, javaOptions } from './java';
 import { pythonAgent, pythonPath } from './python';
@@ -37,71 +41,11 @@ import { packageVersion } from './version';
 import { quoteNodeOption, quoteWindowsArg, takeRequires, windowsProgram } from './quote';
 import { say } from './say';
 
-function printHelp(): void {
-  console.log(`netbridge ${packageVersion()} — the network tab your server never had
-
-Usage:
-  netbridge [options] [--] <command...>   run command with HTTP capture
-  netbridge [options]                     pick what to run interactively (TTY)
-  netbridge init                          add dev:netbridge script to package.json
-  netbridge mcp                           MCP server for coding agents (stdio):
-                                          claude mcp add netbridge -- npx -y netbridge mcp
-
-Options:
-  -v, --version          print the netbridge version
-  -p, --port N           UI port (default ${DEFAULT_PORT}, next free one if busy;
-                         0 picks any free port)
-  --exclude PATTERN      open the UI with requests whose url contains PATTERN
-                         hidden; also takes filter terms such as method:options.
-                         Repeatable. View only: everything is still captured.
-  --mocks FILE           load mock rules from FILE (a JSON array) and save
-                         every change made in the UI or over the API back to it
-  --overlay              add a small netbridge bubble to the app's HTML pages
-                         (opt-in: it appends a script tag to each page)
-  --keep-open            keep the UI up after the command ends, until Ctrl+C.
-                         For scripts and test runs, which are over too soon to
-                         look at
-
-Examples:
-  netbridge -- next dev
-  netbridge -- pnpm dev
-  netbridge --keep-open -- node scripts/import.js
-  netbridge -- python manage.py runserver
-  netbridge -- bin/rails server
-  netbridge -- dotnet watch
-  netbridge -- ./gradlew bootRun
-  netbridge --port 5000 -- node server.js
-  netbridge --exclude localhost:4318 -- pnpm dev
-
-Environment:
-  NETBRIDGE_BODY_LIMIT   body kept per request and per response, e.g. 1MB
-                         (default 256KB, at most 32MB)
-  NETBRIDGE_BUFFER_LIMIT total bodies+headers kept before the oldest requests
-                         are dropped (default 256MB)
-  NETBRIDGE_REDACT=0     disable redaction of auth/cookie headers
-  NETBRIDGE_QUIET=1      suppress per-process capture banner
-  NETBRIDGE_ALLOWED_HOSTS  extra host names the UI may be opened under, comma-
-                         separated (remote dev proxies such as Codespaces)`);
-}
-
 // ---------------------------------------------------------------------------
-// Interactive start — bare `netbridge` on a terminal asks what to run instead
-// of dumping help. Offers the project's package.json scripts (netbridge-
-// wrapping ones excluded to avoid recursion) or any free-form command.
+// What to run
 // ---------------------------------------------------------------------------
 
 const MAX_CHOICES = 9;
-
-function runnableScripts(cwd: string): { name: string; command: string }[] {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8'));
-    return Object.entries(pkg.scripts ?? {})
-      .filter((e): e is [string, string] => typeof e[1] === 'string' && !/\bnetbridge\b/.test(e[1]))
-      .map(([name, command]) => ({ name, command }));
-  } catch {
-    return [];
-  }
-}
 
 /** rl.question that resolves null when stdin closes (Ctrl+C / Ctrl+D). */
 function askLine(rl: readline.Interface, query: string): Promise<string | null> {
@@ -115,129 +59,75 @@ function askLine(rl: readline.Interface, query: string): Promise<string | null> 
   });
 }
 
-async function promptForCommand(cwd: string): Promise<string | null> {
-  const { packageManager } = detectProject(cwd);
-  const run = (name: string) => runScriptCommand(packageManager, name);
-  const scripts = runnableScripts(cwd)
-    // `dev` first — it is what people almost always want to wrap.
-    .sort((a, b) => Number(b.name === 'dev') - Number(a.name === 'dev'))
-    .slice(0, MAX_CHOICES);
+/** Where there is something to run, if it isn't in this folder. */
+function elsewhere(cwd: string, PATH: string): string | undefined {
+  const folders = foldersWithApps(cwd, PATH);
+  if (folders.length === 0) return undefined;
+  return `But there is in ${folders.map((name) => `${name}/`).join(', ')}. Try:  cd ${folders[0]} && netbridge`;
+}
+
+/** Asks what to run. A command that was typed comes as one string, which the shell takes apart. */
+async function askForCommand(cwd: string, likely: Choice[], where?: string): Promise<string[] | string | null> {
+  const known = new Set(likely.map(({ command }) => command.join(' ')));
+  const scripts = Object.entries(scriptsOf(cwd))
+    .map(([name, from]) => ({ command: scriptCommand(cwd, name), from }))
+    .filter(({ command }) => !known.has(command.join(' ')));
+  const choices = [...likely, ...scripts].slice(0, MAX_CHOICES);
 
   const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
-  console.log('netbridge — what should it run?\n');
-  scripts.forEach((s, i) => {
-    console.log(`  ${i + 1}) ${run(s.name)}  ${dim(`— ${s.command}`)}`);
-  });
-  console.log(
-    scripts.length
-      ? `\n  …or type any command ${dim('(e.g. node server.js)')}`
-      : `  no package.json scripts found here — type the command to run ${dim('(e.g. node server.js)')}`
-  );
+  console.log(choices.length ? 'What should netbridge run?\n' : `There is nothing here that netbridge knows how to start. ${where ?? `Type a command, ${dim('e.g. node server.js')}`}`);
+  for (const [i, { command, from }] of choices.entries()) console.log(`  ${i + 1}) ${command.join(' ')}  ${dim(from)}`);
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', () => rl.close());
   try {
     for (;;) {
-      const hint = scripts.length ? ' [1]' : '';
-      const answer = await askLine(rl, `\n› command${hint}: `);
+      const answer = await askLine(rl, choices.length ? `\nA number or any command [1]: ` : '\n› ');
       if (answer === null) return null;
       const trimmed = answer.trim();
-      if (!trimmed) {
-        if (scripts.length) return run(scripts[0].name);
-        continue;
-      }
-      if (/^\d+$/.test(trimmed)) {
-        const idx = Number(trimmed) - 1;
-        if (idx >= 0 && idx < scripts.length) return run(scripts[idx].name);
-        console.log(scripts.length ? `  pick 1–${scripts.length}, or type a command` : '  type a command');
-        continue;
-      }
-      return trimmed;
+      if (!/^\d*$/.test(trimmed)) return trimmed;
+      const choice = choices[(trimmed ? Number(trimmed) : 1) - 1];
+      if (choice) return choice.command;
+      console.log(choices.length ? `  1 to ${choices.length}, or a command` : '  Type a command');
     }
   } finally {
     rl.close();
   }
 }
 
-// ---------------------------------------------------------------------------
-// Arguments
-// ---------------------------------------------------------------------------
-
-interface Options {
-  port: number;
-  exclude: string[];
-  mocksFile?: string;
-  overlay: boolean;
-  keepOpen: boolean;
-  /** The command to run; empty to ask for one. */
-  command: string[];
+/**
+ * The words of a command to start, or a string for the shell. `said` is what to
+ * tell of it, if that isn't what was typed.
+ */
+async function commandToRun(given: string[], cwd: string, PATH: string): Promise<{ command: string[] | string; said?: string }> {
+  if (given.length === 0) {
+    const likely = devCommands(cwd, PATH);
+    if (likely.length === 1) return { command: likely[0].command, said: `${likely[0].command.join(' ')}  (from ${likely[0].from})` };
+    if (!tty.isatty(0) || !tty.isatty(1)) {
+      const which = likely.map(({ command }) => `\n  netbridge ${command.join(' ')}`).join('');
+      fail(which ? `there is more than one thing to run here. Say which:${which}` : `there is nothing here that netbridge knows how to start. ${elsewhere(cwd, PATH) ?? 'Say what to run:  netbridge <command>'}`, 1);
+    }
+    const command = await askForCommand(cwd, likely, likely.length ? undefined : elsewhere(cwd, PATH));
+    if (command === null) process.exit(130);
+    return { command, said: typeof command === 'string' ? command : command.join(' ') };
+  }
+  const [word, ...args] = given;
+  // `netbridge "npm run api & npm run web"`
+  if (!args.length && /\s/.test(word) && !fs.existsSync(word)) return { command: word };
+  // `netbridge dev`. A program by that name comes first if it is given arguments: `netbridge next build`.
+  if (Object.hasOwn(scriptsOf(cwd), word) && (!args.length || whyNot(given, cwd, PATH))) {
+    const command = scriptCommand(cwd, word, args);
+    return { command, said: command.join(' ') };
+  }
+  // Windows has more to try than there is a file for: its shell says what is wrong.
+  const reason = process.platform === 'win32' ? undefined : whyNot(given, cwd, PATH);
+  if (reason) fail(reason, 127);
+  return { command: given };
 }
 
-/**
- * Options come first, in any order; the command starts at `--` or at the
- * first word that isn't one of them. A string is an error message.
- */
-function parseArgs(argv: string[]): Options | 'help' | 'version' | { error: string } {
-  const options: Options = { port: DEFAULT_PORT, exclude: [], overlay: false, keepOpen: false, command: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--') {
-      options.command = argv.slice(i + 1);
-      break;
-    }
-    if (!arg.startsWith('-')) {
-      options.command = argv.slice(i);
-      break;
-    }
-    // `--port 4500` or `--port=4500`
-    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
-    const name = eq > 0 ? arg.slice(0, eq) : arg;
-    const value = () => (eq > 0 ? arg.slice(eq + 1) : argv[++i]);
-    switch (name) {
-      case '-h':
-      case '--help':
-        return 'help';
-      case '-v':
-      case '--version':
-        return 'version';
-      case '-p':
-      case '--port': {
-        const given = value();
-        options.port = given ? Number(given) : Number.NaN;
-        if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) {
-          return { error: 'invalid --port value' };
-        }
-        break;
-      }
-      case '--exclude': {
-        const pattern = value();
-        // A single filter term: a leading "-" means the value is missing (or
-        // would read as a double negation), whitespace would split it in two.
-        if (!pattern || pattern.startsWith('-') || /\s/.test(pattern)) {
-          return { error: 'invalid --exclude value (one pattern, no spaces), e.g. --exclude localhost:4318' };
-        }
-        options.exclude.push(pattern);
-        break;
-      }
-      case '--mocks': {
-        const file = value();
-        if (!file || file.startsWith('-')) {
-          return { error: '--mocks needs a file path, e.g. --mocks netbridge.mocks.json' };
-        }
-        options.mocksFile = path.resolve(file);
-        break;
-      }
-      case '--overlay':
-        options.overlay = true;
-        break;
-      case '--keep-open':
-        options.keepOpen = true;
-        break;
-      default:
-        return { error: `unknown option ${name}. Options of your own command go after it: netbridge -- <command> ${name}` };
-    }
-  }
-  return options;
+function fail(why: string, code: number): never {
+  say(`[netbridge] ${why}`);
+  process.exit(code);
 }
 
 /** A size from the environment; one that can't be read is reported, not obeyed. */
@@ -255,7 +145,7 @@ function sizeFromEnv(name: string): number | undefined {
 
 /**
  * PATH plus the project's node_modules/.bin folders, as npm scripts have it:
- * a globally installed `netbridge -- next dev` finds the project's next.
+ * a globally installed `netbridge next dev` finds the project's next.
  */
 function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
@@ -268,18 +158,26 @@ function withLocalBins(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, [key]: dirs.join(path.delimiter) };
 }
 
-/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. */
+/** The preload, and the environment that loads it, or the agent for Python, Ruby, .NET or Java, into every process the command starts. And what `curl` in its scripts needs. */
 function captureEnv(options: Options, port: number, token: string): { preload: string; env: NodeJS.ProcessEnv } {
   const { NODE_OPTIONS = '', BUN_INSPECT_PRELOAD: bunPreload } = process.env;
+  const given = withLocalBins(process.env);
+  const curl = given.PATH && findCurl(given.PATH);
+  const library = curl ? curlAgent(curl, given) : undefined;
   const settings = {
-    ...withLocalBins(process.env),
+    ...given,
     NETBRIDGE_PORT: String(port),
     NETBRIDGE_TOKEN: token,
+    // This process says what there is to say.
+    NETBRIDGE_QUIET: '1',
     // The files a call was made from are shown as seen from here.
     NETBRIDGE_CWD: process.cwd(),
     // Undefined takes out what a netbridge has set that this one runs under.
     NETBRIDGE_MOCKS_FILE: options.mocksFile,
     NETBRIDGE_OVERLAY: options.overlay ? '1' : undefined,
+    // For curl.sh: the program that the library was tried with, and the library.
+    NETBRIDGE_CURL: library && curl,
+    NETBRIDGE_CURL_LIBRARY: library,
     // In bytes, so that agents need not know of units.
     NETBRIDGE_BODY_LIMIT: String(BODY_LIMIT),
     // That variable takes one file, so ours loads the one that was in there. One
@@ -316,8 +214,8 @@ function hasTerminal(): boolean {
 
 /** Time a child gets to end by a Ctrl+C that may have reached it already. */
 const SIGINT_GRACE_MS = 5000;
-/** A run shorter than this is over before anyone opened the UI. */
-const SHORT_RUN_MS = 10_000;
+/** What netbridge can't see, and why. */
+const MISSING = 'https://github.com/muhammedogz/netbridge/blob/main/docs/configuration.md#what-it-cant-do';
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -339,24 +237,16 @@ async function main(): Promise<void> {
     printHelp();
     process.exit(0);
   }
-  if ('error' in options) {
-    say(`[netbridge] ${options.error}`);
-    process.exit(1);
-  }
-  const { command, mocksFile } = options;
+  if ('error' in options) fail(options.error, 1);
+  const { mocksFile } = options;
 
-  // A prompted command arrives as one string and is run through the shell,
-  // which handles arg splitting and quoting; argv commands stay exact.
-  let shellCommand: string | null = null;
-  if (command.length === 0) {
-    if (tty.isatty(0) && tty.isatty(1)) {
-      shellCommand = await promptForCommand(process.cwd());
-      if (shellCommand === null) process.exit(130);
-    } else {
-      printHelp();
-      process.exit(1);
-    }
-  }
+  const surroundings = withLocalBins(process.env);
+  const { command: toStart, said } = await commandToRun(options.command, process.cwd(), surroundings.PATH ?? '');
+  // One string goes through the shell; the words of a command stay exact.
+  const shellCommand = typeof toStart === 'string' ? toStart : null;
+  const command = typeof toStart === 'string' ? toStart.trim().split(/\s+/) : toStart;
+  // For a person at a terminal: a program that runs this one may read what it prints.
+  const talks = tty.isatty(2) && process.env.NETBRIDGE_QUIET !== '1';
 
   // Per-run secret: only processes launched here can post to /ingest.
   const token = randomBytes(24).toString('hex');
@@ -370,22 +260,43 @@ async function main(): Promise<void> {
   }
   mocks.watch();
   const collector = await startCollector(options.port, {
-    exclude: options.exclude,
+    exclude: options.hide,
     token,
     bufferLimit: sizeFromEnv('NETBRIDGE_BUFFER_LIMIT') || undefined,
     allowedHosts: parseAllowedHosts(process.env.NETBRIDGE_ALLOWED_HOSTS),
     mocks,
     command: shellCommand ?? command.join(' '),
     cwd: process.cwd(),
+    onFirstCall: (call) => talks && say(`[netbridge] first call: ${call} → ${url}`),
   });
+  const url = `http://localhost:${collector.port}`;
   const { preload, env } = captureEnv(options, collector.port, token);
   // For a command that is a script and sets NODE_OPTIONS in there, and for one that runs such scripts.
   keepInChildren(preload);
-  if (env.PATH) env.PATH = pathForCommand(shellCommand?.trim().split(/\s+/) ?? command, env.PATH);
+  if (env.PATH) env.PATH = pathForCommand(command, env.PATH);
+  if (env.PATH && env.NETBRIDGE_CURL_LIBRARY) env.PATH = withCurl(env.PATH);
+  // A program in C or C++ gets the library from here, but nothing that it starts.
+  // `curl` by its name is curl.sh by now, which loads it itself.
+  const native = shellCommand || command[0] === 'curl' ? undefined : command[0].includes('/') ? command[0] : find(command[0], env.PATH ?? '');
+  const library = native && curlAgent(native, env);
+  if (library) env.LD_PRELOAD = preloading(library, env.LD_PRELOAD);
+
+  // Dart takes no variable for that, but options.
+  let dart: DartApps | undefined;
+  let toRun = command;
+  if (runsDart(command)) {
+    const folder = newFolder();
+    env.NETBRIDGE_DART = folder;
+    dart = new DartApps({ folder, agent: dartAgent(__dirname), port: collector.port, token, mocks });
+    process.on('exit', () => dart?.remove());
+    if (!shellCommand) toRun = dart.command(command);
+    if (toRun === command && env.PATH) env.PATH = pathForDart(env.PATH);
+  }
 
   // On stderr: what the command prints may be piped into something else.
-  if (shellCommand) say(`\n  running: ${shellCommand}`);
-  say(`\n  netbridge v${packageVersion()}  UI  →  http://localhost:${collector.port}\n`);
+  if (said) say(`\n  running: ${said}`);
+  say(`\n  netbridge v${packageVersion()}  UI  →  ${url}\n`);
+  if (options.open) openInBrowser(url);
   const rules = mocks.list();
   if (rules.length) {
     const on = rules.filter((r) => r.enabled).length;
@@ -395,27 +306,26 @@ async function main(): Promise<void> {
   // On Windows a bare command like `next`/`pnpm` resolves to a `.cmd` shim
   // that only runs through a shell, so the argv becomes one quoted command
   // line. Anything else starts directly: signals and arguments stay exact.
-  const startedAt = Date.now();
-  const program = process.platform === 'win32' && !shellCommand ? windowsProgram(command[0], env) : command[0];
+  const program = process.platform === 'win32' && !shellCommand ? windowsProgram(toRun[0], env) : toRun[0];
   const child = shellCommand
     ? spawn(shellCommand, { stdio: 'inherit', env, shell: true })
     : program
-      ? spawn(program, command.slice(1), { stdio: 'inherit', env })
-      : spawn(command.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
+      ? spawn(program, toRun.slice(1), { stdio: 'inherit', env })
+      : spawn(toRun.map(quoteWindowsArg).join(' '), { stdio: 'inherit', env, shell: true });
 
   child.on('error', (err) => {
-    say(`[netbridge] failed to start "${shellCommand ?? command[0]}": ${err.message}`);
-    process.exit(1);
+    fail(`failed to start ${command[0]}: ${err.message}`, 1);
   });
 
   // Never exit before the child does: handle the signal here and pass it on.
   // Terminals never send SIGTERM, SIGHUP reaches a child that is already gone
   // at worst, and nodemon restarts what it runs with SIGUSR2.
   let running = true;
+  let code = 0;
   let { keepOpen } = options;
   for (const signal of ['SIGTERM', 'SIGHUP', 'SIGUSR2'] as const) {
     process.on(signal, () => {
-      if (!running) process.exit(0);
+      if (!running) process.exit(code);
       // Meant for netbridge as much as for the command: a closed terminal has
       // nobody left to press Ctrl+C.
       keepOpen = false;
@@ -433,7 +343,9 @@ async function main(): Promise<void> {
   const interactive = tty.isatty(0);
   const grace = !interactive && hasTerminal() ? SIGINT_GRACE_MS : 0;
   process.on('SIGINT', () => {
-    if (!running) process.exit(0);
+    if (!running) process.exit(code);
+    // Who ends a command wants to be back at the prompt.
+    keepOpen ??= false;
     if (interactive) return;
     setTimeout(() => {
       if (running) child.kill('SIGINT');
@@ -444,17 +356,17 @@ async function main(): Promise<void> {
     running = false;
     // A child killed by a signal reports it the shell way (SIGTERM → 143), so
     // scripts and CI see the failure instead of a success.
-    const code = signal ? 128 + (osConstants.signals[signal] ?? 0) : (exitCode ?? 0);
-    if (keepOpen) {
-      say(
-        `\n[netbridge] the command ended (${signal ?? `exit code ${code}`}). ` +
-          `Its requests stay at http://localhost:${collector.port} until Ctrl+C.`
-      );
+    code = signal ? 128 + (osConstants.signals[signal] ?? 0) : (exitCode ?? 0);
+    await dart?.close();
+    // A script is over before anyone has looked. A server was there for long enough.
+    const isScript = !collector.hasServer();
+    if (keepOpen ?? (talks && interactive && !process.env.CI && !signal && isScript && collector.size() > 0)) {
+      say(`\n[netbridge] the command ended (${signal ?? `exit code ${code}`}). Its requests stay at ${url} until Ctrl+C.`);
       return;
     }
     await collector.close();
-    if (tty.isatty(2) && !signal && collector.size() > 0 && Date.now() - startedAt < SHORT_RUN_MS) {
-      say(`\n[netbridge] captured ${collector.size()} request(s). Add --keep-open to look at them after a short run.`);
+    if (talks && interactive && keepOpen === undefined && isScript && collector.size() === 0) {
+      say(`\n[netbridge] no HTTP calls seen. If there were some: ${MISSING}`);
     }
     process.exit(code);
   });

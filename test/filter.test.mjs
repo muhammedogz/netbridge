@@ -3,7 +3,7 @@
  *
  * Covers: parsing, free-text include/exclude, keyed terms and aliases,
  * combinations, empty/incomplete/odd input, case handling, chips, and
- * seeding the filter from --exclude.
+ * seeding the filter from --hide.
  */
 import { test } from 'node:test';
 import nodeAssert from 'node:assert/strict';
@@ -198,7 +198,7 @@ eq(chipped(chips([], ['4xx', '5xx'])), ['deleted', 'upstream'], 'status chips OR
 eq(chipped(chips(['POST'], [], ['http'])), ['traces', 'metrics'], 'chip groups AND together');
 eq(chipped(chips([], ['error', 'pending'])), ['slow', 'refused'], 'error and pending chips');
 
-// --- seeding from --exclude -------------------------------------------------
+// --- seeding from --hide -------------------------------------------------
 });
 
 test('seeding', () => {

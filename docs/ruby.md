@@ -1,9 +1,9 @@
 # Ruby
 
 ```bash
-netbridge -- bin/rails server
-netbridge -- bin/dev                    # or foreman start, for all that the Procfile runs
-netbridge --keep-open -- ruby import.rb
+netbridge bin/rails server
+netbridge bin/dev                    # or foreman start, for all that the Procfile runs
+netbridge --keep-open ruby import.rb
 ```
 
 This works from Ruby 2.7 on, and you don't add a gem to your app. A call shows up with its headers, bodies and the lines of your code it came from, as on Node. Mock rules apply too.
@@ -15,10 +15,23 @@ It groups the calls of a server under the request they were made for. Rails, Sin
 A few things don't work, or work differently:
 
 - netbridge gets into Ruby through `RUBYOPT`. When npm or another program on Node sets that variable for your app, netbridge adds its option to the new value. In a Makefile, a Procfile or a shell file it can't, and the list stays empty. Write `RUBYOPT="-W0 $RUBYOPT"` there, or `$$RUBYOPT` in a Makefile.
-- foreman gives your app the variables of a `.env` file. If `RUBYOPT` is one of them, set it on the command instead: `RUBYOPT=-W0 netbridge -- foreman start`.
+- foreman gives your app the variables of a `.env` file. If `RUBYOPT` is one of them, set it on the command instead: `RUBYOPT=-W0 netbridge foreman start`.
 - If your app has Spring, it runs `bin/rails runner`, `bin/rake` and the like in a process that may have been there before netbridge. Then the list stays empty. Set `DISABLE_SPRING=1` for these.
 - `ruby --disable=rubyopt` keeps netbridge out. JRuby and TruffleRuby run without it.
 - Mock rules don't apply to requests that Curb has limits for, like `allowed_hosts` or its safe mode.
 - Calls that a Sidekiq job makes stand on their own, without the request that asked for it. Under Falcon that also goes for those of an `Async` block, up to Ruby 3.1.
 - `--overlay` doesn't add its bubble to the pages of a Ruby server.
 - Up to Ruby 3.4 a backtrace can have a few more lines, from files named `<internal:netbridge/…>`.
+
+## With your framework
+
+Put `netbridge` in front of the command that starts your app for development. Each of these was tested with the version named here, on Puma.
+
+| Framework | Command |
+|---|---|
+| Rails 8.1 | `netbridge bin/rails server` |
+| Sinatra 4.2 | `netbridge ruby app.rb` |
+| Sinatra 4.2, Grape and other Rack apps | `netbridge rackup` |
+| Sinatra 4.2 with a restart after each change | `netbridge rerun --background 'ruby app.rb'` |
+
+Rails loads changed code itself, and the calls of the new code show up with their new lines. On Ruby 4.0 rerun 0.14 crashes in a terminal without `--background`, with or without netbridge.

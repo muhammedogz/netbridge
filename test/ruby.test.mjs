@@ -897,6 +897,7 @@ STDIN.gets
       const collector = await startSlowCollector({ rules: [{ id: 'r', enabled: true, method: '', url: '*mocked', fail: 'by a rule' }], ...options });
       const own = { RUBYOPT: `-r${AGENT.replaceAll('\\', '/')} ${process.env.RUBYOPT ?? ''}`, NETBRIDGE_PORT: String(collector.port), NETBRIDGE_TOKEN: 'x' };
       const child = spawn(ruby.command, args ?? [file, String(size)], { cwd: dir, env: { ...process.env, ...envOf(own), ...env }, stdio: 'pipe' });
+      child.stdin.on('error', () => {}); // the script in a Ractor reads nothing and may have ended
       const printed = { stdout: '', stderr: '' };
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => (printed[name] += text.replaceAll('\r', '')));
       const ended = new Promise((resolve) => child.on('close', resolve));

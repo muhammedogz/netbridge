@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { useRequests } from './useRequests';
 import { useFilterText } from './useFilterText';
 import { FIRST_RUN_ROWS, FirstRun, NothingMatches, OutsideNote } from './components/FirstRun';
+import { PausedEmpty, PausedNote } from './components/Paused';
 import { type Place, RequestTable, newPlace } from './components/RequestTable';
 import { useRowMenu } from './components/RowMenu';
 import { DetailPane } from './components/DetailPane';
@@ -46,7 +47,7 @@ function idFromHash(): string | null {
 }
 
 export function App({ config }: { config: ViewConfig }) {
-  const { requests, run, connection, clearAll, mocks, unseen } = useRequests(config.bufferLimit);
+  const { requests, run, connection, clearAll, waiting, setPaused, ask, askReplayOf, mocks, unseen } = useRequests(config.bufferLimit);
   const { grouped } = useSettings();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [showMocks, setShowMocks] = useState(false);
@@ -81,12 +82,35 @@ export function App({ config }: { config: ViewConfig }) {
   const openEntry = useCallback((id: string) => go((n) => ({ ...n, wanted: id })), [go]);
   const navRef = useRef(nav);
   navRef.current = nav;
-  /** For a resend, called as it starts: what it returns leads to the replay. */
-  const onSend = useCallback(() => {
-    const from = navRef.current;
-    return (id: string) => go((n) => toReplay(n, from, id));
-  }, [go]);
+  /** For a resend of `of`, called as it starts: what it returns leads to the replay. */
+  const onSend = useCallback(
+    (of: string) => {
+      const from = navRef.current;
+      askReplayOf(of);
+      return (id: string) => {
+        ask(id);
+        go((n) => toReplay(n, from, id));
+      };
+    },
+    [go, ask, askReplayOf]
+  );
   const close = useCallback(() => go(back), [go]);
+
+  const paused = waiting !== null;
+  const canPause = paused || connection !== 'lost';
+  const togglePause = useCallback(() => {
+    if (canPause) setPaused(!paused);
+  }, [canPause, paused, setPaused]);
+  const resume = () => {
+    // The button that was pressed goes away.
+    focusList();
+    setPaused(false);
+  };
+  // A link may lead to an entry that a paused list doesn't show.
+  useEffect(() => {
+    if (paused && nav.wanted) ask(nav.wanted);
+  }, [paused, nav.wanted, ask]);
+
   const { tab } = nav;
   const sorted = sortedRuns[tab] === run;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the lists of another run start over
@@ -197,7 +221,7 @@ export function App({ config }: { config: ViewConfig }) {
   }, [close]);
 
   // Keyboard: ↑/↓ (or k/j) walk the list or the calls of the open request, n goes to the next
-  // failure, Enter into the pane, m opens a menu, / jumps to the filter, ? shows them all. Typing in a field and
+  // failure, Enter into the pane, m opens a menu, p pauses the list, / jumps to the filter, ? shows them all. Typing in a field and
   // open dialogs keep their keys, and the pane its arrows.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -228,6 +252,10 @@ export function App({ config }: { config: ViewConfig }) {
         if (openMenuOfOpen()) e.preventDefault();
         return;
       }
+      if (e.key === 'p') {
+        if (!e.repeat) togglePause();
+        return;
+      }
       const step = stepOf(e.key, !!t?.closest('#detail'));
       if (!step && e.key !== 'n') return;
       e.preventDefault();
@@ -239,7 +267,7 @@ export function App({ config }: { config: ViewConfig }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [rows, tree, byId, places, go, openMenuOfOpen]);
+  }, [rows, tree, byId, places, go, openMenuOfOpen, togglePause]);
 
   const shownEntry = openId(nav);
   const selected = shownEntry ? (byId.get(shownEntry) ?? null) : null;
@@ -276,6 +304,8 @@ export function App({ config }: { config: ViewConfig }) {
         shownExport={() => exportLabel(tab, filtered, requests)}
         withCalls={tab === 'requests'}
         mocksOn={enabledMocks}
+        waiting={waiting}
+        canPause={canPause}
         version={config.version}
         actions={{
           onHosts: () => setShowHosts(true),
@@ -284,6 +314,7 @@ export function App({ config }: { config: ViewConfig }) {
           onSettings: () => setShowSettings(true),
           onHelp: () => setShowHelp(true),
           onExport,
+          onPause: togglePause,
           onClear: async () => {
             await clearAll();
             setNavigation((n) => ({ ...START, tab: n.tab }));
@@ -316,9 +347,11 @@ export function App({ config }: { config: ViewConfig }) {
           menuFor={menuFor}
           onMenu={openMenu}
           onOpenMenu={openMenuOfOpen}
+          foot={paused && requests.length > 0 && <PausedNote waiting={waiting} onResume={resume} />}
         >
-          {requests.length === 0 && <FirstRun connection={connection} grouped={grouped} onHelp={() => setShowHelp(true)} />}
-          {grouped && !hasRequests && rows.length > 0 && total < FIRST_RUN_ROWS && <OutsideNote />}
+          {paused && requests.length === 0 && <PausedEmpty waiting={waiting} onResume={resume} />}
+          {!paused && requests.length === 0 && <FirstRun connection={connection} grouped={grouped} onHelp={() => setShowHelp(true)} />}
+          {grouped && !paused && !hasRequests && rows.length > 0 && total < FIRST_RUN_ROWS && <OutsideNote />}
           {total > 0 && rows.length === 0 && (
             <NothingMatches
               hidden={total}

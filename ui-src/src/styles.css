@@ -144,6 +144,7 @@ header button[aria-expanded='true'] { background: var(--bg3); }
 #count:empty { display: none; }
 header .failed { color: var(--red); border-color: var(--border); }
 header .failed[aria-pressed='true'] { background: var(--bg); border-color: currentColor; font-weight: 600; }
+header .paused, header .paused:hover { background: var(--selected); font-weight: 600; font-variant-numeric: tabular-nums; }
 header .mocks-on { color: var(--purple); font-weight: 600; }
 .filters { position: relative; }
 .picks { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -156,7 +157,7 @@ header .copymenu .more-pop { right: 8px; }
 .more-pop small { color: var(--fg-dim); font-size: 11px; white-space: normal; text-align: right; }
 .more-pop hr { width: 100%; border: 0; border-top: 1px solid var(--border); margin: 2px 0; }
 .more-pop p { margin: 4px 10px; color: var(--fg-dim); }
-.only-narrow, .more-pop .only-narrow { display: none; }
+.only-narrow, .more-pop .only-narrow, .paused-note .only-narrow { display: none; }
 /* Narrower: the filters that are on get a row of their own, then the box does, too. */
 @media (max-width: 1200px) {
   header { flex-wrap: wrap; }
@@ -165,7 +166,7 @@ header .copymenu .more-pop { right: 8px; }
 @media (max-width: 900px) {
   .filter-box { order: 1; flex-basis: 100%; max-width: none; margin: 0; }
 }
-/* A phone: Filters and Clear are in the menu. */
+/* A phone: Filters, Pause and Clear are in the menu. */
 @media (max-width: 600px) {
   header h1, header .filters-button, header .not-narrow { display: none; }
   #filter { height: 34px; padding-right: 34px; font-size: 16px; }
@@ -173,7 +174,7 @@ header .copymenu .more-pop { right: 8px; }
   .filters { position: static; }
   .filters .filters-pop { left: 8px; right: 8px; width: auto; }
   .more-pop button.only-narrow { display: flex; }
-  .more-pop hr.only-narrow { display: block; }
+  .more-pop hr.only-narrow, .paused-note button.only-narrow { display: block; }
 }
 button { background: var(--bg3); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
@@ -338,6 +339,8 @@ tr.context .tl { opacity: 0.5; }
 @keyframes fresh { from { background: var(--selected); } }
 @media (prefers-reduced-motion: reduce) { #list tr.fresh { animation: none; } }
 .news button:focus-visible { outline-offset: 2px; }
+.paused-note { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 4px 14px; border-top: 1px solid var(--border); background: var(--selected); font-family: var(--sans); }
+.paused-note button { min-height: 28px; font: 600 12px var(--sans); white-space: nowrap; }
 
 /* The switch between Outgoing and Incoming. */
 .tabs { display: flex; gap: 2px; margin-right: 8px; }

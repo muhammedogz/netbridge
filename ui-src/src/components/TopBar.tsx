@@ -6,6 +6,7 @@ import type { CapturedRequest } from '../types';
 import { usePopup } from '../usePopup';
 import { FiltersPanel } from './FiltersPanel';
 import { type MenuActions, MoreMenu } from './MoreMenu';
+import { pauseLabel } from './Paused';
 
 const FILTER_HELP = [
   'space-separated terms, all must match (case-insensitive)',
@@ -40,6 +41,10 @@ interface Props {
   shown: number;
   total: number;
   mocksOn: number;
+  /** How many entries a paused list doesn't show yet; null while it isn't paused. */
+  waiting: number | null;
+  /** False once nothing can come in any more. */
+  canPause: boolean;
   version?: string;
   actions: MenuActions;
 }
@@ -60,6 +65,8 @@ export function TopBar({
   withCalls,
   shownExport,
   mocksOn,
+  waiting,
+  canPause,
   version,
   actions,
 }: Props) {
@@ -158,6 +165,21 @@ export function TopBar({
             {mocksOn ? `${mocksOn} mock${mocksOn === 1 ? '' : 's'} on` : 'Mocks'}
           </button>
         )}
+        <button
+          type="button"
+          className={`not-narrow${waiting === null ? '' : ' paused'}`}
+          title={
+            waiting !== null
+              ? 'show what came in, and go on (p)'
+              : canPause
+                ? 'no new rows until you resume; netbridge goes on capturing (p)'
+                : "netbridge isn't running any more"
+          }
+          aria-disabled={!canPause}
+          onClick={() => canPause && actions.onPause()}
+        >
+          {pauseLabel(waiting)}
+        </button>
         <button type="button" className="not-narrow" title="clear the list" onClick={actions.onClear}>
           Clear
         </button>
@@ -178,6 +200,8 @@ export function TopBar({
             <MoreMenu
               actions={actions}
               mocksOn={mocksOn}
+              waiting={waiting}
+              canPause={canPause}
               shown={shownExport()}
               version={version}
               onFilters={() => filters.setOpen(true)}

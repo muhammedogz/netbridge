@@ -7,6 +7,7 @@ const KEYS: [string, string][] = [
   ['Enter', 'into the pane of the selected row, to scroll it or Tab to its buttons'],
   ['Esc', 'leave the filter, close a menu, a dialog or what is open; from a call opened in its request, back to the request'],
   ['m', 'the menu of what is open, as a right click on its row opens it: copy, resend, mock, hide'],
+  ['p', 'pause the list, and go on'],
   ['?', 'this help'],
 ];
 

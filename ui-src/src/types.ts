@@ -15,4 +15,6 @@ export type CapturedRequest = Entry & {
   kind?: InboundKind;
   /** Bytes of the response body, see responseSize(). */
   size?: number;
+  /** The list is paused, and a call that it made since isn't shown yet. */
+  callsWait?: boolean;
 };

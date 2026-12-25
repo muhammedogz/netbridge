@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["src/**", "ui-src/src/**/*.{ts,tsx}", "test/**", "extension/**/*.js", "!test/fixtures/frameworks/**/*.{vue,svelte,astro}"]
+    "includes": ["src/**", "ui-src/src/**/*.{ts,tsx}", "test/**", "extension/**/*.js", "site/**/*.{js,mjs}", "!test/fixtures/frameworks/**/*.{vue,svelte,astro}"]
   },
   "formatter": { "enabled": false },
   "assist": { "enabled": false },

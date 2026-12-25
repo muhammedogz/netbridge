@@ -1,0 +1,18 @@
+---
+import axios from 'axios';
+
+interface Answer {
+  route: string;
+}
+
+const { ORIGIN } = process.env;
+Astro.response.headers.set('x-app', 'shop');
+const first: Answer = await (await fetch(`${ORIGIN}/json?call=first`)).json(); // first
+const { data: second } = await axios.get<Answer>(`${ORIGIN}/json?call=second`); // second
+---
+
+<html lang="en">
+  <body>
+    <pre id="shop">{JSON.stringify({ first, second })}</pre>
+  </body>
+</html>

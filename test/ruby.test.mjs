@@ -734,13 +734,14 @@ puts $CHILD_STATUS.exitstatus, $LOAD_PATH.grep(/my folder|cher/).size, Net::HTTP
     const servers = {
       puma: ['puma', 'puma', (port) => ['-b', `tcp://127.0.0.1:${port}`]],
       'puma with workers': ['puma', 'puma', (port) => ['-b', `tcp://127.0.0.1:${port}`, '-w', '2', '--preload'], windows && 'not there on Windows'],
+      'puma by rackup': [has('rackup') ? 'rackup' : 'rack', 'rackup', (port) => ['-s', 'puma', '-o', '127.0.0.1', '-p', String(port)]],
       unicorn: ['unicorn', 'unicorn', (port) => ['-l', `127.0.0.1:${port}`]],
       falcon: ['falcon', 'falcon', (port) => ['serve', '-n', '1', '-b', `http://127.0.0.1:${port}`, '-c']],
       webrick: [has('rackup') ? 'rackup' : 'rack', 'rackup', (port) => ['-s', 'webrick', '-o', '127.0.0.1', '-p', String(port)]],
     };
     for (const [name, [gem, program, args, skip]] of Object.entries(servers)) {
       // On Ruby 4.0 unicorn crashes, with netbridge or without.
-      const missing = !has(gem) || (name === 'webrick' && !has('webrick')) || (name === 'unicorn' && ruby.version >= 400);
+      const missing = !has(gem) || !has(name.split(' ')[0]) || (name === 'unicorn' && ruby.version >= 400);
       it(`has its calls under the requests: ${name}`, { skip: skip || (missing && 'not installed') }, async () => {
         const port = await freePort();
         const start = "load Gem.bin_path(*ARGV.shift(2))";

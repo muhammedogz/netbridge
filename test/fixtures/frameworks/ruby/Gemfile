@@ -1,0 +1,10 @@
+# The frameworks that frameworks.test.mjs starts, in the newest version there is for the Ruby in use.
+source 'https://rubygems.org'
+
+gem 'faraday'
+gem 'grape'
+gem 'puma'
+gem 'rackup'
+gem 'rails'
+gem 'rerun'
+gem 'sinatra'

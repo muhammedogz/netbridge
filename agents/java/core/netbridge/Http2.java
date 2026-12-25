@@ -41,6 +41,8 @@ final class Http2 {
 
     /** By the channel of a connection, and by the number. */
     private static final Attached<Map<Integer, Stream>> STREAMS = new Attached<Map<Integer, Stream>>();
+    /** By the channel that is only for one stream, until that has a number. */
+    private static final Attached<Netty.Exchange> EXPECTED = new Attached<Netty.Exchange>();
     private static final String HTTP2 = "io/netty/handler/codec/http2/", CONTEXT = "(Lio/netty/channel/ChannelHandlerContext;I";
     /** One that makes a channel for each stream. */
     private static final ClassValue<Boolean> SPLITS = Netty.kindOf("http2\\.Http2FrameCodec");
@@ -56,7 +58,8 @@ final class Http2 {
             .add(reader, "onRstStreamRead", "", GOT_RESET)
             .add(writer, "writeHeaders", "", SENT_HEADERS)
             .add(writer, "writeData", "", SENT_DATA)
-            .add(HTTP2 + "Http2ConnectionHandler", "resetStream", CONTEXT + "J", SENT_RESET);
+            .add(HTTP2 + "Http2ConnectionHandler", "resetStream", CONTEXT + "J", SENT_RESET)
+            .add(HTTP2 + "Http2FrameCodec", "initializeNewStream", "", NUMBERED);
     }
 
     private static Map<Integer, Stream> streamsOf(Object channel) {
@@ -68,6 +71,11 @@ final class Http2 {
     /** The stream with this number is that of a call. */
     static void expect(Object channel, int id, Netty.Exchange exchange) {
         streamsOf(channel).put(id, new Stream(exchange, exchange.call));
+    }
+
+    /** The same for a client that sends frames, and doesn't know the numbers. */
+    static void expect(Object channel, Netty.Exchange exchange) {
+        EXPECTED.put(channel, exchange);
     }
 
     private static Stream streamOn(Object channel, int id) {
@@ -249,6 +257,17 @@ final class Http2 {
             stream.close();
             remove(channel, (Integer) args[1]);
             return null;
+        }
+    };
+
+    /** `initializeNewStream(ctx, stream, promise)`, before the first headers go out */
+    private static final Hook NUMBERED = new Hook() {
+        @Override
+        Object after(Object state, Object self, Object[] args, Object isThere) throws Throwable {
+            Object channel = Its.get(args[1], "attachment");
+            Netty.Exchange exchange = channel == null ? null : EXPECTED.remove(channel);
+            if (exchange != null && (Boolean) isThere) expect(Its.call(args[0], "channel"), (Integer) Its.call(args[1], "id"), exchange);
+            return isThere;
         }
     };
 }

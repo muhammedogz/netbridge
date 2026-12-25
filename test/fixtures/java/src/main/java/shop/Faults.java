@@ -6,9 +6,11 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -21,10 +23,10 @@ import java.util.concurrent.TimeoutException;
  */
 public final class Faults {
     /** The app's own way leads through these. All that they do is to catch what goes wrong in the others. */
-    private static final String[] IN_THE_WAY = {"Hooks.before(", "Hooks.after(", "Hooks.failed(", "Hooks.runs(", "Hooks.isResult(", "Hooks.resultOf(", "Quiet.", "StandIn.invoke(", "StandIn.pass(", "JdkHttp$Tell.accept(", "Context$Inherited.childValue(", "ReactorNetty$Signed.apply(", "ReactorNetty$Watching.invoke(", "Vertx$Handler.invoke("};
+    private static final String[] IN_THE_WAY = {"Hooks.before(", "Hooks.after(", "Hooks.failed(", "Hooks.runs(", "Hooks.isResult(", "Hooks.resultOf(", "Quiet.", "StandIn.invoke(", "StandIn.pass(", "JdkHttp$Tell.accept(", "Context$Inherited.childValue(", "ReactorNetty$Signed.apply(", "ReactorNetty$Watching.invoke(", "Vertx$Handler.invoke(", "Netty$Later.run(", "Netty$Release.run(", "Aws$Told.accept(", "Micronaut$Connected.apply(", "Micronaut$Told."};
 
-    /** The cases to try with each method. With FAULTS in the environment it is all of them. */
-    private static final int MOST = 5;
+    /** The cases to try with each method, and the milliseconds from which on one of them is enough. With FAULTS in the environment it is all of them. */
+    private static final int MOST = 5, SLOW = 90;
     private static final boolean IS_THOROUGH = System.getenv("FAULTS") != null;
 
     private static final ExecutorService POOL = Executors.newCachedThreadPool((job) -> {
@@ -61,10 +63,13 @@ public final class Faults {
         for (Cases.Case one : cases.values()) see(one);
         Map<String, String> expected = new LinkedHashMap<>();
         Map<String, boolean[]> ways = new LinkedHashMap<>();
+        Set<String> slow = new HashSet<>();
         for (Map.Entry<String, Cases.Case> one : cases.entrySet()) {
             boolean[] way = new boolean[methods.size() + 1];
             called.set(null, way);
+            long from = System.nanoTime();
             expected.put(one.getKey(), see(one.getValue()));
+            if (System.nanoTime() - from > TimeUnit.MILLISECONDS.toNanos(SLOW)) slow.add(one.getKey());
             ways.put(one.getKey(), way);
         }
         called.set(null, null);
@@ -78,7 +83,10 @@ public final class Faults {
             names.removeIf((name) -> !ways.get(name)[way]);
             // Some are on the way of every case. Each of them has others.
             Collections.rotate(names, i);
-            for (String name : names.subList(0, Math.min(names.size(), isOne || IS_THOROUGH ? names.size() : MOST))) {
+            int count = 0, countSlow = 0;
+            for (String name : names) {
+                if (!isOne && !IS_THOROUGH && (count == MOST || slow.contains(name) && countSlow++ > 0)) continue;
+                count++;
                 current.set(null, i + 1);
                 String seen = see(cases.get(name));
                 current.set(null, 0);

@@ -21,8 +21,8 @@ final class Vertx {
         final List<Message> stack;
         /** Where the app has asked for it: the first part of the url, and the rest. */
         final String origin, path;
-        /** Set if a rule has the app wait for the answer, until there is one. From there on the app is waiting. */
-        boolean isLate, isWaiting;
+        /** Set once there is an answer that the app waits for because of a rule. */
+        boolean isWaiting;
 
         Asked(Call call, Call parent, Rule rule, List<Message> stack, String origin, String path) {
             super(call, parent, rule);
@@ -45,7 +45,7 @@ final class Vertx {
     private static final Attached<Call> BY_CONTEXT = new Attached<Call>();
     /** What to go back to at the end of each part that this thread runs in a context. */
     private static final ThreadLocal<ArrayDeque<Object>> PARTS = new ThreadLocal<ArrayDeque<Object>>();
-    private static final Object NOTHING = new Object();
+    private static final Object NO_CONTEXT = new Object();
     /** Where the call was made that this thread goes on with, as with a redirect. */
     static final ThreadLocal<List<Message>> STACK = new ThreadLocal<List<Message>>();
     /** Set while the client looks for a connection to the collector, which talks HTTP/1.1 and isn't behind a proxy. */
@@ -228,10 +228,7 @@ final class Vertx {
         Object headers = Its.call(options, "getHeaders");
         Call call = new Call(method, url, headers == null ? new Headers() : Netty.headersIn(headers, false), parent, more);
         Asked asked = new Asked(call, parent, rule, stack, origin, path);
-        if (rule != null && !rule.isDiverted() && rule.delay > 0) {
-            asked.isLate = true;
-            call.hold();
-        }
+        if (asked.isLate) call.hold();
         return asked;
     }
 
@@ -525,7 +522,7 @@ final class Vertx {
             Its.call(vertx, "setTimer", (long) asked.rule.delay, later);
             Its.call(args[0], "pause");
             asked.isWaiting = true;
-            return new Result(null);
+            return NOTHING;
         }
     };
 
@@ -548,7 +545,7 @@ final class Vertx {
         @Override
         Object before(Object self, Object[] args) throws Throwable {
             Asked asked = askedBy(self);
-            return asked != null && asked.isWaiting ? new Result(null) : null;
+            return asked != null && asked.isWaiting ? NOTHING : null;
         }
     };
 
@@ -615,7 +612,7 @@ final class Vertx {
             Call inbound = BY_CONTEXT.get(isArgument ? args[0] : self);
             ArrayDeque<Object> parts = PARTS.get();
             if (parts == null) PARTS.set(parts = new ArrayDeque<Object>());
-            parts.push(inbound == null ? NOTHING : Context.during(inbound));
+            parts.push(inbound == null ? NO_CONTEXT : Context.during(inbound));
             return result;
         }
     }
@@ -626,7 +623,7 @@ final class Vertx {
         Object before(Object self, Object[] args) {
             ArrayDeque<Object> parts = PARTS.get();
             Object part = parts == null ? null : parts.poll();
-            if (part != null && part != NOTHING) Context.goBack(part);
+            if (part != null && part != NO_CONTEXT) Context.goBack(part);
             return null;
         }
     };

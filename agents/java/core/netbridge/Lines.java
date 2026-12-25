@@ -17,7 +17,7 @@ final class Lines {
     /** What sends what others ask it to. */
     private static final String[] CLIENTS = {
         "okhttp3.", "okio.", "retrofit2.", "feign.", "org.apache.http.", "org.apache.hc.", "org.apache.commons.httpclient.", "io.grpc.", "com.google.protobuf.", "com.google.common.",
-        "org.springframework.", "org.eclipse.jetty.", "org.apache.catalina.", "org.apache.tomcat.", "io.undertow.", "io.netty.", "reactor.", "io.vertx.", "io.micronaut.", "io.quarkus.", "io.smallrye.", "org.jboss.",
+        "org.springframework.", "org.eclipse.jetty.", "org.apache.catalina.", "org.apache.tomcat.", "io.undertow.", "io.netty.", "reactor.", "io.vertx.", "io.micronaut.", "org.asynchttpclient.", "software.amazon.awssdk.", "io.quarkus.", "io.smallrye.", "org.jboss.",
         "org.gradle.", "worker.org.gradle.", "org.apache.maven.", "kotlin.", "kotlinx.", "scala.", "groovy.", "org.codehaus.groovy.", "clojure.", "com.intellij.", "org.junit.", "org.testng.", "jakarta.", "javax.", "org.glassfish.jersey.", "kong.unirest.", "io.opentelemetry.",
     };
     private static final String[] SOURCES = {

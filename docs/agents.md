@@ -112,7 +112,7 @@ When the server starts to listen, one more message says on which port, so that t
 An empty list looks like a netbridge that is broken. So once the app makes a call with a client that the agent knows of but can't follow, it says so with the client's name, and once is enough:
 
 ```json
-{"kind":"unseen","client":"AsyncHttpClient"}
+{"kind":"unseen","client":"Jetty's client"}
 ```
 
 The UI shows these names above the list. They are in `GET /api/health` too, as `unseen`, and netbridge prints a line for each one in the terminal. A name has 80 characters at most.

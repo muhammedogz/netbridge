@@ -76,6 +76,46 @@ const WEBFLUX_7 = [
 const vertx = (version) => [...jars('io.vertx', version, 'vertx-auth-common', 'vertx-core', 'vertx-uri-template', 'vertx-web-client', 'vertx-web-common'), 'com.fasterxml.jackson.core:jackson-core:2.21.9'];
 const VERTX_4 = [...vertx('4.5.38'), ...netty('4.1.142.Final', 'netty-codec')];
 const VERTX_5 = [...vertx('5.2.5'), 'io.vertx:vertx-core-logging:5.2.5', ...netty('4.2.22.Final', 'netty-codec-base', 'netty-codec-compression')];
+const AWS = jars('software.amazon.awssdk', '2.61.7', 'annotations', 'http-client-spi', 'metrics-spi', 'netty-nio-client', 'utils');
+const REACTIVE = ['org.reactivestreams:reactive-streams:1.0.4', 'org.slf4j:slf4j-api:2.0.20'];
+/** Other clients that are built on Netty, in the versions for Java 8. */
+const NETTY_4_1 = [
+  ...AWS,
+  ...jars('org.asynchttpclient', '2.12.4', 'async-http-client', 'async-http-client-netty-utils'),
+  'com.typesafe.netty:netty-reactive-streams:2.0.4',
+  'com.sun.activation:jakarta.activation:1.2.2',
+  ...netty('4.1.142.Final', 'netty-codec', 'netty-transport-classes-epoll', 'netty-transport-classes-kqueue'),
+  ...REACTIVE,
+];
+/** And in those from Java 17 on. */
+const NETTY_4_2 = [
+  ...AWS,
+  'org.asynchttpclient:async-http-client:3.0.15',
+  ...netty('4.2.22.Final', 'netty-codec-base', 'netty-codec-compression', 'netty-transport-classes-epoll', 'netty-transport-classes-kqueue'),
+  ...REACTIVE,
+];
+/** Its cases are for both versions. The JDK for the build may be too old to read the classes of version 5, which is for Java 25. */
+const micronaut = (version, ...more) => [
+  ...jars('io.micronaut', version, 'micronaut-aop', 'micronaut-buffer-netty', 'micronaut-context', 'micronaut-context-propagation', 'micronaut-core', 'micronaut-core-reactive', 'micronaut-discovery-core', 'micronaut-http', 'micronaut-http-client', 'micronaut-http-client-core', 'micronaut-http-netty', 'micronaut-inject', 'micronaut-jackson-core', 'micronaut-jackson-databind', 'micronaut-json-core', 'micronaut-websocket', ...more),
+  ...netty('4.2.22.Final', 'netty-codec-base', 'netty-codec-compression'),
+  'jakarta.annotation:jakarta.annotation-api:2.1.1',
+  'jakarta.inject:jakarta.inject-api:2.0.1',
+  'org.jspecify:jspecify:1.0.1',
+  ...REACTIVE,
+];
+const MICRONAUT_4 = [
+  ...micronaut('4.10.38'),
+  'io.projectreactor:reactor-core:3.7.12',
+  ...jars('com.fasterxml.jackson.core', '2.21.7', 'jackson-core', 'jackson-databind'),
+  ...jars('com.fasterxml.jackson.datatype', '2.21.7', 'jackson-datatype-jdk8', 'jackson-datatype-jsr310'),
+  'com.fasterxml.jackson.core:jackson-annotations:2.22',
+];
+const MICRONAUT_5 = [
+  ...micronaut('5.3.3', 'micronaut-retry'),
+  'io.projectreactor:reactor-core:3.8.8',
+  ...jars('tools.jackson.core', '3.3.1', 'jackson-core', 'jackson-databind'),
+  'com.fasterxml.jackson.core:jackson-annotations:2.23',
+];
 
 /** Several apps, since only one version of a library can be in each: what they have, and which of the classes. */
 const APPS = {
@@ -87,6 +127,13 @@ const APPS = {
   webflux5: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...WEBFLUX_5], classes: ['main', 'webflux5'] },
   // From Java 17 on.
   webflux7: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...WEBFLUX_7], classes: ['main', 'webflux7'] },
+  netty41: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9, ...NETTY_4_1], classes: ['main', 'javax', 'netty', 'aws', 'ahc2'] },
+  // From Java 11 on.
+  netty42: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9, ...NETTY_4_2], classes: ['main', 'javax', 'netty', 'aws', 'ahc3'] },
+  // From Java 17 on.
+  micronaut4: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9, ...MICRONAUT_4], classes: ['main', 'javax', 'micronaut'] },
+  // From Java 25 on.
+  micronaut5: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...TOMCAT_9, ...JETTY_9, ...MICRONAUT_5], classes: ['main', 'javax', 'micronaut'] },
   vertx4: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...VERTX_4], classes: ['main', 'vertx4'] },
   // From Java 11 on.
   vertx5: { jars: [...OKHTTP_4, ...COROUTINES_7, ...APACHE_4, ...APACHE_5, ...VERTX_5], classes: ['main', 'vertx5'] },
@@ -166,7 +213,13 @@ export async function build() {
   await Promise.all([
     compile('faults', 8, [source('faults')], [], CORE),
     compile('java11', 11, [source('java11')], [], 'main'),
-    compile('javax', 8, [source('javax')], APPS.javax.jars, 'main'),
+    compile('javax', 8, [source('javax')], APPS.javax.jars, 'main').then(() => Promise.all([
+      compile('netty', 8, [source('netty')], NETTY_4_1, 'main', 'javax'),
+      compile('aws', 8, [source('aws')], NETTY_4_1, 'main', 'javax'),
+      compile('ahc2', 8, [source('ahc')], NETTY_4_1, 'main', 'javax'),
+      compile('ahc3', 11, [source('ahc')], NETTY_4_2, 'main', 'javax'),
+      compile('micronaut', 17, [source('micronaut')], MICRONAUT_4, 'main', 'javax'),
+    ])),
     compile('jakarta', 17, [source('jakarta'), jakarta], [...TOMCAT_11, ...JETTY_12, ...UNDERTOW_2], 'main'),
     compile('grpc', 8, [source('grpc'), generated], GRPC, 'main'),
     compile('webflux5', 8, [source('webflux')], WEBFLUX_5, 'main'),

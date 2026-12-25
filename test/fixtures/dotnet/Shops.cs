@@ -61,7 +61,16 @@ public static class Shops
             builder.Services.AddGrpc(options => options.ResponseCompressionAlgorithm = "gzip");
             builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http2));
         },
-        app => app.MapGrpcService<Service>(),
+        app =>
+        {
+            // The server has a timer for the deadline too, and could be the first to give up.
+            app.Use((context, next) =>
+            {
+                context.Request.Headers.Remove("grpc-timeout");
+                return next(context);
+            });
+            app.MapGrpcService<Service>();
+        },
         async url =>
         {
             using var channel = GrpcChannel.ForAddress(url);

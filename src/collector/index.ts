@@ -11,7 +11,7 @@
  *                       parent=<id> source=<s> since=<ms> q=<text> limit=<n>
  *                       summary=1
  *   GET  /api/requests/<id>  one entry
- *   GET  /api/config    view settings for the UI (--exclude patterns)
+ *   GET  /api/config    view settings for the UI (--hide patterns)
  *   POST /api/clear     reset the buffer
  *   POST /api/resend    re-issue a captured (optionally edited) request
  *   GET/PUT/POST /api/mocks, DELETE /api/mocks/<id>   mock rules
@@ -21,7 +21,7 @@
 import * as http from 'http';
 import { PORT_RANGE, mergeEvent, readableBody, sideOf, statusName, statusReason, summarize } from '../protocol';
 import type { Entry, EntrySummary, Health, NetbridgeEvent } from '../protocol';
-import { hasMockToken, refusal, tokenMatches } from './guard';
+import { mockAskedFor, refusal, tokenMatches } from './guard';
 import { jsonError, readJson, sendJson, streamJsonArray } from './http-util';
 import { BODY_LIMIT } from '../limits';
 import { packageVersion } from '../version';
@@ -41,12 +41,16 @@ export interface CollectorHandle {
   port: number;
   /** Requests in the buffer. */
   size(): number;
+  /** Whether a process of the app has listened for requests. */
+  hasServer(): boolean;
   /** Take in what the app's processes still have to say, pass it on, and stop. */
   close(): Promise<void>;
 }
 
 export interface CollectorOptions {
-  /** `--exclude` patterns the UI seeds its filter box with (view only). */
+  /** Told once, of the first call that the app makes: its method, and its url without the query. */
+  onFirstCall?: (call: string) => void;
+  /** `--hide` patterns the UI seeds its filter box with (view only). */
   exclude?: string[];
   /** Secret the preloaded processes send with /ingest (x-netbridge-token). */
   token: string;
@@ -145,10 +149,15 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
     return summary;
   }
 
+  let hasCall = false;
   function record(event: NetbridgeEvent): void {
     const before = store.get(event.id);
     if (before) summaries.delete(before);
     if (store.record(event)) hub.event(event);
+    if (!hasCall && event.phase === 'start' && event.source !== 'inbound') {
+      hasCall = true;
+      options.onFirstCall?.(`${event.method} ${event.url?.split('?')[0]}`);
+    }
   }
 
   const ingest = new Ingest({
@@ -207,13 +216,14 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
       return jsonError(res, 400, 'invalid url');
     }
     const { pathname, searchParams } = parsed;
-    const inUrl = hasMockToken(parsed, options.token);
-    const refused = !inUrl && refusal(req, listeningPort, options.token, options.allowedHosts);
+    const mock = mockAskedFor(parsed, req.headers['x-netbridge-mock'], options.token);
+    if (mock !== undefined) return mocks.serve(mock, req, res);
+    const refused = refusal(req, listeningPort, options.token, options.allowedHosts);
     if (refused) return jsonError(res, refused.status, refused.error);
 
     // Only the app processes netbridge launched hold the token.
     if (pathname === '/api/mocks/stream' || pathname.startsWith('/__mock/')) {
-      if (!inUrl && !tokenMatches(req.headers['x-netbridge-token'], options.token)) {
+      if (!tokenMatches(req.headers['x-netbridge-token'], options.token)) {
         return jsonError(res, 401, 'missing or invalid token');
       }
       if (pathname === '/api/mocks/stream') return mocks.subscribe(req, res);
@@ -303,7 +313,7 @@ export function startCollector(preferredPort: number, options: CollectorOptions)
         server.removeListener('error', onError);
         const address = server.address();
         listeningPort = address && typeof address === 'object' ? address.port : port;
-        resolve({ port: listeningPort, size: () => store.size, close });
+        resolve({ port: listeningPort, size: () => store.size, hasServer: () => ports.size > 0, close });
       };
       server.once('error', onError);
       server.once('listening', onListening);

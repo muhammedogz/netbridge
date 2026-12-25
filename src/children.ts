@@ -1,18 +1,20 @@
 /**
  * Keeps netbridge in what this process starts. Node loads it by an option in
  * NODE_OPTIONS, Python by a folder in PYTHONPATH, Ruby by an option in RUBYOPT,
- * .NET by a file in DOTNET_STARTUP_HOOKS and Java by an option in
- * JAVA_TOOL_OPTIONS. Cargo has it in the crates it builds by RUSTC_WRAPPER. So a
- * script that gives the variable a value of its own leaves it out:
- * `NODE_OPTIONS=--inspect next dev`. What runs such a script is mostly on Node
- * itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and adds what is
- * missing to the new value.
+ * .NET by a file in DOTNET_STARTUP_HOOKS, Java by an option in JAVA_TOOL_OPTIONS
+ * and PHP by a folder in PHP_INI_SCAN_DIR. Cargo has it in the crates it builds
+ * by RUSTC_WRAPPER. So a script that gives the variable a value of its own leaves
+ * it out: `NODE_OPTIONS=--inspect next dev`. What runs such a script is mostly on
+ * Node itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and adds what
+ * is missing to the new value.
  */
 import * as childProcess from 'child_process';
 import { delimiter, dirname, win32 } from 'path';
 import { dotnetAgent, dotnetHooks, hasDotnetAgent } from './dotnet';
+import { withCurl } from './front';
 import { isPreload } from './handover';
 import { hasJavaAgent, javaAgent, javaOptions } from './java';
+import { hasPhpAgent, phpAgent, phpFolders } from './php';
 import { hasAgent, pythonAgent } from './python';
 import { quoteNodeOption, takeRequires } from './quote';
 import { hasRubyAgent, rubyAgent } from './ruby';
@@ -35,7 +37,7 @@ const BEFORE_COMMAND = /^(?:\w+=|(?:env|exec|export|command|time|if|elif|then|el
 
 /** A variable that loads netbridge into the programs that get it. */
 interface Loader {
-  name: 'NODE_OPTIONS' | 'PYTHONPATH' | 'RUBYOPT' | 'RUBYLIB' | 'DOTNET_STARTUP_HOOKS' | 'JAVA_TOOL_OPTIONS' | 'RUSTC_WRAPPER';
+  name: 'NODE_OPTIONS' | 'PYTHONPATH' | 'RUBYOPT' | 'RUBYLIB' | 'DOTNET_STARTUP_HOOKS' | 'JAVA_TOOL_OPTIONS' | 'PHP_INI_SCAN_DIR' | 'RUSTC_WRAPPER';
   /** What does so at the front of any value. */
   front: string;
   /** The variable that gets the script's own value, where there can only be one: `front` is all of the other then. */
@@ -52,6 +54,7 @@ const PATHS = {
   RUBYLIB: String.raw`[\\/]dist[\\/]+agents[\\/]+ruby\b`,
   DOTNET_STARTUP_HOOKS: String.raw`[\\/]dist[\\/]+agents[\\/]+dotnet\b`,
   JAVA_TOOL_OPTIONS: String.raw`[\\/]dist[\\/]+agents[\\/]+java\b`,
+  PHP_INI_SCAN_DIR: String.raw`[\\/]dist[\\/]+agents[\\/]+php\b`,
   RUSTC_WRAPPER: String.raw`[\\/]dist[\\/]+agents[\\/]+rust\b`,
 };
 
@@ -98,7 +101,12 @@ function keepInArgs({ file, args, windowsVerbatimArguments }: Start, loaders: Lo
 /** The variables of a program, with netbridge in those that came without. */
 function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined {
   const moved: string[] = [];
+  // On Node this has been taken out of the PATH, see takeOut(). One that is to
+  // have no options from us gets none of this either: it couldn't take it out.
+  const has = (variable: RegExp) => envPairs?.some((pair) => variable.test(pair));
+  const hasCurl = has(/^NETBRIDGE_CURL_LIBRARY=./) && has(/^NODE_OPTIONS=.*\S/s);
   const pairs = envPairs?.map((pair) => {
+    if (hasCurl && pair.startsWith('PATH=')) return `PATH=${withCurl(pair.slice(5))}`;
     const [, name, value] = /^(\w+)=(.*\S.*)$/s.exec(pair) ?? [];
     const loader = loaders.find((one) => one.name === name?.toUpperCase());
     if (loader?.other && loader.add(value) !== value) moved.push(`${loader.other}=${value}`);
@@ -110,7 +118,7 @@ function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined
 }
 
 /**
- * Have the children of this process load `preload`, or the agent for Python, Ruby, .NET, Java or Rust.
+ * Have the children of this process load `preload`, or the agent for Python, Ruby, .NET, Java, PHP or Rust.
  * Not the ones of spawnSync() and the like, which go another way.
  */
 export function keepInChildren(preload: string): void {
@@ -134,6 +142,8 @@ export function keepInChildren(preload: string): void {
   }
   const jar = javaAgent(dirname(preload));
   if (jar) loaders.push({ name: 'JAVA_TOOL_OPTIONS', front: `${jar} `, add: (value) => (hasJavaAgent(value) ? value : javaOptions(jar, value)!) });
+  const ini = phpAgent(dirname(preload));
+  loaders.push({ name: 'PHP_INI_SCAN_DIR', front: `${ini}${delimiter}`, add: (value) => (hasPhpAgent(value) ? value : phpFolders(ini, value)) });
   const wrapper = rustWrapper(dirname(preload));
   if (wrapper) loaders.push({ name: 'RUSTC_WRAPPER', front: wrapper, other: 'NETBRIDGE_RUSTC_WRAPPER', add: (value) => (isRustWrapper(value) ? value : wrapper) });
   const proto = childProcess.ChildProcess.prototype as unknown as { spawnargs: string[]; spawn(start: Start): unknown };

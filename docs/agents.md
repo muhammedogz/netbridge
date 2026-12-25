@@ -1,12 +1,12 @@
 # Agents for other languages
 
-netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. There is one for [Python](../agents/python), one for [Ruby](../agents/ruby), one for [.NET](../agents/dotnet) and one for [Java](../agents/java).
+netbridge has a part that runs inside your app. For Node, Bun and Deno that is the preload, in [src/capture](../src/capture). For any other language it is an agent: a small program in that language that notices the app's HTTP calls and tells the collector about them. There is one for [Python](../agents/python), one for [Ruby](../agents/ruby), one for [.NET](../agents/dotnet), one for [Java](../agents/java) and one for [libcurl](../agents/c).
 
 This page is for people who change an agent or write a new one. It says what an agent has to do and what it sends.
 
 ## What an agent does
 
-1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, for Ruby `RUBYOPT`, with an option that loads a file, for .NET `DOTNET_STARTUP_HOOKS`, with the path of a DLL, and for Java `JAVA_TOOL_OPTIONS`, with a `-javaagent` option. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own.
+1. It gets into every process of the app without a change to the app. Most runtimes read an environment variable that can load code. For Python that is `PYTHONPATH`, with a `sitecustomize.py` in the folder it names, for Ruby `RUBYOPT`, with an option that loads a file, for .NET `DOTNET_STARTUP_HOOKS`, with the path of a DLL, and for Java `JAVA_TOOL_OPTIONS`, with a `-javaagent` option. `captureEnv()` in [src/cli.ts](../src/cli.ts) sets the variable. [src/children.ts](../src/children.ts) keeps it in scripts that give it a value of their own. The agent for libcurl is loaded with `LD_PRELOAD`, which can stop programs that have nothing to do with it. So [src/curl.ts](../src/curl.ts) gives that to one process only, to `curl` or to the program that netbridge starts. It compiles the agent on the user's machine.
 2. It wraps the HTTP clients of the language. If the language itself reports what they do, as .NET does through a `DiagnosticListener`, it listens to that instead.
 3. It knows which request the app's server is handling when a call is made.
 4. It applies the mock rules.
@@ -132,7 +132,7 @@ A request that a gRPC server of the app got is one with `"source":"inbound"` and
 
 ## Mock rules
 
-The README describes [the fields of a rule](../README.md#mocking-backends). In the list each rule also has an `id`, `enabled`, and a `method` in upper case that is empty for any. The first enabled rule that matches applies. `mockMatches()` in [src/protocol.ts](../src/protocol.ts) says how to compare.
+[Mocking backends](mocks.md) describes the fields of a rule. In the list each rule also has an `id`, `enabled`, and a `method` in upper case that is empty for any. The first enabled rule that matches applies. `mockMatches()` in [src/protocol.ts](../src/protocol.ts) says how to compare.
 
 - `delayMs`: hold back the answer for this long. On its own it lets the call go out at once. A timeout that the app has set still applies.
 - `fail`: fail with the error of a refused connection, with this text in it.
@@ -142,8 +142,8 @@ What the app sees, such as the url of the response, is still that of the real ba
 
 ## Calls to netbridge itself
 
-An app can read the list of its calls or change the mock rules through [the HTTP API](../README.md#for-ai-agents). An agent neither tells of such calls nor applies a rule to them. They are the ones to `127.0.0.1` or `localhost` with the collector's port.
+An app can read the list of its calls or change the mock rules through [the HTTP API](ai-agents.md). An agent neither tells of such calls nor applies a rule to them. They are the ones to `127.0.0.1` or `localhost` with the collector's port.
 
 ## Tests
 
-[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs), [test/ruby.test.mjs](../test/ruby.test.mjs), [test/dotnet.test.mjs](../test/dotnet.test.mjs) and [test/java.test.mjs](../test/java.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.
+[test/agents.test.mjs](../test/agents.test.mjs) covers the collector's side with messages written by hand. [test/protobuf.test.mjs](../test/protobuf.test.mjs) covers the messages of gRPC. [test/python.test.mjs](../test/python.test.mjs), [test/ruby.test.mjs](../test/ruby.test.mjs), [test/dotnet.test.mjs](../test/dotnet.test.mjs), [test/java.test.mjs](../test/java.test.mjs), [test/shell.test.mjs](../test/shell.test.mjs) and [test/c.test.mjs](../test/c.test.mjs) run apps with and without netbridge and compare what they get to see, have every function of the agent fail in turn, and check how a process ends. An agent for another language needs the same.

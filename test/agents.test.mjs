@@ -4,6 +4,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'crypto';
 import http from 'http';
 import { createRequire } from 'module';
 import net from 'net';
@@ -296,6 +297,14 @@ describe('an agent', () => {
     assert.deepEqual(await ask(`/__mock/by-url?token=${TOKEN}`, foreign), [418, 'short and stout']);
     for (const target of ['/__mock/by-url', '/__mock/by-url?token=guess', '/__mock/by-url?token=']) assert.equal((await ask(target, foreign))[0], 403, target);
     assert.equal((await ask('/__mock/by-url?token=guess', {}))[0], 401);
+    // A key is for one rule, and can be in a header for the URL of the backend.
+    const keyOf = (id) => createHmac('sha256', TOKEN).update(id).digest('hex');
+    assert.deepEqual(await ask(`/__mock/by-url?key=${keyOf('by-url')}`, foreign), [418, 'short and stout']);
+    assert.equal((await ask(`/__mock/by-url?key=${keyOf('other')}`, foreign))[0], 403);
+    for (const target of ['/items', 'http://api.test/items']) {
+      assert.deepEqual(await ask(target, { ...foreign, 'x-netbridge-mock': `by%2Durl.${keyOf('by-url')}` }), [418, 'short and stout']);
+      for (const header of ['', 'by-url', 'by-url.', `by-url.${keyOf('other')}`, `%.${keyOf('%')}`]) assert.equal((await ask(target, { ...foreign, 'x-netbridge-mock': header }))[0], 403, header);
+    }
     // It opens nothing else, whatever the path looks like.
     for (const target of ['/api/requests', '/api/mocks', '/__mock/../api/requests', '/ingest']) {
       const [status] = await ask(`${target}?token=${TOKEN}`, foreign, 'GET');

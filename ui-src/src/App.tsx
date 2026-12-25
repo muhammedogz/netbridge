@@ -370,7 +370,7 @@ export function App({ config }: { config: ViewConfig }) {
           onPick={(host) => {
             setShowHosts(false);
             // Swap any host: term for this one; keep the rest of the filter,
-            // but for what would hide every call to it, such as an --exclude.
+            // but for what would hide every call to it, such as an --hide.
             const calls = requests.filter((r) => r.source !== 'inbound' && hostOf(r.url) === host);
             const rest = filterText
               .split(/\s+/)

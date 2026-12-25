@@ -169,7 +169,8 @@ final class UrlConnections {
     /** The second one goes out over the connection of the first, which the server has dropped by then, and once more over a new one. */
     static Object urlDropped() throws Exception {
         Object first = read(to(url("/reset")).getInputStream());
-        Thread.sleep(200);
+        // The server drops the connection after 20 ms, or later on a busy machine.
+        Thread.sleep(1000);
         HttpURLConnection second = to(url("/reset"));
         // Not for the next case.
         second.setRequestProperty("Connection", "close");

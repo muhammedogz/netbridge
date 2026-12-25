@@ -9,6 +9,9 @@
  *
  * A script that looks for Node itself can tell that this is there, so it is
  * only put there when it is of use.
+ *
+ * In the same way curl.sh is in front of `curl`, wherever our library for that
+ * can be loaded, see curl.ts.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -24,7 +27,7 @@ const NEEDS_NONE = /^(?:node|npm|npx|corepack|pnpm|pnpx|yarn|yarnpkg|deno)$/;
 /** Files with scripts in them. */
 const SCRIPTS = ['package.json', 'Makefile', 'makefile', 'GNUmakefile'];
 
-function isProgram(file: string): boolean {
+export function isProgram(file: string): boolean {
   try {
     fs.accessSync(file, fs.constants.X_OK);
     return fs.statSync(file).isFile();
@@ -34,7 +37,7 @@ function isProgram(file: string): boolean {
 }
 
 /** The first program by this name in the PATH. */
-function find(name: string, PATH: string): string | undefined {
+export function find(name: string, PATH: string): string | undefined {
   return PATH.split(path.delimiter)
     .map((folder) => path.join(folder, name))
     .find(isProgram);
@@ -120,6 +123,24 @@ export function pathForTasks(PATH: string, cwd = process.cwd()): string {
   if (!isPossible() || detectPackageManager(cwd) !== 'bun') return PATH;
   return putInFront(setsNodeOptions(cwd) ? ['node', 'bun'] : ['bun'], PATH);
 }
+
+/** The `curl` that a script gets without us, or without a netbridge that this one runs under. */
+export const findCurl = (PATH: string): string | undefined =>
+  isPossible() ? find('curl', PATH.split(path.delimiter).filter((folder) => !/[\\/]dist[\\/]bin[\\/]curl$/.test(folder)).join(path.delimiter)) : undefined;
+
+/** The PATH with curl.sh in front. */
+export const withCurl = (PATH: string): string => (PATH.split(path.delimiter).includes(`${FRONT}curl`) ? PATH : `${FRONT}curl${path.delimiter}${PATH}`);
+
+const isDart = (word: string) => /^(?:dart|flutter)(?:\.exe|\.bat)?$/i.test(path.basename(word));
+
+/** Whether a command may start apps on Dart: it is Dart, or it is given in a project on that. */
+export function runsDart(words: string[], cwd = process.cwd()): boolean {
+  const parent = path.dirname(cwd);
+  return words.slice(0, 2).some(isDart) || fs.existsSync(path.join(cwd, 'pubspec.yaml')) || (parent !== cwd && runsDart([], parent));
+}
+
+/** A PATH with front-dart.sh in front of Dart, for a command that starts it by itself. */
+export const pathForDart = (PATH: string): string => (isPossible() ? putInFront(['dart'], PATH) : PATH);
 
 /** Take it out again, for an app that is to see its own variables. */
 export function takeOut(env: NodeJS.ProcessEnv): void {

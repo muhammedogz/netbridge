@@ -10,3 +10,7 @@ __pycache__/
 obj/
 /test/fixtures/dotnet/bin/
 /agents/dotnet/*/bin/
+/test/fixtures/php/vendor/
+/test/fixtures/php/composer.lock
+# The apps of frameworks.test.mjs while they run
+/test/fixtures/frameworks/node/run-*/

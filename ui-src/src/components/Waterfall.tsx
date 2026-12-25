@@ -119,13 +119,13 @@ export function Waterfall({
           {steps > 1 && (
             <li>
               <b>{steps} steps:</b> these calls ran one after another, each step waiting for the one before. Calls that
-              don't need each other's answer can start together, with <code>Promise.all</code>.
+              don't need each other's answer can start together.
             </li>
           )}
           {repeated > 0 && (
             <li>
               <b>{repeated} repeated:</b> the same call ran more than once for this request (marked ×). Make it once
-              and share the answer, with React's <code>cache()</code> or by passing it down.
+              and share the answer.
               <Repeated calls={calls} tree={tree} />
             </li>
           )}

@@ -318,7 +318,7 @@ export function MocksDialog({ rules, onClose }: { rules: MockRule[]; onClose: ()
     <Modal label="mock rules" onClose={onClose}>
         <h3>mock rules</h3>
         <div className="modal-label">
-          the first enabled rule that matches a call answers it. Tip: "mock" in a request's detail pane starts a rule
+          the first enabled rule that matches a call answers it. Tip: "Mock this call…" in the ⋯ of an open call starts a rule
           from its captured response.
         </div>
         {rules.length === 0 && <div className="modal-label">no rules yet</div>}

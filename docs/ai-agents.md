@@ -28,7 +28,7 @@ It finds the running collector on ports 4499 to 4518. With several running, it t
 
 **The briefing.** **Connect an AI agent** in the ⋯ menu has the MCP command for Claude Code and a config block for Cursor, Claude Desktop and other clients. Its **copy briefing** button is for agents without MCP. It copies a short text that lists the endpoints below, with a curl example, and explains how to read an entry. Paste it into the chat and the agent can read your traffic on its own.
 
-**The AI prompt.** "AI prompt" in a request's copy menu copies the whole call, the lines of code that made it, and a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
+**The AI prompt.** **Copy for agent** in the **⋯** menu of an open call copies the whole call, the lines of code that made it, and a task that fits how it ended. For a network failure it asks for the cause of the connection error, for a 5xx for the failure detail in the response. For a 4xx it asks what the server objected to and for a corrected request, for a success for an explanation and a review.
 
 The endpoints, all on `127.0.0.1`:
 

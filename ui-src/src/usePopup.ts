@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
 /**
  * A panel that a button opens. A click elsewhere closes it, and so does Esc,
@@ -43,4 +43,28 @@ export function usePopup(): {
     setOpen(next);
   };
   return { open, setOpen: change, rootRef, buttonRef };
+}
+
+/** Arrows, Home and End in a menu, which has the focus on its first item when it opens. Tab leaves it. */
+export function useMenuKeys(onClose: () => void): {
+  ref: RefObject<HTMLDivElement | null>;
+  onKeyDown: (e: ReactKeyboardEvent) => void;
+} {
+  const ref = useRef<HTMLDivElement>(null);
+  // Some are only there on a narrow screen.
+  const items = () => [...(ref.current?.querySelectorAll('button') ?? [])].filter((b) => b.offsetParent);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it opens
+  useEffect(() => items()[0]?.focus(), []);
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Tab') onClose();
+    const all = items();
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    all.at(to % all.length)?.focus();
+  };
+  return { ref, onKeyDown };
 }

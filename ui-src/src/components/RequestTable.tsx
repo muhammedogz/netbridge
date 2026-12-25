@@ -12,11 +12,6 @@ import { useNow } from '../useNow';
 import { type CallsNote, ListRow } from './ListRow';
 import { endOfAll } from './TimeBar';
 
-export { KIND_TITLE } from '../rowText';
-export { UrlCell } from './Name';
-
-export const BAR_CLASS: Record<string, string> = { '2xx': 's2', '3xx': 's3', '4xx': 's4', '5xx': 's5', error: 's5' };
-
 /** Where a tab's list stood. It outlives the list itself, which goes when the other tab shows. */
 export interface Place {
   inView: InView;

@@ -1,7 +1,7 @@
 /**
  * The two tabs of the list: their rows and what is new in them
  * (ui-src/src/list.ts), what the keys and links open (nav.ts), what a row
- * says (rowText.ts) and offers (rowMenu.ts, callsText.ts).
+ * says (rowText.ts) and offers (rowMenu.ts).
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,6 @@ const { codeParts, madeFor, nameTitle, rowName, statusText, tagsOf } = loadUi('r
 const { NO_PICKS, hidingTerm, isFailed, matchesFilter, onlyHost, parseFilter, withTerm } = loadUi('filter.ts');
 const { rowsAbove, shownTop, HEAD_HEIGHT } = loadUi('scroll.ts');
 const { rowItems } = loadUi('rowMenu.ts');
-const { requestPrompt, requestWithCalls } = loadUi('callsText.ts');
 const { buildTree, toRows } = loadUi('tree.ts');
 
 let seq = 0;
@@ -297,14 +296,6 @@ describe('the menu of a row', () => {
 
   it('shows one host, and keeps the rest of the filter', () => {
     assert.equal(onlyHost('status:200 host:x -url:api.test me', 'api.test', all), 'status:200 me host:=api.test');
-  });
-
-  it('copies a request with its calls', () => {
-    const text = requestWithCalls(cart, tree);
-    assert.match(text, /^GET http:\/\/localhost:3000\/cart\n200, 10 ms\n/);
-    assert.match(text, /2 calls.*:\n- GET https:\/\/api\.test\/v1\/me: 200.*\n- GET https:\/\/api\.test\/v1\/coupons: 503/);
-    assert.match(requestPrompt(cart, tree), /## A call that failed\n\nGET https:\/\/api\.test\/v1\/coupons/);
-    assert.match(requestPrompt(broken, tree), /although each call it made succeeded/);
   });
 });
 

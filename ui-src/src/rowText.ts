@@ -1,5 +1,5 @@
 /** What a row of the list says of an entry, as plain text: its name, its status, and what else is worth a tag. */
-import { cacheText, codePlace, statusName, statusOf } from '../../src/protocol';
+import { cacheText, codePlace, startedAt, statusName, statusOf, tokenTiming } from '../../src/protocol';
 import type { CodeLine, InboundKind } from '../../src/protocol';
 import { fullStatus, isGrpcCall, mockText, pathOf, placeParts, queryOf } from './lib';
 import { callName, counted } from './names';
@@ -101,6 +101,16 @@ export interface Tag {
 }
 
 const KIND_TAG: Partial<Record<InboundKind, string>> = { navigation: 'nav', prefetch: 'prefetch', action: 'action' };
+
+/** What was wrong with a request's tokens when the call went out, or null. */
+export function staleToken(r: CapturedRequest): string | null {
+  const at = startedAt(r);
+  for (const { claims } of r.reqTokens ?? []) {
+    const bad = tokenTiming(claims, at)?.bad;
+    if (bad) return bad;
+  }
+  return null;
+}
 
 /** What the columns don't say. `stale` is what was wrong with its token, if anything. */
 export function tagsOf(r: CapturedRequest, stale: string | null): Tag[] {

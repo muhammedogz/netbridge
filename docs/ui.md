@@ -2,13 +2,11 @@
 
 The table lists each call with its method, url, status, time, size and the line of code that made it. The timeline column shows when the call ran within its request: calls that waited for each other step down, parallel ones line up. The calls are in the order they came, or [under the request that made them](#calls-per-request) if you turn that on. The list follows new traffic while you're scrolled to the bottom, and stays put when you scroll up or have a call open.
 
-Click a row to read headers and bodies. JSON is coloured and folds, and every body has a copy and a download button. When `fetch` followed a redirect, the row is tagged `redirected` and the pane lists each hop. `↑` and `↓` (or `k` and `j`) walk the list with the pane following. A call that failed opens on its Response tab, any other on the tab you used last. `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
+Click a row to open [the call](#a-call) next to the list. When `fetch` followed a redirect, the row is tagged `redirected`. `↑` and `↓` (or `k` and `j`) walk the list with the pane following. `/` jumps to the filter box, and `Esc` closes the pane. `?` lists the keys and the filter syntax.
 
 **Filter.** Type words to search urls, methods, statuses, headers, bodies and errors. **Filters ▾** narrows the list by status, method, source and duration. Each filter that is on stands next to the button, and a click there removes it. **4 failed** shows only what went wrong: a 4xx, a 5xx, no answer at all, or GraphQL errors in a 200. Press it again to see everything. [Filtering](#filtering) has the whole syntax.
 
-**Copy.** Copies the selected call as Markdown, JSON, cURL, `fetch`, Python `requests` or an AI prompt, and a gRPC call as `grpcurl`. It also writes a test double, an MSW handler or a nock scope that answers with the captured status, headers and body.
-
-The rest is in the **⋯** menu, with the theme, the [settings](#settings), the keys and the version:
+The rest is in the **⋯** menu of the top bar, with the theme, the [settings](#settings), the keys and the version:
 
 **Export.** Downloads the session as JSON or as HAR 1.2, which Chrome DevTools and Insomnia open. Chrome shows the line of code in its Initiator column. With a filter on, the menu also offers only the calls that match.
 
@@ -19,6 +17,21 @@ The rest is in the **⋯** menu, with the theme, the [settings](#settings), the 
 **Clear** empties the list. On a phone-sized screen it is in the ⋯ menu too, as is Filters.
 
 netbridge stops when your command does. An open tab keeps what it has, so you can still read, filter, copy and export. After a script that made calls it stays up until you press Ctrl+C, if you started it in a terminal. Anywhere else, add `--keep-open`.
+
+## A call
+
+The pane shows **Sent** and **Received** side by side, or one below the other when it is narrow. A call that failed then has Received first. The headers are a line above each body: click it to open them, and they stay open on the next call too. JSON folds. The buttons next to a title copy the body, download it, or show it as plain text. An image is drawn, protobuf is shown by field number, and a body that was cut or is binary says so. If no response came, Received has the reason.
+
+The line below the url has the status, the time (its tooltip says when the call started), the line of your code that made it, and the request it was made for, such as `in GET /products/42, 5 of 6`. Click the line of code for the [whole way there](#which-line-made-the-call), and the request to open that.
+
+**Copy** copies the call as cURL, or a gRPC call as `grpcurl`. **Resend** [sends it again](#replay). The **⋯** next to them has the rest:
+
+- Edit the call and resend it, or [mock](mocks.md) it, starting from the captured response.
+- Copy it for an agent, or as Markdown, JSON, `fetch` or Python `requests`.
+- Copy a test double: an MSW handler or a nock scope that answers with the captured status, headers and body.
+- Download the entry as JSON.
+
+Drag the line between the list and the pane to give either more room, or focus it and press `←` and `→`. A double-click takes the default back. On a phone the pane covers the list, and the arrow on top leads back.
 
 ## Settings
 
@@ -47,14 +60,17 @@ netbridge knows which request your server was handling when it made a call. Turn
            orders      api.example.com/v1/    200   300 ms   dashboard/page.tsx:15
 ```
 
-Click the header row and its **Calls** tab draws a waterfall of everything the request called, with the step each call ran in. It counts two things:
+Click the header row and the pane draws a waterfall of everything the request called. Each row opens its call. Bars are grey unless the call failed; the solid part is the wait for the headers, the lighter part the body. The number in front is the step a call ran in. Above the rows stands what is worth a look, and a click explains it:
 
-- **Sequential steps.** Calls that overlap in time form one step. Five calls in five steps waited for each other, the classic Server Component waterfall. Five calls in one step ran in parallel.
-- **Repeated calls**, marked `×2`. The same method, url and body went out more than once for one request, usually because two parts of the code each fetch the same thing. The tab names the lines that made them. The body counts, so different GraphQL queries to one endpoint are not repeats.
+- **3 in sequence.** Calls that overlap in time form one step. Five calls in five steps waited for each other, five in one step ran in parallel. The explanation adds up the waits and says about how long the calls would take if none had to wait. netbridge can't know which calls need the answer of another one.
+- **me called twice.** The same method, url and body went out more than once for one request, usually because two parts of the code each fetch the same thing. The explanation names the lines that made them. The body counts, so different GraphQL queries to one endpoint are not repeats. The list marks these calls `×2`.
+- **1 failed.** Which calls failed, and what they answered.
+
+**Copy for agent** in an explanation copies it with the request, its calls and their lines of code, and a task. **Copy** at the top copies the request with its calls. When a request failed although all its calls went well, the pane says so in red: the cause is in your own code.
 
 With Next.js the header row also says what the request was: `page` for a full page load, `nav` for a client-side navigation, `prefetch`, `action` for a server action, `api` for a route under `/api/`. A server action shows the function it ran, `saveOrder` rather than `POST /`, with its file in the tooltip. netbridge looks that up in the manifest the dev server writes under `.next`.
 
-The `▸` caret folds a request's calls away. The header row counts them, and says in red how many failed: `1 failed` is a call that errored, answered 4xx or 5xx, or reported GraphQL errors. "for GET /dashboard" in a call's detail pane leads back to its request. Without grouping, the list has one row per call in the order they came. It leaves out inbound requests unless you ask for them: with the source `inbound` under **Filters**, or with `source:inbound` or a `kind:` in the filter box.
+The `▸` caret folds a request's calls away. The header row counts them, and says in red how many failed: `1 failed` is a call that errored, answered 4xx or 5xx, or reported GraphQL errors. "in GET /dashboard" in a call's detail pane leads back to its request. Without grouping, the list has one row per call in the order they came. It leaves out inbound requests unless you ask for them: with the source `inbound` under **Filters**, or with `source:inbound` or a `kind:` in the filter box.
 
 You don't set anything up for this. netbridge follows each request through `await`s, timers and promise chains with `AsyncLocalStorage`, which is also how Next.js does `headers()` and `cookies()`. It works for servers on Node's `http`, `https` and `http2` modules, gRPC servers among them, and for `Bun.serve()` and `Deno.serve()`. A request that calls nothing isn't listed, which keeps static files and HMR pings out. Calls made outside any request, at startup or in a cron job, stand on their own. So do those of a child process or a worker thread that a request started.
 
@@ -64,12 +80,12 @@ Work right after the response, such as Next's `after()` or a log flush, still co
 
 ![The list of calls. The last column has the file and line each came from, such as app/layout.js:7](https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/source-lines.png)
 
-The **from** column has the file and line in your code that made the call. If every call goes through one helper, that line would be the same on each row, so the list shows the one that called the helper. The detail pane has the way there, up to five lines, with the innermost first:
+The **from** column has the file and line in your code that made the call. If every call goes through one helper, that line would be the same on each row, so the list shows the one that called the helper. Click it in the detail pane for the way there, up to five lines, with the innermost first:
 
 ```
-called from   lib/api.ts:6      getJson
-              lib/user.ts:7     getUser
-              app/page.tsx:12   Page
+lib/api.ts:6      getJson
+lib/user.ts:7     getUser
+app/page.tsx:12   Page
 ```
 
 Click a line to copy it as `lib/user.ts:7:17`, which the "go to file" box of VS Code and JetBrains IDEs takes. `from:lib/user.ts` in the filter box finds every call made from that file, `from:getUser` those made in that function. The full path that your editor copies works too, and finds that one file only.
@@ -125,34 +141,34 @@ The UI then opens with `-url:localhost:4318` in the filter box. `--hide` is repe
 
 ## Timing and streams
 
-The time of a call has two parts: waiting for the response headers, then receiving the body. The waterfall draws the wait lighter, and the tooltip of the time column gives both numbers. A long wait means a slow server. A short wait and a long body mean a big or streamed download.
+The time of a call has two parts: waiting for the response headers, then receiving the body. The pane has both next to Received: `129 ms waiting, 1 ms body`. The waterfall draws the wait solid and the body lighter. A long wait means a slow server. A short wait and a long body mean a big or streamed download.
 
-A response whose body is still coming after 100 ms shows up early, with its status and headers, and is complete when the last byte is in. That is what an LLM call looks like while it streams. If the app stops reading before the end, the status says `cut` and the body is what had arrived by then. If the app never reads a longer body, the call stays open in the list, as it does on the wire, until the app lets go of it.
+A response whose body is still coming after 100 ms shows up early, with its status and headers, and is complete when the last byte is in. That is what an LLM call looks like while it streams. If the app stops reading before the end, the status says `cut`, the pane says `cut short`, and the body is what had arrived by then. If the app never reads a longer body, the call stays open in the list, as it does on the wire, until the app lets go of it.
 
-The **timing** strip in the detail pane has one tick for each piece of the body as it came in. A `text/event-stream` body opens as a list of events, with the raw text one click away. For Anthropic and OpenAI streams netbridge also joins the deltas, so you can read what the model said.
+For a body that came in pieces, the pane counts them: `24 pieces, 3.4 KB`. Below that line, open from the start for a stream, is a strip with one tick for each piece as it came in. A `text/event-stream` body shows as a list of events. For Anthropic and OpenAI streams netbridge joins the deltas, so you read what the model said first, with the raw events folded below.
 
 ## GraphQL
 
 Every GraphQL call goes to the same `/graphql` url, so the list shows the operation instead: `query GetUser`, `mutation AddOrder`, or for a batch the first operation and a count. netbridge reads it from the request body or from `?query=`, persisted queries included. `op:GetUser` in the filter box finds it.
 
-GraphQL servers answer 200 even when an operation fails, and put the failure in an `errors` array. netbridge marks such a call with a red **errors** tag. The Request tab shows the variables and the query of each operation apart from the JSON around them.
+GraphQL servers answer 200 even when an operation fails, and put the failure in an `errors` array. netbridge marks such a call with a red **errors** tag. The pane lists the messages in red on top of Received. Sent has the variables and the query of each operation apart from the JSON around them, which is folded below.
 
 ## Tokens
 
-A 401 usually comes down to the token. It has expired, was issued for another audience, or lacks a scope. netbridge decodes the JWTs in a request's headers and shows their claims on the Request tab: `iss`, `sub`, `aud`, `azp`, `scope`, and `exp` measured against the moment the call went out. A call made with an expired token gets a red **token expired** badge. The JWT can be in `Authorization: Bearer …` or `Authorization: DPoP …`, in a `DPoP` proof, or be the whole value of any other header.
+A 401 usually comes down to the token. It has expired, was issued for another audience, or lacks a scope. netbridge decodes the JWTs in a request's headers and has a line for each under Sent, measured against the moment the call went out: `Bearer token, valid for 50 min more at the time of this call`. Click it for the claims, such as `iss`, `aud` and `scope`. One that had expired is a red line on top of Sent. The JWT can be in `Authorization: Bearer …` or `Authorization: DPoP …`, in a `DPoP` proof, or be the whole value of any other header.
 
-This works with redaction on. The header value stays `«redacted»`. netbridge keeps the token's header and claims but never the signature, so nobody can replay a captured token. JWTs in a response body, such as a token endpoint's `access_token` and `id_token`, are on the Response tab. netbridge decodes tokens. It doesn't verify them.
+This works with redaction on. The header value stays `«redacted»`. netbridge keeps the token's header and claims but never the signature, so nobody can replay a captured token. JWTs in a response body, such as a token endpoint's `access_token` and `id_token`, are under Received. netbridge decodes tokens. It doesn't verify them.
 
 ## Replay
 
-You can send any captured request again. `resend` sends it unchanged, `edit & resend` lets you change method, url, headers and body first. The replay shows up in the list as a new `replay` entry that links to the original. netbridge sends it, not your app. Agents do the same through `POST /api/resend`.
+You can send any captured request again. **Resend** sends it unchanged, **⋯ → Edit and resend…** lets you change method, url, headers and body first. The replay shows up in the list as a new `replay` entry that links to the original. netbridge sends it, not your app. Agents do the same through `POST /api/resend`.
 
 A replay goes out over HTTP/2 if the original did. What can differ:
 
 - It leaves out header values that were redacted (`«redacted»`). Paste the real ones in the editor to send them.
 - netbridge works out computed headers such as `host` and `content-length` again.
 - It doesn't follow redirects, so a 302 shows as a 302.
-- gRPC calls can't be sent again. Their copy menu has `grpcurl` instead.
+- gRPC calls can't be sent again. Their **Copy** gives a `grpcurl` command instead.
 - Of a body over the capture limit it sends only the part that was kept. Raise `NETBRIDGE_BODY_LIMIT` to replay large uploads.
 - A `POST` turned into a `GET` leaves its body behind, unless you give it one.
 - netbridge doesn't capture the body of an inbound request. To replay a `POST` your server received, use the API and pass its `body`.

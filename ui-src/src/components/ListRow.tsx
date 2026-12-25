@@ -3,10 +3,9 @@ import { startedAt } from '../../../src/protocol';
 import type { CodeLine } from '../../../src/protocol';
 import { cutNote, fmtBytes, fmtMs, fmtWaited, messageOf, stackText, timingTitle } from '../lib';
 import { counted } from '../names';
-import { codeParts, madeFor, nameTitle, rowName, statusText, tagsOf } from '../rowText';
+import { codeParts, madeFor, nameTitle, rowName, staleToken, statusText, tagsOf } from '../rowText';
 import type { CapturedRequest } from '../types';
 import { TimeBar } from './TimeBar';
-import { staleToken } from './Tokens';
 
 /** What a row for an inbound request says of its calls. */
 export interface CallsNote {
@@ -86,7 +85,7 @@ function CodeCell({ r, line }: { r: CapturedRequest; line?: CodeLine }) {
   const { before, name, after } = codeParts(line);
   return (
     <td className="c-code" title={`${stackText(r.stack ?? [line])}\nvia ${via}`}>
-      <div className="code">
+      <div className="line">
         {before && <span className="cut-first">{before}</span>}
         <span className="kept">{name}</span>
         {after && <span className="cut-first after">{after}</span>}

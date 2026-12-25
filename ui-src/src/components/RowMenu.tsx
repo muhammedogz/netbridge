@@ -1,11 +1,11 @@
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MockRule } from '../../../src/protocol';
-import { requestPrompt, requestWithCalls } from '../callsText';
 import { copyText, downloadEntry, formatRequestCurl, formatRequestGrpcurl, formatRequestPrompt, isGrpcCall, resendRequest } from '../lib';
-import { menuKeys } from '../menuKeys';
+import { formatForAgent, formatWithCalls } from '../requestText';
 import { type RowAction, mockOf, rowItems } from '../rowMenu';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
+import { useMenuKeys } from '../usePopup';
 import { MockEditor, draftFromEntry, saveMock } from './Mocks';
 import { ResendDialog } from './ResendDialog';
 
@@ -26,7 +26,7 @@ function Menu({
   /** `back`: the focus goes back to the list. */
   onClose: (back: boolean) => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const { ref, onKeyDown } = useMenuKeys(() => onClose(true));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -35,8 +35,7 @@ function Menu({
     if (!el) return;
     el.style.left = `${Math.max(MARGIN, Math.min(x, window.innerWidth - el.offsetWidth - MARGIN))}px`;
     el.style.top = `${Math.max(MARGIN, Math.min(y, window.innerHeight - el.offsetHeight - MARGIN))}px`;
-    el.querySelector('button')?.focus();
-  }, [x, y]);
+  }, [ref, x, y]);
 
   useEffect(() => {
     const onDown = (e: Event) => {
@@ -56,7 +55,7 @@ function Menu({
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
     };
-  }, []);
+  }, [ref]);
 
   return (
     <div
@@ -64,7 +63,7 @@ function Menu({
       role="menu"
       aria-label="actions"
       ref={ref}
-      onKeyDown={(e) => menuKeys(e, () => onClose(true))}
+      onKeyDown={onKeyDown}
       onContextMenu={(e) => e.preventDefault()}
     >
       {groups.map((group, i) => (
@@ -148,14 +147,14 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
     switch (action) {
       case 'copy': {
         const [text, what] = inbound
-          ? [requestWithCalls(r, tree), 'the request and its calls']
+          ? [formatWithCalls(r, tree), 'the request and its calls']
           : isGrpcCall(r)
             ? [formatRequestGrpcurl(r), 'as grpcurl']
             : [formatRequestCurl(r), 'as cURL'];
         return said(copyText(text), `Copied ${what}`);
       }
       case 'agent':
-        return said(copyText(inbound ? requestPrompt(r, tree) : formatRequestPrompt(r)), 'Copied for an agent');
+        return said(copyText(inbound ? formatForAgent(r, tree) : formatRequestPrompt(r)), 'Copied for an agent');
       case 'resend':
         return said(
           resendRequest({ id: r.id }).then((sent) => onOpen(sent.id)),
@@ -181,6 +180,7 @@ export function useRowMenu({ byId, tree, mocks, grouped, onHide, onOnlyHost, onO
     <>
       {at && (
         <Menu
+          key={`${at.r.id} ${at.x} ${at.y}`}
           x={at.x}
           y={at.y}
           groups={rowItems(at.r, mocks, grouped)}

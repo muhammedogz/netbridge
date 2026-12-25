@@ -1,7 +1,7 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import type { ExportKind } from '../lib';
-import { menuKeys } from '../menuKeys';
 import { type Settings, setSetting, useSettings } from '../settings';
+import { useMenuKeys } from '../usePopup';
 
 const NEXT_THEME: Record<Settings['theme'], Settings['theme']> = { light: 'dark', dark: 'system', system: 'light' };
 
@@ -39,9 +39,7 @@ export function MoreMenu({
   onClose: () => void;
 }) {
   const { theme } = useSettings();
-  const ref = useRef<HTMLDivElement>(null);
-  // The first one that is there: some are only on a narrow screen.
-  useEffect(() => [...(ref.current?.querySelectorAll('button') ?? [])].find((b) => b.offsetParent)?.focus(), []);
+  const { ref, onKeyDown } = useMenuKeys(onClose);
 
   const item = (label: ReactNode, run: () => void, hint: ReactNode = '', narrow = false) => (
     <button
@@ -59,7 +57,7 @@ export function MoreMenu({
   );
 
   return (
-    <div className="copymenu-pop right more-pop" role="menu" aria-label="more" ref={ref} onKeyDown={(e) => menuKeys(e, onClose)}>
+    <div className="copymenu-pop right more-pop" role="menu" aria-label="more" ref={ref} onKeyDown={onKeyDown}>
       {item('Filters…', onFilters, '', true)}
       {item('Clear', actions.onClear, '', true)}
       <hr className="only-narrow" />

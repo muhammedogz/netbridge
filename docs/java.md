@@ -4,6 +4,7 @@
 npx netbridge ./gradlew bootRun
 npx netbridge mvn spring-boot:run
 npx netbridge java -jar build/libs/shop.jar
+npx netbridge java Import.java
 npx netbridge --keep-open ./gradlew test
 ```
 

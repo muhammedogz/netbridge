@@ -27,6 +27,16 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
 
+      # The agent for Java is built here and goes into the package.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '17'
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
       - name: Install
         run: pnpm install --frozen-lockfile
 
@@ -35,6 +45,14 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      # A build without an SDK leaves out its agent and goes on.
+      - name: All agents are in the package
+        run: |
+          npm pack --dry-run --ignore-scripts 2>&1 | tee pack.txt
+          for file in c/netbridge.c dart dotnet/netbridge-agent.dll go/bin/go java/netbridge-agent.jar java/netbridge-core.jar php/prepend.php python/sitecustomize.py ruby/_netbridge.rb rust; do
+            grep -q "dist/agents/$file" pack.txt || { echo "no $file in the package" >&2; exit 1; }
+          done
 
       - name: Tag matches package.json version
         run: |

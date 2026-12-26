@@ -49,12 +49,14 @@ const same = (text) => text.replaceAll('\r\n', '\n');
  * A port for a server that is started next. The system gives none of these to
  * anyone who asks for any port, which other tests do hundreds of times. And as
  * the server needs a while to take it, no port is given out twice, nor by two
- * runs of these tests that are started together.
+ * runs of these tests that are started together. One of them is left out:
+ * fetch() asks nobody on 10080, which it has in its list of bad ports.
  */
 let nextPort = 10_000 + (process.pid % 1000) * 10;
 const freePort = () =>
   new Promise((resolve) => {
     const port = nextPort++;
+    if (port === 10_080) return resolve(freePort());
     const server = net.createServer().on('error', () => resolve(freePort()));
     server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)));
   });

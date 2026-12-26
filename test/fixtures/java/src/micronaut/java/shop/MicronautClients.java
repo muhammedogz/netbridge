@@ -12,7 +12,11 @@ import io.micronaut.http.client.DefaultHttpClientConfiguration;
 import io.micronaut.http.client.ProxyHttpClient;
 import io.micronaut.http.client.StreamingHttpClient;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
+import io.micronaut.http.netty.NettyHttpResponseBuilder;
 import io.micronaut.http.ssl.ClientSslConfiguration;
+import io.netty.util.ReferenceCountUtil;
+import java.io.Closeable;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -180,7 +184,25 @@ final class MicronautClients {
 
     /** What a gateway does. */
     static Object micronautPassedOn() throws Exception {
-        return wait(Flux.from(((ProxyHttpClient) CLIENT).proxy(HttpRequest.GET(url("/json")))).map(one -> one.code() + " " + one.header("content-type")));
+        return wait(Flux.from(((ProxyHttpClient) CLIENT).proxy(HttpRequest.GET(url("/json")))).flatMap(one -> dropped(one).thenReturn(one.code() + " " + one.header("content-type"))));
+    }
+
+    /** A gateway would pass the body on to the one who asked. This app has no use for it, and has to say so, or Netty keeps the buffers for good. */
+    private static Mono<Void> dropped(HttpResponse<?> response) {
+        if (!(response instanceof Closeable)) return Streamed.dropped(response);
+        try {
+            ((Closeable) response).close();
+        } catch (IOException error) {
+            return Mono.error(error);
+        }
+        return Mono.empty();
+    }
+
+    /** As Micronaut 4 has it: the body comes piece by piece to the one who asks for it. */
+    private static final class Streamed {
+        static Mono<Void> dropped(HttpResponse<?> response) {
+            return Flux.from(((NettyHttpResponseBuilder) response).toStreamHttpResponse()).doOnNext(ReferenceCountUtil::release).then();
+        }
     }
 
     static Object micronautTooSlow() throws Exception {

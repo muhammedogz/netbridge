@@ -41,8 +41,6 @@ final class MicronautClients {
         config.setNumOfThreads(2);
         // Nothing is to wait for that at the end.
         config.setShutdownQuietPeriod(Duration.ofMillis(1));
-        // The server closes a connection after five seconds without a request. In that moment the client may just be about to use it.
-        config.setConnectionPoolIdleTimeout(Duration.ofSeconds(2));
         change.accept(config);
         return StreamingHttpClient.create(null, config);
     }

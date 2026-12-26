@@ -125,6 +125,8 @@ class Attempt
 
   # The app has no more use for the connection.
   quietly def dropped(error)
+    # A timeout that Ruby throws is no error on its way out.
+    error = Thread.current[THROWN] || error
     if @at == BODY
       # Time can also be up while the client does something with what has come.
       late?(error) ? failed(error) : finished(@has_body)

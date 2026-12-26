@@ -144,6 +144,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
       // On a busy machine that can be before the status comes.
       too_slow: [/^POST \/slow > (200 OK )?Net::ReadTimeout$/],
       out_of_time: [/^POST \/slow > (200 OK )?Timeout::Error: execution expired$/],
+      out_of_time_with_a_piece: [/^GET \/slow > (200 OK )?Timeout::Error: execution expired$/],
       no_such_file: [],
       faraday_post: [echo('{"a":[1,"ü"]}')],
       faraday_refused: ['GET / > refused'],
@@ -189,6 +190,7 @@ describe('an app on Ruby', { skip: !ruby && !given && 'not installed', concurren
         ...Array(3).fill('GET /boom > EOFError: descriptor closed'),
         /^POST \/slow > (200 )?HTTPX::ReadTimeoutError: Timed out after 0.05 seconds$/,
         /^POST \/slow > (200 )?Timeout::Error: execution expired$/,
+        /^GET \/slow > (200 )?Timeout::Error: execution expired$/,
         'GET /nowhere > 404',
         'GET /big > 200 b cancelled',
       ],

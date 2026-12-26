@@ -345,9 +345,10 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     for (const one of [plain, run]) one.stderr = one.stderr.replace(byChance, '');
     // Spring names the connection in its log.
     for (const one of [plain, run]) one.stderr = one.stderr.replace(/^(SEVERE: |ERROR .*)\[[\da-f]{8}-\d+\]/gm, '$1[…]');
-    // On Windows Java's own client doesn't always take the drop of a connection well, with netbridge or without.
-    if (process.platform === 'win32' && [plain, run].some((one) => /^urlDropped SocketException/m.test(one.stdout))) {
-      for (const one of [plain, run]) one.stdout = one.stdout.replace(/^urlDropped .*\n/m, '');
+    // On Windows a client doesn't always take the drop of a connection well, with netbridge or without: it loses what it hasn't read yet.
+    for (const [name, error] of Object.entries({ urlDropped: 'SocketException', micronautDropped: 'HttpClientException: .*Connection reset' })) {
+      if (process.platform !== 'win32' || ![plain, run].some((one) => new RegExp(`^${name} ${error}`, 'm').test(one.stdout))) continue;
+      for (const one of [plain, run]) one.stdout = one.stdout.replace(new RegExp(`^${name} .*\\n`, 'm'), '');
     }
     assert.deepEqual(run, plain);
     assert.equal(plain.ended, 'exit code 0');
@@ -494,7 +495,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const tries = calls.filter((call) => caseOf(call) === 'micronautClosedByTheServer' && pathOf(call) === '/boom').length;
       if (app === 'micronaut5' && tries > 1) wanted.micronautClosedByTheServer.push(wanted.micronautClosedByTheServer[1]);
       assertCalls(wanted, calls, names);
-      assert.deepEqual(names.sort(), Object.keys(wanted).sort());
+      // But for the one that `compared` may leave out on Windows.
+      assert.deepEqual(names.sort(), Object.keys(wanted).filter((name) => name !== 'micronautDropped' || name in seen).sort());
       assertParents(calls);
       const isHttp2 = new RegExp(`^(${app === 'netty42' ? 'ahcSecure|' : ''}awsHttp2|nettyHttp2|micronautSecure(?!Old))`);
       const classes = { ahc: 'AsyncClients', aws: 'AwsClients', micronaut: 'MicronautClients' };

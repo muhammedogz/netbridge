@@ -59,7 +59,7 @@ export class SseHub {
 
   /** A capture event, as the UI's default `message` event. */
   event(data: unknown): void {
-    this.broadcast(`data: ${JSON.stringify(data)}\n\n`);
+    if (this.clients.size > 0) this.broadcast(`data: ${JSON.stringify(data)}\n\n`);
   }
 
   /** A named event, such as `clear`. */

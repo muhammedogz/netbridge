@@ -261,6 +261,18 @@ describe('the answer of a rule', () => {
     });
   });
 
+  it('reaches an app that makes no calls but https ones', async () => {
+    const script = `
+      require('https').get('https://shop.test/price', (res) => {
+        let text = '';
+        res.on('data', (piece) => (text += piece)).on('end', () => console.log('[got] ' + JSON.stringify([res.statusCode, text])));
+      });
+    `;
+    await withRules([{ url: 'https://shop.test/price', response: { status: 203, body: '5' } }], script, async (printed) => {
+      assert.deepEqual(await printed('got'), [203, '5']);
+    });
+  });
+
   it('goes out in the charset its content-type names, and with all of its cookies', async () => {
     const rule = {
       url: '/sehir',

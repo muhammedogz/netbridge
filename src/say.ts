@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as tty from 'tty';
 
 /** What a terminal acts on instead of showing it. A url that we print can have some, and need not be the app's own. */
 const CONTROLS = /[^\P{Cc}\n\t]/gu;
@@ -11,7 +10,9 @@ const CONTROLS = /[^\P{Cc}\n\t]/gu;
  */
 export function say(line: string): void {
   const text = line.replace(CONTROLS, '');
-  if (tty.isatty(2)) {
+  // Mostly there is nothing to say, and every process of the app would load it.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  if ((require('tty') as typeof import('tty')).isatty(2)) {
     console.error(text);
     return;
   }

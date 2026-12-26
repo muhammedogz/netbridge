@@ -5,7 +5,6 @@
  * on from version 8 on. Before that nobody else has the map by the time a call
  * is made: so this keeps the code, by the name it gives itself.
  */
-import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -38,6 +37,8 @@ function keep(args: unknown[]): void {
 
 /** The module that goes by this name and has this hash. */
 export function evaluated(name: string, hash: string): Version | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { createHash } = require('crypto') as typeof import('crypto');
   return modules.get(name)?.find((one) => {
     // What V8 makes of the arguments, by the standard.
     one.hash ??= createHash('sha256').update(`(async function anonymous(${one.args.slice(0, -1).join(',')}\n) {\n${one.args[one.args.length - 1]}\n})`).digest('hex');

@@ -8,8 +8,9 @@
  * Node itself (npm, pnpm, Yarn, cross-env). netbridge is in there, and adds what
  * is missing to the new value.
  */
-import * as childProcess from 'child_process';
+import type { ChildProcess } from 'child_process';
 import { delimiter, dirname, win32 } from 'path';
+import { whenLoaded } from './capture/builtins';
 import { dotnetAgent, dotnetHooks, hasDotnetAgent } from './dotnet';
 import { withCurl } from './front';
 import { isPreload } from './handover';
@@ -117,11 +118,8 @@ function keepInEnv({ envPairs }: Start, loaders: Loader[]): string[] | undefined
   return moved.length ? pairs?.filter((pair) => !isMoved(pair)).concat(moved) : pairs;
 }
 
-/**
- * Have the children of this process load `preload`, or the agent for Python, Ruby, .NET, Java, PHP or Rust.
- * Not the ones of spawnSync() and the like, which go another way.
- */
-export function keepInChildren(preload: string): void {
+/** The variables that load `preload`, or the agent for Python, Ruby, .NET, Java, PHP or Rust. */
+function loadersOf(preload: string): Loader[] {
   const option = `--require ${quoteNodeOption(preload)}`;
   const folder = `${pythonAgent(dirname(preload))}${delimiter}`;
   const loaders: Loader[] = [
@@ -146,21 +144,33 @@ export function keepInChildren(preload: string): void {
   loaders.push({ name: 'PHP_INI_SCAN_DIR', front: `${ini}${delimiter}`, add: (value) => (hasPhpAgent(value) ? value : phpFolders(ini, value)) });
   const wrapper = rustWrapper(dirname(preload));
   if (wrapper) loaders.push({ name: 'RUSTC_WRAPPER', front: wrapper, other: 'NETBRIDGE_RUSTC_WRAPPER', add: (value) => (isRustWrapper(value) ? value : wrapper) });
-  const proto = childProcess.ChildProcess.prototype as unknown as { spawnargs: string[]; spawn(start: Start): unknown };
-  const { spawn } = proto;
-  proto.spawn = function (start) {
-    let given = start;
-    try {
-      const changed = { args: keepInArgs(start, loaders), envPairs: keepInEnv(start, loaders) };
-      given = Object.assign(Object.create(null), start, changed);
-    } catch {
-      // Node says what is wrong with it.
-    }
-    const result = spawn.call(this, given);
-    // What the app sees is the command it asked for.
-    if (start.args) this.spawnargs = start.args;
-    return result;
-  };
+  return loaders;
+}
+
+/**
+ * Have the children of this process load netbridge as well. Not the ones of
+ * spawnSync() and the like, which go another way.
+ */
+export function keepInChildren(preload: string): void {
+  whenLoaded<{ ChildProcess: typeof ChildProcess }>('child_process', (module) => {
+    const proto = module.ChildProcess.prototype as unknown as { spawnargs: string[]; spawn(start: Start): unknown };
+    const { spawn } = proto;
+    let loaders: Loader[] | undefined;
+    proto.spawn = function (start) {
+      let given = start;
+      try {
+        loaders ??= loadersOf(preload);
+        const changed = { args: keepInArgs(start, loaders), envPairs: keepInEnv(start, loaders) };
+        given = Object.assign(Object.create(null), start, changed);
+      } catch {
+        // Node says what is wrong with it.
+      }
+      const result = spawn.call(this, given);
+      // What the app sees is the command it asked for.
+      if (start.args) this.spawnargs = start.args;
+      return result;
+    };
+  });
 }
 
 type WorkerClass = new (...args: any[]) => object;

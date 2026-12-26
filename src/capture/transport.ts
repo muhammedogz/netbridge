@@ -2,6 +2,9 @@
  * The connection that carries a process's events to the collector: one POST
  * to /ingest that stays open, a line of NDJSON per event.
  *
+ * - The bodies of a call are no part of that line. It has a note of each, and
+ *   their bytes come right behind it, as they are: to unpack a body and to
+ *   write it as JSON would take more of the app's time than all the rest.
  * - Events leave as they happen, so what a process did right before it
  *   crashed or called process.exit() still arrives.
  * - They arrive in order: an entry never ends before it starts.
@@ -12,18 +15,19 @@
  */
 import * as fs from 'fs';
 import * as net from 'net';
+import type { RawBody } from '../bodies';
 import { MAX_EVENT_BYTES } from '../limits';
 import { deno, inBackground } from '../runtime';
 import { setting } from '../settings';
-import { cancelLater, later, nextRound, now } from './clock';
+import { cancelLater, later, now } from './clock';
 
 const port = Number(setting('NETBRIDGE_PORT') || 0);
 const token = setting('NETBRIDGE_TOKEN') || '';
 
 /**
- * Characters that may wait for a slow collector. Past it events go without
- * their bodies, past twice that not at all: a debugging tool must never be
- * the reason the app runs out of memory.
+ * Bytes that may wait for a slow collector. Past it events go without their
+ * bodies, past twice that not at all: a debugging tool must never be the
+ * reason the app runs out of memory.
  */
 const MAX_UNSENT = 32 * 1024 * 1024;
 /** Wait this long before another try once the collector is gone. */
@@ -42,13 +46,19 @@ const HEAD = [
   '\r\n',
 ].join('\r\n');
 
+/** An event, or another message for the collector. */
+interface Message {
+  reqRaw?: RawBody;
+  resRaw?: RawBody;
+}
+
 let socket: net.Socket | undefined;
 let connected = false;
-/** Events of the current turn, not yet written. */
-let batch: object[] = [];
-/** Frames held until the connection is up. */
-let waiting: string[] = [];
-let waitingChars = 0;
+/** Messages not yet written. */
+let batch: Message[] = [];
+/** What is held until the connection is up. */
+let waiting: (string | Buffer)[] = [];
+let waitingBytes = 0;
 let retryAt = 0;
 let lastProgress = 0;
 let stallCheck: NodeJS.Timeout | undefined;
@@ -60,9 +70,9 @@ export function connect(): void {
   socket = s;
   s.on('connect', () => {
     connected = true;
-    write(s, HEAD + waiting.join(''));
+    write(s, joined([HEAD, ...waiting]));
     waiting = [];
-    waitingChars = 0;
+    waitingBytes = 0;
   });
   // The collector is gone: drop silently, and try again with a later event.
   s.on('error', () => {});
@@ -71,7 +81,7 @@ export function connect(): void {
     socket = undefined;
     connected = false;
     waiting = [];
-    waitingChars = 0;
+    waitingBytes = 0;
     retryAt = now() + RETRY_MS;
   });
   s.resume();
@@ -79,8 +89,16 @@ export function connect(): void {
   inBackground(s);
 }
 
-function write(s: net.Socket, data: string): void {
-  if (s.write(data, () => (lastProgress = now())) || stallCheck) return;
+/** In one piece: each write costs the app as much as the rest of an event. */
+function joined(pieces: (string | Buffer)[]): string | Buffer {
+  if (pieces.length === 1) return pieces[0];
+  return Buffer.concat(pieces.map((piece) => (typeof piece === 'string' ? Buffer.from(piece) : piece)));
+}
+
+function write(s: net.Socket, data: string | Buffer): void {
+  s.write(data, () => (lastProgress = now()));
+  // Most of the time the system has taken all of it by now.
+  if (s.writableLength === 0 || stallCheck) return;
   // A write the collector doesn't take keeps the event loop, and with it the
   // process, alive: give up on a collector that is stuck.
   lastProgress = now();
@@ -97,15 +115,32 @@ function write(s: net.Socket, data: string): void {
   schedule();
 }
 
-/** An event without its bodies, for when they would pile up. */
-function withoutBodies(message: object): object {
-  const m = { ...message } as Record<string, unknown>;
-  for (const key of ['reqBody', 'resBody']) {
-    if (m[key] === undefined) continue;
-    m[key] = undefined;
-    m[`${key}Truncated`] = true;
-  }
-  return m;
+const leftOut = (raw: RawBody | undefined): RawBody | undefined => raw && { chunks: [], note: { size: raw.note.size, isLeftOut: true } };
+
+/** A message without its bodies, for when they would pile up. */
+function withoutBodies(message: Message): Message {
+  return { ...message, reqRaw: leftOut(message.reqRaw), resRaw: leftOut(message.resRaw) };
+}
+
+/** A message as the collector reads it, in pieces. */
+function written(message: Message): (string | Buffer)[] {
+  const { reqRaw, resRaw } = message;
+  const bodies: Buffer[] = [];
+  let bytes = 0;
+  const noteOf = ({ chunks, note }: RawBody) => {
+    const before = bytes;
+    for (const chunk of chunks) {
+      bodies.push(chunk);
+      bytes += chunk.length;
+    }
+    return { ...note, bytes: bytes - before };
+  };
+  const notes = { reqRaw: reqRaw && noteOf(reqRaw), resRaw: resRaw && noteOf(resRaw) };
+  const line = JSON.stringify(reqRaw || resRaw ? { ...message, ...notes } : message);
+  const size = Buffer.byteLength(line) + 1;
+  if (size > MAX_EVENT_BYTES) return [];
+  const start = `${(size + bytes).toString(16)}\r\n${line}\n`;
+  return bytes > 0 ? [start, ...bodies, '\r\n'] : [`${start}\r\n`];
 }
 
 function flush(): void {
@@ -113,56 +148,77 @@ function flush(): void {
   batch = [];
   if (!socket && now() >= retryAt) connect();
   if (!socket) return;
-  let frames = '';
+  const pieces: (string | Buffer)[] = [];
+  let size = 0;
   for (const message of messages) {
-    const unsent = (connected ? socket.writableLength : waitingChars) + frames.length;
+    const unsent = (connected ? socket.writableLength : waitingBytes) + size;
     if (unsent > 2 * MAX_UNSENT) break;
     try {
-      let line = JSON.stringify(unsent > MAX_UNSENT ? withoutBodies(message) : message);
-      let size = Buffer.byteLength(line);
-      if (size > MAX_EVENT_BYTES) {
-        line = JSON.stringify(withoutBodies(message));
-        size = Buffer.byteLength(line);
+      for (const piece of written(unsent > MAX_UNSENT ? withoutBodies(message) : message)) {
+        const last = pieces[pieces.length - 1];
+        if (typeof piece === 'string' && typeof last === 'string') pieces[pieces.length - 1] = last + piece;
+        else pieces.push(piece);
+        size += piece.length;
       }
-      frames += `${(size + 1).toString(16)}\r\n${line}\n\r\n`;
     } catch {
-      /* a body too large to write as JSON: skip the event */
+      /* one that can't be written as JSON: skip it */
     }
   }
-  if (!frames) return;
+  if (size === 0) return;
   if (connected) {
-    write(socket, frames);
+    write(socket, joined(pieces));
   } else {
-    waiting.push(frames);
-    waitingChars += frames.length;
+    waiting.push(...pieces);
+    waitingBytes += size;
   }
 }
 
 const turnEnd = Promise.resolve();
-/** Writes a round of the event loop may make. Each costs as much as the rest of an event. */
-const WRITES_PER_ROUND = 4;
-let writes = 0;
-
-function endRound(): void {
-  writes = 0;
-  if (batch.length) flush();
-}
+/**
+ * A write costs the app as much as the rest of an event. A few go out right
+ * away. In an app that makes hundreds of calls a second they would come one
+ * after the other, so from then on there is one every so often, for all that
+ * has come together. The wait has to stay short: when a signal ends the
+ * process, as test runners do with their workers, what is not written yet is
+ * lost.
+ */
+const WRITES_AT_ONCE = 4;
+const WRITE_EVERY_MS = 5;
+const HEAD_START_MS = WRITES_AT_ONCE * WRITE_EVERY_MS;
+/** The time that the writes until now would have taken at that pace. */
+let paidUntil = 0;
 
 /**
  * Queue a line for /ingest: a capture event, or a message such as
  * `{ kind: 'listen' }` that the collector handles on its own. Written at the
- * end of the current turn, after the app's own call went out. When hundreds
- * of calls end in one round of the event loop, most go out together after it.
+ * end of the current turn, after the app's own call went out, or a few ms
+ * later while there are many.
  */
 export function send(message: object): void {
   if (!port || batch.push(message) > 1) return;
-  if (writes === 0) {
-    const round = nextRound(endRound);
-    // Up to version 2.7 Deno never gets to one that is unref'd.
-    if (!deno) round.unref();
-  }
-  writes += 1;
-  if (writes <= WRITES_PER_ROUND) turnEnd.then(flush);
+  const time = now();
+  // The clock can be set back.
+  const ahead = Math.min(Math.max(paidUntil - time, 0), HEAD_START_MS) + WRITE_EVERY_MS;
+  paidUntil = time + ahead;
+  if (ahead <= HEAD_START_MS) turnEnd.then(sendNow);
+  else later(sendNow, ahead - HEAD_START_MS).unref?.();
+}
+
+/** Write what there is, instead of a few ms from now. */
+function sendNow(): void {
+  if (batch.length > 0) flush();
+}
+
+/**
+ * Have the collector get all there is before anything that the app sends to it
+ * from here on. The system holds back what is written until it knows that the
+ * last piece has arrived, for up to 40 ms. That saves work, so it only stops
+ * for the moment.
+ */
+export function sendAhead(): void {
+  socket?.setNoDelay(true);
+  sendNow();
+  socket?.setNoDelay(false);
 }
 
 const lastWords = new Set<() => void>();
@@ -175,14 +231,14 @@ export function atExit(fn: () => void): () => void {
 
 function writeLastEvents(): void {
   for (const fn of [...lastWords]) fn();
-  if (batch.length) flush();
+  sendNow();
   if (stallCheck) cancelLater(stallCheck);
   // A socket write goes out right away, even now that the event loop has
   // stopped. A connection Node hasn't seen come up yet is up for the system
   // already, so write to that directly. (Windows has no such descriptor.)
   const fd = (socket as unknown as { _handle?: { fd?: number } } | undefined)?._handle?.fd ?? -1;
   if (connected || waiting.length === 0 || fd <= 0) return;
-  let rest = Buffer.from(HEAD + waiting.join(''));
+  let rest = Buffer.from(joined([HEAD, ...waiting]) as string);
   const deadline = now() + 200;
   while (rest.length > 0 && now() < deadline) {
     try {
@@ -211,7 +267,7 @@ if (port) {
   // On Deno that event stays out after Deno.exit(), and after a crash.
   if (deno) {
     globalThis.addEventListener('unload', onExit);
-    for (const name of ['error', 'unhandledrejection']) globalThis.addEventListener(name, endRound);
+    for (const name of ['error', 'unhandledrejection']) globalThis.addEventListener(name, sendNow);
   }
   // Make room for that listener, or an app that adds ten of its own would
   // see a leak warning it doesn't get without netbridge.

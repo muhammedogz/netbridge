@@ -64,7 +64,7 @@ export interface NetbridgeEvent {
   resBodyTruncated?: boolean;
   /**
    * Bytes the whole body had, when only its beginning was kept: as received,
-   * so the compressed ones for a compressed body over http.
+   * so the compressed ones for a compressed body.
    */
   resBodySize?: number;
   /** Like `reqBodyCharset`. */
@@ -859,6 +859,7 @@ export function tokensInHeaders(headers: Record<string, unknown> | undefined | n
     const name = key.toLowerCase();
     if (TOKEN_SKIP.has(name) || raw == null) continue;
     const value = String(Array.isArray(raw) ? raw[0] : raw).trim();
+    if (!value.includes('.')) continue; // most are done with here
     const m = /^([A-Za-z][\w-]*)\s+(\S+)$/.exec(value);
     const decoded = decodeJwt(m ? m[2] : value);
     if (decoded) out.push({ header: name, ...(m ? { scheme: m[1] } : {}), ...decoded });

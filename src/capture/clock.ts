@@ -3,5 +3,5 @@
  * installs fake ones must not stop the capture or bend its timings.
  */
 export const now = Date.now;
-export const { setTimeout: later, clearTimeout: cancelLater, setImmediate: nextRound } = globalThis;
+export const { setTimeout: later, clearTimeout: cancelLater } = globalThis;
 export const { nextTick: soon } = process;

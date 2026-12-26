@@ -44,6 +44,11 @@ export function knownRules(): MockRule[] {
   return rules;
 }
 
+/** Whether a call goes out right away, and as it is. */
+export function isUntouched(method: string, url: string): boolean {
+  return synced && !mockFor(method, url);
+}
+
 export function mockFor(method: string, url: string): MockRule | undefined {
   return rules.length === 0 ? undefined : findMock(rules, method, url);
 }

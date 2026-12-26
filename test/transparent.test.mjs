@@ -29,6 +29,7 @@ const EXPECTED = {
     [null, '5', 'bytes'],
     ['text/x-own', '12', 'of a Request'],
   ],
+  'arguments of every kind': VARIES,
   'uploads from a stream': VARIES,
   'an answer before the upload is over': VARIES,
   'a stream sent again after a refused connection': VARIES,
@@ -50,6 +51,8 @@ const EXPECTED = {
   'calls fetch refuses': ['TypeError', 'TypeError'],
   'pieces the app writes over': [10, 'first second'],
   'a small body that unpacks to a lot': true,
+  'answers that come packed': VARIES, // Node 21 undoes `gzip, br` in the wrong order
+  'a dispatcher that changes the answer': 'PLAIN TEXT',
   'text in other charsets': [4, 9000],
   'a WebSocket handshake': [101, 'ping pong'],
   'a call given up': 'ECONNRESET',
@@ -122,6 +125,23 @@ describe('what is captured of it', () => {
     assert.deepEqual(fromStreams, ['two pieces', 'a text', 'ten bytes', 'in a Request', 'with options']);
   });
 
+  it('arguments of every kind the way the origin heard them', () => {
+    /** Headers that Node's fetch adds. */
+    const ADDED = /^(?:accept|accept-language|accept-encoding|sec-fetch-mode|user-agent|content-length|transfer-encoding|cache-control|pragma|referer)$/;
+    const own = (headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => !ADDED.test(name)));
+    for (const [i, heard] of under['arguments of every kind'].entries()) {
+      const r = captured.find((e) => e.url.includes(`case=kind-${i}.`));
+      if (typeof heard === 'string') {
+        assert.equal(r.state, 'error', `${i}: ${heard}`);
+        continue;
+      }
+      const [method, url, headers, body] = heard;
+      assert.deepEqual([r.method, r.url.replace(/#.*/, ''), r.reqBody ?? ''], [method, origins[1].url + url, body], `${i}`);
+      assert.deepEqual(own(r.reqHeaders), own(headers), `${i}`);
+      if (r.reqHeaders.accept) assert.equal(r.reqHeaders.accept, headers.accept);
+    }
+  });
+
   it('uploads that nobody took', () => {
     assert.equal(one('refused').state, 'error');
     assert.match(one('refused').error, /ECONNREFUSED/);
@@ -184,6 +204,18 @@ describe('what is captured of it', () => {
     assert.equal(r.resBodyTruncated, true);
   });
 
+  it('a packed body unpacked, and what is wrong with one that is none', () => {
+    assert.equal(one('gzip').resBody, 'unpacked');
+    assert.equal(one('packed-twice').resBody, 'unpacked twice');
+    const { state, status, error, resBody } = one('not-packed');
+    assert.deepEqual([state, status, resBody], ['error', 200, 'no gzip at all']);
+    assert.match(error, /incorrect header check/);
+  });
+
+  it('the answer that the app gets, when a dispatcher of its own changes that', () => {
+    assert.equal(one('louder').resBody, 'PLAIN TEXT');
+  });
+
   it('text as text: in its own charset, and cut between two characters', () => {
     assert.equal(one('latin1').resBody, 'café');
     const r = one('japanese');
@@ -201,7 +233,7 @@ describe('what is captured of it', () => {
 
 describe('a process as a whole', () => {
   const run = (script, prefix) => spawnSync(process.execPath, [...prefix, '-e', script], { encoding: 'utf8', timeout: 20_000 });
-  const both = (script) => [run(script, []), run(script, [CLI, '--port', '0', '--', process.execPath])];
+  const both = (script, flags = []) => [run(script, flags), run(script, [CLI, '--port', '0', '--', process.execPath, ...flags])];
 
   it('prints what it prints: netbridge has nothing to say on stdout', () => {
     const [plain, wrapped] = both('console.log(JSON.stringify({ ok: true }))');
@@ -233,6 +265,78 @@ describe('a process as a whole', () => {
   it('starts without undici, which takes a while to load, until it makes a call', () => {
     const [plain, wrapped] = both("console.log(process.moduleLoadList.some((name) => name.includes('undici/undici')))");
     assert.equal(wrapped.stdout, plain.stdout);
+  });
+
+  /** Node 18 has a module in its list before that is loaded. So there it is all loaded at the start. */
+  const tellsTooEarly = process.version.startsWith('v18.');
+  it('starts with no more of what Node has for calls than it does alone, and sees nothing of the wait for that', { skip: tellsTooEarly }, () => {
+    const script = `
+      const list = process.moduleLoadList;
+      const names = ['http', 'https', 'http2', 'tls', 'crypto', 'zlib', 'child_process', 'worker_threads', 'perf_hooks', 'tty', 'v8'];
+      const looks = () => [Array.isArray(list), String(Object.getPrototypeOf(list[Symbol.iterator]())), JSON.stringify(list).length > 2, require('util').inspect(list).slice(0, 12)];
+      console.log(names.filter((name) => list.includes('NativeModule ' + name)), looks());
+      for (const name of names) require(name);
+      console.log(names.filter((name) => list.includes('NativeModule ' + name)), looks(), Object.getPrototypeOf(list) === Array.prototype);
+    `;
+    const [plain, wrapped] = both(script);
+    assert.equal(plain.stdout.trim().split('\n').pop().endsWith('true'), true, plain.stderr);
+    assert.equal(wrapped.stdout, plain.stdout, wrapped.stderr);
+  });
+
+  it('gets the very response that Node made, not a copy', () => {
+    const script = `
+      const server = require('http').createServer((req, res) => {
+        res.sendDate = false;
+        res.end('ok');
+      });
+      server.listen(0, '127.0.0.1', async () => {
+        const { port } = server.address();
+        const res = await fetch('http://127.0.0.1:' + port);
+        console.log(require('util').inspect(res, { depth: 0 }).replaceAll(port, ''), Reflect.ownKeys(res).map(String), await res.text());
+        process.exit();
+      });
+    `;
+    const [plain, wrapped] = both(script);
+    assert.match(plain.stdout, /ok\n$/, plain.stderr);
+    assert.equal(wrapped.stdout, plain.stdout, wrapped.stderr);
+  });
+
+  it('holds no copy of the bodies of its calls, also when it keeps the responses', () => {
+    const script = `
+      const http = require('http');
+      const body = 'z'.repeat(200000);
+      const server = http.createServer((req, res) => req.resume().on('end', () => res.end(body)));
+      server.listen(0, '127.0.0.1', async () => {
+        const { address: host, port } = server.address();
+        const before = process.memoryUsage().arrayBuffers;
+        const kept = [];
+        const post = (resolve) => {
+          const req = http.request({ host, port, method: 'POST' }, (res) => {
+            kept.push(req, res);
+            res.resume().on('end', resolve);
+          });
+          req.end(body);
+        };
+        for (let i = 0; i < 50; i++) {
+          const res = await fetch('http://' + host + ':' + port);
+          await res.text();
+          kept.push(res);
+          await new Promise(post);
+        }
+        // The first time can leave some of it for later.
+        for (let i = 0; i < 4; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          gc();
+        }
+        console.log(kept.length, Math.round((process.memoryUsage().arrayBuffers - before) / 1e6));
+        process.exit();
+      });
+    `;
+    for (const { stdout, stderr } of both(script, ['--expose-gc'])) {
+      const [things, megabytes] = stdout.trim().split(' ').map(Number);
+      assert.equal(things, 150, stderr);
+      assert.ok(megabytes <= 2, `${megabytes} MB of the 30 that went back and forth`);
+    }
   });
 
   // In development React goes through all that a page has waited for, and stops at bytes that were moved away.
@@ -267,7 +371,8 @@ describe('a process as a whole', () => {
     }
   });
 
-  it('keeps a body it has no more response for, and can still abort it', () => {
+  // From 20 on Node cancels the body of a response that nobody holds anymore.
+  it('has what Node has of a body it has no more response for, and can still abort it', () => {
     const script = `
       const drip = (_, res) => res.on('close', () => clearInterval(timer)) && (timer = setInterval(() => res.write('x'), 10));
       let timer;
@@ -292,7 +397,8 @@ describe('a process as a whole', () => {
         process.exit();
       });
     `;
-    const r = spawnSync(process.execPath, [CLI, '--port', '0', '--', process.execPath, '--expose-gc', '-e', script], { encoding: 'utf8', timeout: 20_000 });
-    assert.equal(r.stdout, '100000 true\n', r.stderr);
+    const [plain, wrapped] = both(script, ['--expose-gc']);
+    assert.match(plain.stdout, /^(?:0|100000) true\n$/, plain.stderr);
+    assert.equal(wrapped.stdout, plain.stdout, wrapped.stderr);
   });
 });

@@ -61,16 +61,22 @@ const mayRead = mayUse({ name: 'read' });
 const main = mayRead ? mainOf() : '';
 
 /**
+ * Whether there is a package to be found from a folder. Node takes long to say
+ * that there is none, and Yarn's Plug'n'Play has it in no such folder.
+ */
+const hasPackage = (from: NodeJS.Require, name: string) =>
+  Boolean(process.versions.pnp) || from.resolve.paths(name)!.some((folder) => fs.existsSync(path.join(folder, name)));
+
+/**
  * The major version of Next.js that code in this folder gets, if any. On Bun
  * the file is looked for by hand: asked for a package that isn't installed, in
  * a project without a node_modules folder, Bun downloads it.
  */
 function nextFor(dir: string): number[] {
   try {
-    const { version } = bun
-      ? JSON.parse(fs.readFileSync(path.join(dir, 'node_modules/next/package.json'), 'utf8'))
-      : createRequire(path.join(dir, 'noop.js'))('next/package.json');
-    return [parseInt(version, 10)];
+    if (bun) return [parseInt(JSON.parse(fs.readFileSync(path.join(dir, 'node_modules/next/package.json'), 'utf8')).version, 10)];
+    const from = createRequire(path.join(dir, 'noop.js'));
+    return hasPackage(from, 'next') ? [parseInt(from('next/package.json').version, 10)] : [];
   } catch {
     const parent = path.dirname(dir);
     return bun && parent !== dir ? nextFor(parent) : [];
@@ -121,11 +127,11 @@ try {
     say(`[netbridge] Deno doesn't let pid ${process.pid} connect to netbridge, so its calls won't show up. To allow it, add --allow-net=${address}`);
   } else if (port) {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { patchHttp } = require('./capture/http');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { connect } = require('./capture/transport');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchFetch } = require('./capture/fetch');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { patchHttp } = require('./capture/http');
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { patchHttp2 } = require('./capture/http2');
     // eslint-disable-next-line @typescript-eslint/no-var-requires

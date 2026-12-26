@@ -12,7 +12,6 @@
  *   mock rules. Nothing that was captured can be read this way. Web pages are
  *   kept out by the names of the hosts.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import * as fs from 'fs';
 import type * as httpType from 'http';
 import { isIP } from 'net';
@@ -26,11 +25,13 @@ import { setting } from '../settings';
 import { cancelLater, later, now } from './clock';
 import { knownRules } from './mocks';
 import { MetroLines } from './metrolines';
-import { config, nextId, pristineHttpRequest } from './shared';
+import { config, nextId, uncapturedRequest } from './shared';
 
 const PREFIX = '/__netbridge/';
-/** In the path of all that the script asks for. */
-const token = randomBytes(24).toString('hex');
+/** Loaded for a phone: most processes of an app never see one. */
+const crypto = () => require('crypto') as typeof import('crypto');
+/** In the path of all that the script asks for. Made with the first script. */
+let token = '';
 /** Whether a phone was given the script. Until then there is nothing at that path. */
 let isUsed = false;
 
@@ -84,6 +85,7 @@ function scriptFor(req: httpType.IncomingMessage): string {
     // A second line would move all lines after it away from where the source map has them.
     if (/[\r\n]/.test(script)) script = '';
   }
+  token ||= crypto().randomBytes(24).toString('hex');
   const url = `${schemeOf(req)}://${req.headers.host}${PREFIX}${token}/`;
   const settings = JSON.stringify({ url, rules: forPhone(knownRules()), port: config.port, bodyLimit: Math.min(config.bodyLimit, 1024 * 1024) });
   // Two characters that end a line in older engines.
@@ -194,7 +196,7 @@ function quietly<T>(fn: () => T): T | undefined {
 function askedFor({ url = '', headers }: httpType.IncomingMessage): string | undefined {
   if (!isUsed || !url.startsWith(PREFIX)) return undefined;
   const given = Buffer.from(url.slice(PREFIX.length, PREFIX.length + token.length));
-  if (given.length !== token.length || !timingSafeEqual(given, Buffer.from(token))) return undefined;
+  if (given.length !== token.length || !crypto().timingSafeEqual(given, Buffer.from(token))) return undefined;
   if (!isHost(headers.host)) return undefined;
   // React Native sends one with a WebSocket, made of the url that it is for. A page has its own.
   const { origin } = headers;
@@ -216,7 +218,7 @@ function mock(id: string, res: httpType.ServerResponse): void {
     return;
   }
   const headers = { host: `127.0.0.1:${config.port}`, 'x-netbridge-token': config.token };
-  const ask = pristineHttpRequest({ host: '127.0.0.1', port: config.port, path: `/__mock/${encodeURIComponent(id)}`, headers, agent: false }, (answer) => {
+  const ask = uncapturedRequest({ host: '127.0.0.1', port: config.port, path: `/__mock/${encodeURIComponent(id)}`, headers, agent: false }, (answer) => {
     res.writeHead(answer.statusCode ?? 502, answer.headers);
     answer.on('error', gone).pipe(res);
   });
@@ -281,7 +283,7 @@ class Phone {
     this.ahead = now() - phoneTime;
     this.lines = new MetroLines(socket, bundle);
     this.link = this.connect();
-    const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    const accept = crypto().createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.setNoDelay(true);
     socket.setTimeout(0);
@@ -306,7 +308,7 @@ class Phone {
       'x-netbridge-live': '1',
       'x-netbridge-agent': 'react-native',
     };
-    const link = pristineHttpRequest({ host: '127.0.0.1', port: config.port, method: 'POST', path: '/ingest', headers, agent: false });
+    const link = uncapturedRequest({ host: '127.0.0.1', port: config.port, method: 'POST', path: '/ingest', headers, agent: false });
     link.on('socket', (socket) => socket.unref());
     link.on('error', () => this.close());
     link.on('response', (res) => {

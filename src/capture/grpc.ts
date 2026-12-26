@@ -14,7 +14,7 @@ import { tokensInHeaders } from '../protocol';
 import { Call } from './call';
 import { callSite } from './callsite';
 import { asJson } from './json';
-import { MessageCollector, asRequestBody, asResponseBody, asTrailers, sanitizeHeaders } from './shared';
+import { MessageCollector, asTrailers, sanitizeHeaders } from './shared';
 
 /** The parts of @grpc/grpc-js that matter here, the same ones since version 1.0. */
 interface Metadata {
@@ -134,8 +134,8 @@ function watch(inner: BaseCall, method: MethodDefinition, url: string, stack: Re
     // What grpc-js itself adds to them is not in here yet.
     const reqHeaders = { 'content-type': 'application/grpc', ...headersOf(metadata) };
     call = new Call({ source: 'grpc', method: 'POST', url }, {
-      request: () => ({ reqHeaders: sanitizeHeaders(reqHeaders), reqTokens: tokensInHeaders(reqHeaders), ...asRequestBody(sent.read()) }),
-      response: () => asResponseBody(received.read()),
+      request: () => ({ reqHeaders: sanitizeHeaders(reqHeaders), reqTokens: tokensInHeaders(reqHeaders), reqRaw: sent.raw() }),
+      response: () => ({ resRaw: received.raw() }),
     }, stack);
     count(method.path, 1);
     isOpen = true;

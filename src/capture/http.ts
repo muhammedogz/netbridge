@@ -6,18 +6,16 @@
  * - request body: wrap req.write / req.end and collect chunks
  * - response body: patch res.push, which Node's parser feeds the body through,
  *   WITHOUT changing the stream's flowing/paused state
- * - compressed responses are decompressed best-effort before transport, so
- *   the UI shows real JSON instead of gzip bytes (the thing Node's native
- *   network inspection gets wrong)
+ * - both go to the collector as they are, which decompresses them
  *
  * Nothing here adds a listener to the app's objects: an 'error' listener of
  * ours would keep an unhandled error from crashing the app, as it should.
  * What happens to a call is read from the events passing through emit().
  */
 import type * as httpType from 'http';
-import { urlToHttpOptions } from 'url';
 import { mockAction, processEnded, tokensInHeaders } from '../protocol';
 import type { MockRule, NetbridgeEvent } from '../protocol';
+import { whenLoaded } from './builtins';
 import { callSite } from './callsite';
 import { cancelLater, later, now, soon } from './clock';
 import { currentParent } from './context';
@@ -26,18 +24,16 @@ import {
   BodyCollector,
   ChunkTimeline,
   announceSlowBody,
-  asRequestBody,
-  asResponseBody,
   chunkSize,
   config,
   emit,
   errorText,
   headerBlock,
   isOwnTraffic,
+  keepHttp,
   nextId,
-  ownAgent,
-  pristineHttpRequest,
   sanitizeHeaders,
+  uncapturedRequest,
   withoutCredentials,
 } from './shared';
 import { atExit } from './transport';
@@ -50,11 +46,12 @@ function isUrl(value: any): value is URL {
   return Boolean(value?.href && value.protocol && value.auth === undefined && value.path === undefined);
 }
 
-/** The options a call ends up with, merged the way Node does: those next to a url win over it. */
+/** The options a call ends up with, as far as they matter here. Merged the way Node does: those next to a url win over it. */
 function mergeOptions([first, second]: unknown[]): Options {
-  if (typeof first !== 'string' && !isUrl(first)) return first && typeof first === 'object' ? first : {};
-  const fromUrl = urlToHttpOptions(typeof first === 'string' ? new URL(first) : first);
-  return { ...fromUrl, ...(second && typeof second === 'object' ? second : {}) };
+  const url = typeof first === 'string' ? new URL(first) : isUrl(first) ? first : undefined;
+  if (!url) return first && typeof first === 'object' ? first : {};
+  const { protocol, hostname, port, pathname, search } = url;
+  return { protocol, hostname, port, path: pathname + search, ...(second && typeof second === 'object' ? second : {}) };
 }
 
 /** Url and method of an http(s).request / .get call. Throws on a url Node refuses too. */
@@ -69,7 +66,7 @@ export function buildUrl(protocol: string, args: unknown[]): { url: string; meth
   // convention, instead of pretending the call went to localhost.
   if (options.socketPath) return { url: `${proto}://unix:${options.socketPath}:${path}`, method };
   let host = String(options.hostname || options.host || 'localhost');
-  if (host.includes(':') && !host.startsWith('[')) host = `[${host}]`; // IPv6 literal
+  if (host.includes(':') && !host.startsWith('[')) host = `[${host}]`; // IPv6 literal, in brackets when it comes from a url
   const defaultPort = proto === 'https' ? 443 : 80;
   const port = options.port && Number(options.port) !== defaultPort ? `:${options.port}` : '';
   return { url: `${proto}://${host}${port}${path}`, method };
@@ -105,7 +102,7 @@ function instrument(req: httpType.ClientRequest, url: string, method: string, ru
       stack: stack(),
       reqHeaders: sanitizeHeaders(headers),
       reqTokens: tokensInHeaders(headers),
-      ...asRequestBody(sent.read('', String(headers['content-type'] ?? ''))),
+      reqRaw: sent.raw('', String(headers['content-type'] ?? '')),
     });
   };
   const slowUpload = later(emitStart, SLOW_UPLOAD_MS);
@@ -125,7 +122,10 @@ function instrument(req: httpType.ClientRequest, url: string, method: string, ru
   req.end = function (chunk?: any, ...rest: any[]) {
     if (!ended) sent.push(chunk, typeof rest[0] === 'string' ? rest[0] : undefined);
     const result = origEnd(chunk, ...rest);
-    if (!ended) emitStart();
+    if (!ended) {
+      emitStart();
+      sent.clear();
+    }
     ended = true;
     return result;
   } as typeof req.end;
@@ -170,10 +170,11 @@ function instrument(req: httpType.ClientRequest, url: string, method: string, ru
     const headers = onAnswer(res);
     const received = new BodyCollector();
     const timeline = new ChunkTimeline(start);
-    readBody = () => ({
-      ...asResponseBody(received.read(headers['content-encoding'], headers['content-type'])),
-      ...timeline.fields(),
-    });
+    readBody = () => {
+      const resRaw = received.raw(headers['content-encoding'], headers['content-type']);
+      received.clear();
+      return { resRaw, ...timeline.fields() };
+    };
 
     // Node's parser hands the body to the stream through push(), each piece
     // once and undecoded, whether or not the app gets around to reading it.
@@ -335,7 +336,7 @@ function mockedRequest(args: unknown[], method: string, rule: MockRule): httpTyp
     }
   }
   headers['x-netbridge-token'] = config.token;
-  return pristineHttpRequest(
+  return uncapturedRequest(
     {
       host: '127.0.0.1',
       port: config.port,
@@ -344,7 +345,6 @@ function mockedRequest(args: unknown[], method: string, rule: MockRule): httpTyp
       headers: headers as httpType.OutgoingHttpHeaders,
       timeout: options.timeout,
       signal: options.signal,
-      agent: ownAgent,
     },
     cb
   );
@@ -398,9 +398,9 @@ function wrapModule(mod: typeof httpType, protocol: 'http' | 'https'): void {
 }
 
 export function patchHttp(): void {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const http = require('http') as typeof httpType;
-  const https = require('https') as typeof httpType;
-  wrapModule(http, 'http');
-  wrapModule(https, 'https');
+  whenLoaded<typeof httpType>('http', (http) => {
+    keepHttp(http);
+    wrapModule(http, 'http');
+  });
+  whenLoaded<typeof httpType>('https', (https) => wrapModule(https, 'https'));
 }

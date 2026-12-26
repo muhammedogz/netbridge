@@ -125,8 +125,7 @@ final class Servers {
             if (state == null) return result;
             Visit visit = (Visit) state;
             visit.leave();
-            if (Its.has(visit.request, "isAsyncStarted", 0) && (Boolean) Its.call(visit.request, "isAsyncStarted")) waitFor(visit);
-            else end(visit);
+            if (!(Its.has(visit.request, "isAsyncStarted", 0) && (Boolean) Its.call(visit.request, "isAsyncStarted") && waitFor(visit))) end(visit);
             return result;
         }
 
@@ -150,13 +149,21 @@ final class Servers {
             visit.call.end();
         }
 
-        /** The app answers later, from another thread. */
-        private static void waitFor(final Visit visit) throws Exception {
-            final Object context = Its.call(visit.request, "getAsyncContext");
+        /**
+         * The app answers later, from another thread. False if it has done so in this moment: then there is nothing to
+         * wait for, and a server like Undertow doesn't let anybody ask or listen anymore.
+         */
+        private static boolean waitFor(final Visit visit) throws Exception {
+            final Object context;
+            try {
+                context = Its.call(visit.request, "getAsyncContext");
+            } catch (IllegalStateException over) {
+                return false;
+            }
             Class<?> type = Its.method(visit.request.getClass(), "getAsyncContext", 0).getReturnType();
             while (!type.isInterface()) type = type.getInterfaces()[0];
             Class<?> listeners = Class.forName(type.getName().replace("AsyncContext", "AsyncListener"), false, type.getClassLoader());
-            Its.call(context, "addListener", Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {listeners}, new InvocationHandler() {
+            Object listener = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {listeners}, new InvocationHandler() {
                 @Override
                 public Object invoke(Object self, Method method, Object[] args) {
                     String name = method.getName();
@@ -172,7 +179,13 @@ final class Servers {
                     }
                     return null;
                 }
-            }));
+            });
+            try {
+                Its.call(context, "addListener", listener);
+            } catch (IllegalStateException over) {
+                return false;
+            }
+            return true;
         }
     }
 

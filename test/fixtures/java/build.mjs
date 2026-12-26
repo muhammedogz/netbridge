@@ -141,10 +141,28 @@ const APPS = {
 
 const MAVEN = 'https://repo.maven.apache.org/maven2';
 
+/** Maven Central answers 429 to an address that asks for too much at once, and the jobs of CI share some. So only a few at a time. */
+const waiting = [];
+let busy = 0;
+async function inTurn(job) {
+  if (busy === 8) await new Promise((resolve) => waiting.push(resolve));
+  else busy++;
+  try {
+    return await job();
+  } finally {
+    if (waiting.length) waiting.shift()();
+    else busy--;
+  }
+}
+
 /** `kind`: what comes after the version in the name of the file. */
 async function fetched(jar, kind = '.jar') {
   const [group, name, version] = jar.split(':');
   const file = path.join(cache, `${name}-${version}${kind}`);
+  return fs.existsSync(file) ? file : inTurn(() => download(group, name, version, kind, file));
+}
+
+async function download(group, name, version, kind, file) {
   if (fs.existsSync(file)) return file;
   const url = `${MAVEN}/${group.replaceAll('.', '/')}/${name}/${version}/${name}-${version}${kind}`;
   for (let attempt = 1; ; attempt++) {
@@ -156,9 +174,9 @@ async function fetched(jar, kind = '.jar') {
       fs.renameSync(part, file);
       return file;
     } catch (error) {
-      if (attempt === (error.isBusy ? 8 : 3)) throw error;
-      // It has only so much patience with one address, and the jobs of CI share some.
-      if (error.isBusy) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt * (1 + Math.random())));
+      if (attempt === (error.isBusy ? 10 : 3)) throw error;
+      // Up to three minutes in all.
+      if (error.isBusy) await new Promise((resolve) => setTimeout(resolve, 2000 * attempt * (1 + Math.random())));
     }
   }
 }

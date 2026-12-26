@@ -32,6 +32,10 @@ const PATIENCE: Duration = Duration::from_millis(200);
 const LONGEST: Duration = Duration::from_secs(1);
 /// How long a process that ends waits until the debug info is read. Its calls have to go out in the time that is left, see link::close().
 const PATIENCE_AT_THE_END: Duration = Duration::from_millis(1500);
+/// How long a fork waits until the lines of one stack are found: seconds at most, the first time on a machine that has
+/// much to do. A child that was forked in the middle of it has std's lock for backtraces taken for good, and hangs as
+/// soon as it takes one, or panics. That is worse than a fork that is late.
+const PATIENCE_OF_A_FORK: Duration = Duration::from_secs(30);
 /// Finding the lines takes a while. An app that has more calls to find them for goes without.
 const MAX_TAKEN: u64 = 100;
 const MAX_KNOWN: usize = 1000;
@@ -216,9 +220,14 @@ impl Turn {
     }
 
     fn to_look_up() -> Option<Turn> {
+        Turn::alone(LONGEST)
+    }
+
+    /// Nobody else takes a backtrace or looks up lines in the meantime.
+    fn alone(patience: Duration) -> Option<Turn> {
         let since = Instant::now();
         while TURN.compare_exchange(0, -1, Ordering::AcqRel, Ordering::Acquire).is_err() {
-            if since.elapsed() > LONGEST {
+            if since.elapsed() > patience {
                 return None;
             }
             std::thread::sleep(Duration::from_micros(200));
@@ -257,7 +266,7 @@ mod forks {
     }
 
     extern "C" fn before() {
-        if let Some(turn) = Turn::to_look_up() {
+        if let Some(turn) = Turn::alone(PATIENCE_OF_A_FORK) {
             std::mem::forget(turn);
             let _ = HAS_TURN.try_with(|has| has.set(true));
         }

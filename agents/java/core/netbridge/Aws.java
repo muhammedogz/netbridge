@@ -94,6 +94,7 @@ final class Aws {
             if (exchange == null || !exchange.isDiverted() || !exchange.rule.action.equals("fail")) return null;
             try {
                 CompletableFuture<Object> future = new CompletableFuture<Object>();
+                exchange.end = future;
                 future.whenComplete(new Told(exchange));
                 long limit = option(self, "connectionAcquireTimeoutMillis");
                 boolean isInTime = limit <= 0 || exchange.rule.delay < limit;
@@ -116,7 +117,9 @@ final class Aws {
         @SuppressWarnings("unchecked")
         Object after(Object state, Object self, Object[] args, Object future) throws Throwable {
             Netty.Exchange exchange = exchangeOf(self);
-            if (exchange != null) ((CompletableFuture<Object>) future).whenComplete(new Told(exchange));
+            if (exchange == null) return future;
+            exchange.end = (CompletableFuture<Object>) future;
+            exchange.end.whenComplete(new Told(exchange));
             return future;
         }
     };
@@ -146,10 +149,7 @@ final class Aws {
         @Override
         public void accept(Object nothing, Throwable error) {
             try {
-                if (error == null) return;
-                // The SDK has an exception of its own for a response that the app doesn't want to the end.
-                if (error.getClass().getSimpleName().endsWith("CancellationException")) exchange.drop();
-                else exchange.call.fail(error);
+                if (error != null) exchange.fail(error);
             } catch (Throwable trouble) {
                 Quiet.trouble(trouble);
             }

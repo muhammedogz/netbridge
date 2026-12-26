@@ -11,9 +11,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 
 /**
  * Netty, which most reactive clients and servers are built on. All that they send and get goes through its codecs for
@@ -21,6 +23,13 @@ import java.util.concurrent.TimeUnit;
  * app a request belongs to only the client can say, see ReactorNetty and Vertx.
  */
 final class Netty {
+    private static final BiFunction<Object, Throwable, Throwable> ERROR = new BiFunction<Object, Throwable, Throwable>() {
+        @Override
+        public Throwable apply(Object result, Throwable error) {
+            return error;
+        }
+    };
+
     /** A call of the app that a client makes on a channel. */
     static class Exchange {
         /** Null if it is none that is to be shown. */
@@ -38,6 +47,8 @@ final class Netty {
         private String method, url;
         /** What the client is to do once the collector has answered, or null. */
         Later whenDone;
+        /** Where the client tells the app how the call has ended, if it does that so. */
+        CompletableFuture<?> end;
 
         Exchange(Call call, Call parent, Rule rule) {
             this.call = call;
@@ -56,6 +67,24 @@ final class Netty {
             if (call == null) return;
             if (call.isAnswered()) call.end(true, null, null);
             else call.fail("CancellationException: the app has cancelled it", null);
+        }
+
+        /** The client has this error for the app. */
+        void fail(Throwable error) {
+            // The AWS SDK has an exception of its own for a response that the app doesn't want to the end.
+            if (error.getClass().getSimpleName().endsWith("CancellationException")) drop();
+            else if (call != null) call.fail(error);
+        }
+
+        /**
+         * The connection is gone. A client would have said so by now if this were an error. One that says it with a
+         * CompletableFuture has, but whoever listens to that may hear of it later: any thread that waits for the future
+         * can be the one that tells them, as the thread of the app that has asked for the call.
+         */
+        void closed() {
+            Throwable error = end == null ? null : end.handle(ERROR).getNow(null);
+            if (error == null) drop();
+            else fail(error);
         }
 
         boolean isDiverted() {
@@ -628,8 +657,7 @@ final class Netty {
             Http2.closed(channel);
             Line line = LINES.remove(channel);
             if (line == null) return result;
-            // The client would have said so by now if this were an error.
-            for (Exchange exchange : line.exchanges) exchange.drop();
+            for (Exchange exchange : line.exchanges) exchange.closed();
             for (Call call : line.requests) call.end(true, null, null);
             return result;
         }

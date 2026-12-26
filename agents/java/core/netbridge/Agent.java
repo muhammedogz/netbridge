@@ -50,6 +50,9 @@ public final class Agent {
         ReactorNetty.addTo(weaver);
         Vertx.addTo(weaver);
         Quarkus.addTo(weaver);
+        AsyncHttp.addTo(weaver);
+        Aws.addTo(weaver);
+        Micronaut.addTo(weaver);
         Unseen.addTo(weaver);
         End.addTo(weaver);
         instrumentation.addTransformer(weaver, true);

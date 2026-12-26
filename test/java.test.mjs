@@ -52,6 +52,8 @@ const same = (text) =>
     .replace(/^\w{3} \d\d?, \d{4} \d.*? [AP]M /gm, '')
     // Java 24 and later say this of a Netty that was there before them.
     .replace(/^WARNING: .*(sun\.misc\.Unsafe|io\.netty\.).*\n/gm, '')
+    // And this, if it has looked for a library of its own for the system.
+    .replace(/^WARNING: A restricted method in java\.lang\.System .*\n(WARNING: .*\n)*\n?/gm, '')
     // On macOS it warns that it has no library to ask the system for the servers of DNS.
     .replace(/^io\.netty\.resolver\.dns\.DnsServerAddressStreamProviders <clinit>\n/gm, '')
     .replace(/@[0-9a-f]{5,8}\b/g, '');
@@ -246,6 +248,79 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       WebSocketRefused: ['GET /socket > refused'],
       WebTooSlow: [/^GET \/silent > NoStackTraceTimeoutException: The timeout period of 200ms has been exceeded /],
     },
+    // AsyncHttpClient. Version 3 has HTTP/2 over TLS.
+    ahc: {
+      AtTheSameTime: Array(12).fill(JSON_),
+      Cancelled: ['GET /silent > CancellationException: the app has cancelled it'],
+      // It tries again.
+      ClosedByTheServer: Array(2).fill('GET /boom > RemotelyClosedException: Remotely closed'),
+      Collected: undefined,
+      File: [echo('from a file', 'PUT')],
+      JustEnough: undefined,
+      NoRedirect: ['GET /moved > 302 Found it is somewhere else'],
+      OneByOne: [JSON_, echo('OK')],
+      Redirect: ['GET /moved > 302 Found it is somewhere else', JSON_],
+      Secure: [HERE, 'POST /Echo hello > 200 hello{"route":"terse"}'],
+      SecureAtOnce: [HERE, ...Array(5).fill(HERE.replace('Here', 'Pool'))],
+      SecureProxied: [HERE],
+      TooSlow: [/^GET \/silent > TimeoutException: Read timeout to \S+ after 300 ms$/],
+      TooSlowInAll: [/^GET \/slow > 200 OK TimeoutException: Request timeout to \S+ after 300 ms$/],
+      Untrusted: ['GET /Here > ConnectException: PKIX path building failed'],
+      WebSocket: ['GET /socket > 101 Switching Protocols'],
+    },
+    // The AWS SDK's client for calls that don't block.
+    aws: {
+      AtTheSameTime: Array(12).fill(JSON_),
+      Cancelled: ['GET /silent > CancellationException: the app has cancelled it'],
+      ClosedByTheServer: [/^GET \/boom > IOException: The connection was closed during the request\. /],
+      Collected: undefined,
+      FromTheHandler: [JSON_, echo('next')],
+      Gzip: undefined,
+      Http2: [...Array(2).fill('GET /Here > 201 Created {"route":"terse"}'), 'POST /Echo hello > 200 OK hello{"route":"terse"}'],
+      JustEnough: undefined,
+      Redirect: ['GET /moved > 302 Found it is somewhere else'],
+      Secure: [HERE, HERE, 'POST /Echo hello > 200 hello{"route":"terse"}'],
+      TooSlow: [/^GET \/silent > IOException: Read timed out /],
+      Untrusted: [UNTRUSTED],
+    },
+    micronaut: {
+      AtTheSameTime: Array(12).fill(JSON_),
+      Blocking: [JSON_],
+      Cancelled: ['GET /silent > CancellationException: the app has cancelled it'],
+      CancelledLater: COMMON.GivenUp,
+      ClosedByTheServer: [JSON_, 'GET /boom > ResponseClosedException: Connection closed before response was received'],
+      Collected: undefined,
+      Dropped: Array(2).fill('GET /reset > 200 OK {"route":"reset"}'),
+      InParts: COMMON.Big,
+      JsonStream: [JSON_],
+      JustEnough: undefined,
+      NoRedirect: ['GET /moved > 302 Found it is somewhere else'],
+      OneByOne: [JSON_, echo('OK')],
+      PassedOn: [JSON_],
+      Redirect: ['GET /moved > 302 Found it is somewhere else', JSON_],
+      Retrieved: [JSON_],
+      Secure: [...Array(2).fill('GET /Here > 201 Created {"route":"terse"}'), 'POST /Echo hello > 200 OK hello{"route":"terse"}'],
+      SecureAtOnce: ['GET /Here > 201 Created {"route":"terse"}', ...Array(5).fill('GET /Pool > 201 Created {"route":"terse"}')],
+      SecureOld: [HERE],
+      SecureProxied: ['GET /Here > 201 Created {"route":"terse"}'],
+      TooSlow: ['GET /silent > ReadTimeoutException: Read Timeout'],
+      TooSlowInAll: ['GET /silent > ReadTimeoutException: Read Timeout'],
+      TooSlowToEnd: COMMON.GivenUp,
+      Untrusted: [UNTRUSTED],
+    },
+    // One that somebody has made with Netty, and that netbridge doesn't know.
+    netty: {
+      ...Object.fromEntries(Object.keys(COMMON).map((name) => [name, undefined])),
+      Again: Array(3).fill(echo('again')),
+      ClosedByTheServer: ['GET /boom > ClosedChannelException: the connection was closed'],
+      Get: COMMON.Get,
+      GivenUp: COMMON.GivenUp,
+      Http2: ['POST /Echo hello > 200 OK hello{"route":"terse"}'],
+      Pipelined: ['GET /slow-ish > 200 OK ok', JSON_, echo('three')],
+      Post: COMMON.Post,
+      Secure: ['POST /Echo hello > 200 hello{"route":"terse"}'],
+      Upload: COMMON.Upload,
+    },
     secure: Object.fromEntries(['Url', 'OkHttp', 'Apache4', 'Apache5'].flatMap((name) => [[name, [HERE]], [`${name}Proxied`, [HERE]], ...(name === 'Apache5' ? [] : [[`${name}Untrusted`, [UNTRUSTED]]])])),
   };
   /** All cases of these clients, with their calls. */
@@ -264,6 +339,9 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     // How a server got to its handler depends on the moment: whether a request had to wait, and which thread took it.
     const onTheWay = /^\t+at (?!.*netbridge)(io\.netty|reactor\.netty\.http\.server\.HttpTrafficHandler|org\.apache\.(coyote|tomcat)|org\.eclipse\.jetty\.(io|util\.thread)|org\.jboss\.threads|org\.xnio|(java\.base\/)?java\.util\.concurrent)\..*\n/gm;
     for (const one of [plain, run]) one.stderr = one.stderr.replace(onTheWay, '').replace(/^(\t+\.\.\. )\d+ (?=more|common frames)/gm, '$1');
+    // Netty says so if the server drops a connection with a reset, or the AWS SDK its own. AsyncHttpClient does if it is closed while it looks for idle ones.
+    const byChance = /^io\.netty\.(channel\.DefaultChannelPipeline onUnhandledInboundException\nWARNING: .*\njava\.(net\.Socket|io\.IO)Exception: (Connection reset|An error occurred on the connection)|util\.HashedWheelTimer\$HashedWheelTimeout run\nWARNING: ).*\n(.+\n)*\n?/gm;
+    for (const one of [plain, run]) one.stderr = one.stderr.replace(byChance, '');
     // Spring names the connection in its log.
     for (const one of [plain, run]) one.stderr = one.stderr.replace(/^(SEVERE: |ERROR .*)\[[\da-f]{8}-\d+\]/gm, '$1[…]');
     // On Windows Java's own client doesn't always take the drop of a connection well, with netbridge or without.
@@ -400,6 +478,51 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     });
   }
 
+  const ON_NETTY = {
+    netty41: ['ahc', 'aws', 'netty'],
+    ...(version >= 11 && { netty42: ['ahc', 'aws', 'netty'] }),
+    ...(version >= 17 && { micronaut4: ['micronaut'] }),
+    ...(version >= 25 && { micronaut5: ['micronaut'] }),
+  };
+  for (const [app, clients] of Object.entries(ON_NETTY)) {
+    it(`is captured with others that are built on Netty: ${clients.join(', ')} in ${app}`, async () => {
+      const { calls, seen } = await compared(app, clients.map((client) => `${client}*`));
+      const names = Object.keys(seen);
+      const wanted = expected(...clients);
+      // This version tries once more, as the connection was not a new one.
+      if (app === 'micronaut5') wanted.micronautClosedByTheServer.push(wanted.micronautClosedByTheServer[1]);
+      assertCalls(wanted, calls, names);
+      assert.deepEqual(names.sort(), Object.keys(wanted).sort());
+      assertParents(calls);
+      const isHttp2 = new RegExp(`^(${app === 'netty42' ? 'ahcSecure|' : ''}awsHttp2|nettyHttp2|micronautSecure(?!Old))`);
+      const classes = { ahc: 'AsyncClients', aws: 'AwsClients', micronaut: 'MicronautClients' };
+      for (const call of calls.filter((one) => names.includes(caseOf(one)))) {
+        const name = caseOf(call);
+        if (call.status) assert.equal(call.http2 ?? false, isHttp2.test(name), call.url);
+        const type = classes[/^[a-z]+/.exec(name)[0]];
+        // It is only seen on its way out, in a thread of Netty.
+        if (call.source !== 'inbound' && type) assert.ok(call.stack.some((line) => line.name === `${type}.${name}`), `${call.url} is from ${JSON.stringify(call.stack)}`);
+      }
+      for (const client of clients.filter((one) => one !== 'netty')) assert.equal(calls.find((call) => caseOf(call) === `${client}Get`).reqHeaders['x-of'], 'the app');
+    });
+  }
+
+  it('is held up by a rule with a client that netbridge doesn\'t know, and gets no answer from one', async () => {
+    const mocks = writeRules('unknown.json', [
+      { id: 'late', url: '*nettyGet', delayMs: 700 },
+      { id: 'second', url: '*/json?case=nettyPipelined', delayMs: 300 },
+      { id: 'http2', url: '*nettyHttp2', delayMs: 300 },
+      { id: 'answer', url: '*nettyPost', response: { status: 418, headers: {}, body: '' } },
+    ]);
+    const args = ['Cases', 'nettyGet', 'nettyPost', 'nettyPipelined', 'nettyHttp2'];
+    const [plain, { calls, ...run }] = await Promise.all([alone(args, { app: 'netty41' }), under(args, { app: 'netty41', options: ['--mocks', mocks] })]);
+    assert.deepEqual(run, plain);
+    const wanted = expected('netty');
+    assertCalls(wanted, calls, Object.keys(wanted).filter((name) => args.includes(name)));
+    const own = calls.filter((call) => /^netty/.test(caseOf(call)) && call.source !== 'inbound');
+    assert.deepEqual(own.map((call) => call.mocked).filter(Boolean).sort(), ['http2', 'late', 'second']);
+  });
+
   // Those of Java 17 and later, and those that came before.
   const SERVERS = { javax: ['tomcat9', 'jetty9', 'httpServers'], ...Object.fromEntries(WEBFLUX.map((app) => [app, ['onNetty']])), ...Object.fromEntries(VERTX.map((app) => [app, ['onVertx']])), ...(version >= 17 && { jakarta: ['tomcat11', 'jetty12', 'undertow2'] }) };
   for (const [app, servers] of Object.entries(SERVERS)) {
@@ -528,6 +651,9 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
         ['grpc', 'grpcUnary', 'grpcStreams', 'grpcRefused', 'grpcCancelled'],
         ['webflux5', ...of('web'), 'webBig', 'webElsewhere', 'webHttp2', 'webReactor', 'webCancelled', 'onNettyClient', 'onNettyDelayed', 'onNettyRefused', 'onNettyFails', 'onNettyPool'],
         ...VERTX.map((app) => [app, ...of('vertx'), 'vertxWeb', 'vertxElsewhere', 'vertxPipelining', 'vertxHttp2', 'vertxHttp2AtOnce', 'vertxWebSocket', 'onVertxClient', 'onVertxDelayed', 'onVertxFails', 'onVertxBus']),
+        ['netty41', ...of('ahc', 'aws'), 'ahcFile', 'ahcCancelled', 'ahcClosedByTheServer', 'ahcWebSocket', 'awsAtTheSameTime', 'awsHttp2', 'awsCancelled', 'nettyPipelined', 'nettyHttp2', 'nettyGet'],
+        ...(version >= 11 ? [['netty42', ...of('ahc'), 'ahcSecure', 'ahcSecureAtOnce', 'ahcSecureProxied', 'awsHttp2', 'awsPost']] : []),
+        ...['micronaut4', 'micronaut5'].filter((app) => app in ON_NETTY).map((app) => [app, ...of('micronaut'), 'micronautAtTheSameTime', 'micronautCancelled', 'micronautClosedByTheServer', 'micronautInParts', 'micronautSecure', 'micronautTooSlowInAll']),
         ['javax', 'tomcat9Pool', 'tomcat9Async', 'tomcat9Fails', 'tomcat9Timer', 'tomcat9Chain', 'jetty9Dispatch', 'jetty9Fork', ...(version >= 11 ? ['jdkAsync', 'jdkWebSocket', 'jdkSecure', 'jdkBadRequests', ...of('jdk')] : [])],
       ];
       for (const { stdout, ended } of await Promise.all(runs.map(([app, ...cases]) => under(['Faults', names, '0', '1', ...cases], { app, options, cli, env: { NETBRIDGE_DEBUG: '' }, timeoutMs: 170_000 })))) {
@@ -537,7 +663,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     });
 
     it('starts and ends as ever', async () => {
-      const once = methods.filter((name) => /^(Agent\.(start|isTool)|End\.|End\$1|Terminal\.|Link\$\d|Link\.(connect|inBackground|dial|write|read|met|disconnect|close|<clinit>)|Rule\.listIn|(Lines|Call|Hooks|Its|Context|Servers|UrlConnections)\.<clinit>|(UrlConnections|Context)\.addTo|Weaver\.(add|transform|<init>))/.test(name));
+      const once = methods.filter((name) => /^(Agent\.(start|isTool)|End\.|End\$1|Terminal\.|Link\$\d|Link\.(connect|inBackground|dial|write|read|met|disconnect|close|<clinit>)|Rule\.listIn|(Lines|Call|Hook|Hooks|Its|Context|Servers|UrlConnections)\.<clinit>|(UrlConnections|Context)\.addTo|Weaver\.(add|transform|<init>))/.test(name));
       assert.ok(once.length >= 25, String(once));
       const wanted = await under(['Cases', 'urlGet'], { options, cli });
       await Promise.all([0, 1, 2, 3].map(async (nth) => {
@@ -573,6 +699,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     javax: ['url', 'ok', 'ok-async', 'hc4', 'hc5', ...(version >= 11 ? ['jdk', 'jdk-async'] : [])],
     ...Object.fromEntries(WEBFLUX.map((app) => [app, ['web', 'reactor']])),
     ...Object.fromEntries(VERTX.map((app) => [app, ['vertx', 'vertx-http2', 'vertx-web']])),
+    ...Object.fromEntries(Object.entries(ON_NETTY).map(([app, clients]) => [app, clients.filter((client) => client !== 'netty')])),
   };
   for (const [app, clients] of Object.entries(MOCKED)) it(`gets the answers that mock rules have, with ${clients.join(', ')} in ${app}`, async () => {
     const file = writeRules('mocks.json', [
@@ -598,6 +725,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const moved = {
         hc4: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
         hc5: seen(200, NONE, `${HOST}/gone?by=${name}`, '{"route":"json","ok":true}'),
+        aws: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
+        micronaut: seen(200, NONE, `${HOST}/gone?by=${name}`, '{"route":"json","ok":true}'),
         web: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
         vertx: seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
         'vertx-http2': seen(302, NONE, `${HOST}/gone?by=${name}`, ''),
@@ -605,7 +734,7 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       }[name] ?? seen(200, NONE, `${HOST}/json?after`, '{"route":"json","ok":true}');
       const refused = found.filter((line) => line.startsWith('refuse'));
       for (const line of refused) assert.match(line, /^refuse(-late late| in time) [\w$]*Exception: .*\(ECONNREFUSED\)/, name);
-      assert.match(found[5], /^too-late in time (SocketTimeoutException: |HttpTimeoutException: request timed out|(WebClientRequestException: .* < )?ReadTimeoutException: |NoStackTraceTimeoutException: The timeout period of 300ms )/, name);
+      assert.match(found[5], /^too-late in time (SocketTimeoutException: |HttpTimeoutException: request timed out|(WebClientRequestException: .* < )?ReadTimeoutException: |NoStackTraceTimeoutException: The timeout period of 300ms |IOException: Read timed out |TimeoutException: Read timeout to HOST after 300 ms)/, name);
       assert.deepEqual(found.filter((line) => !refused.includes(line) && !line.startsWith('too-late')), [
         `answer in time ${seen(418, 'yes', `${HOST}/answer?by=${name}`, '{"mocked":true}')}`,
         `nowhere in time ${seen(200, NONE, `https://nowhere.test${/^vertx(-http2)?$/.test(name) ? ':443' : ''}/items?by=${name}`, 'here')}`,

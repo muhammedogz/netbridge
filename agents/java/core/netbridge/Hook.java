@@ -7,6 +7,9 @@ import java.util.Arrays;
  * goes wrong in here stays in here, except for a Thrown.
  */
 abstract class Hook {
+    /** For one that returns nothing. It is there from the beginning, so that nothing can go wrong once something else is to run in its place. */
+    static final Result NOTHING = new Result(null);
+
     /** Before the method. It may change `args`. What it returns is for the other two. With a Result the method doesn't run. */
     Object before(Object self, Object[] args) throws Throwable {
         return null;

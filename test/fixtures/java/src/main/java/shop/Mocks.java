@@ -35,7 +35,7 @@ public final class Mocks {
         clients.put("ok-async", Mocks::okAsync);
         clients.put("hc4", Mocks::hc4);
         clients.put("hc5", Mocks::hc5);
-        for (String[] other : new String[][] {{"jdk", "Jdk", "jdk"}, {"jdk-async", "Jdk", "jdkAsync"}, {"web", "Web", "web"}, {"reactor", "Web", "reactor"}, {"vertx", "Vertx", "vertx"}, {"vertx-http2", "Vertx", "http2"}, {"vertx-web", "Vertx", "web"}}) {
+        for (String[] other : new String[][] {{"jdk", "Jdk", "jdk"}, {"jdk-async", "Jdk", "jdkAsync"}, {"ahc", "Async", "ahc"}, {"aws", "Aws", "aws"}, {"micronaut", "Micronaut", "micronaut"}, {"web", "Web", "web"}, {"reactor", "Web", "reactor"}, {"vertx", "Vertx", "vertx"}, {"vertx-http2", "Vertx", "http2"}, {"vertx-web", "Vertx", "web"}}) {
             try {
                 clients.put(other[0], (Client) Class.forName("shop." + other[1] + "Mocks").getMethod(other[2]).invoke(null));
             } catch (ClassNotFoundException | UnsupportedClassVersionError missing) {

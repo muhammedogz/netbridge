@@ -103,8 +103,7 @@ Check these before suspecting netbridge:
 - On .NET: `DOTNET_STARTUP_HOOKS` was replaced in a Makefile or a shell file. Write `DOTNET_STARTUP_HOOKS="hook.dll:$DOTNET_STARTUP_HOOKS"` there (`$$DOTNET_STARTUP_HOOKS` in a Makefile).
 - On .NET: the app was published as trimmed or with Native AOT, runs on .NET Framework, or turned off what netbridge listens to (`ActivityHeadersPropagator = null`, `System.Net.Http.EnableActivityPropagation` set to `false`).
 - On Java: `JAVA_TOOL_OPTIONS` was replaced in a Makefile or a shell file. Write `JAVA_TOOL_OPTIONS="-Xmx1g $JAVA_TOOL_OPTIONS"` there (`$$JAVA_TOOL_OPTIONS` in a Makefile).
-- On Java: it was made by a client built on Netty (`WebClient`, AsyncHttpClient, Vert.x, the async clients of AWS), by the Jetty client or by Apache's async client, or the program is a native image of GraalVM.
-- On Java: the server runs on Netty, as Quarkus, Micronaut, WebFlux and Ktor with Netty or CIO do, or the call was made with the CIO or Apache5 engine of Ktor.
+- On Java: it was made by the Jetty client, Apache's async client, the CRT client of the AWS SDK or Ktor with the CIO or Apache5 engine, or the program is a native image of GraalVM.
 - On .NET: it runs under `dotnet watch --no-hot-reload`. Leave the option out, or use `dotnet run`.
 - On PHP: a web server that netbridge didn't start runs the app (Herd, Valet, Apache, a php-fpm service, Sail). Use `php artisan serve`, `symfony serve` or `php -S`. Calls of `SoapClient`, `fsockopen()`, ReactPHP, Amp and gRPC don't show up.
 - On Go: the binary was built before, a script calls `go` by its full path, `go tool air` runs the app (install air as a program), or fasthttp's client made the call. Windows isn't supported.

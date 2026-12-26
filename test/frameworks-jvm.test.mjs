@@ -59,11 +59,12 @@ const APPS = {
       file: 'src/main/java/shop/Checkout.java',
     },
     // The servers of these two are built on Netty, and so are their own clients. That of Quarkus is the one of Vert.x.
+    // The Maven plugin of Micronaut 5 needs Java 25.
     ...[
       { name: 'Quarkus', folder: 'quarkus', command: ['mvn', '-B', 'quarkus:dev'], env: { QUARKUS_ANALYTICS_DISABLED: 'true' } },
-      { name: 'Micronaut', folder: 'micronaut', command: ['mvn', '-B', 'mn:run'], unseen: 'the client of Micronaut' },
+      { name: 'Micronaut', folder: 'micronaut', command: ['mvn', '-B', 'mn:run'] },
     ].flatMap((app) => [
-      { ...app, name: `${app.name} with its own client`, url: '/checkout', file: 'src/main/java/shop/Checkout.java', ...(app.unseen && { sees: 'nothing' }) },
+      { ...app, name: `${app.name} with its own client`, url: '/checkout', file: 'src/main/java/shop/Checkout.java' },
       { ...app, name: `${app.name} with the client of the JDK`, url: '/plain', file: 'src/main/java/shop/Plain.java' },
     ]),
   ],

@@ -19,16 +19,8 @@ final class Unseen extends Hook {
 
     /** What each of them goes through for a call. What is not in one of the versions is no trouble. */
     static void addTo(Weaver weaver) {
-        String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client", micronaut = "the client of Micronaut";
-        // From 1.0 on ReactorNetty has them, and this class is gone.
-        add(weaver, "Reactor Netty 0.9 (WebClient)", "reactor/netty/http/client/HttpClientConfiguration", "getAndClean");
-        // From 4.0 on Vertx has them. The method was there before, with other parameters.
-        weaver.add("io/vertx/core/http/impl/HttpClientImpl", "createRequest", "(Lio/vertx/core/http/HttpMethod;", new Unseen("the client of Vert.x 3"));
-        // Up to 4.4 it has the first two, then the last one, which 5 has in the second class.
-        add(weaver, micronaut, "io/micronaut/http/client/netty/DefaultHttpClient", "sendRequestThroughChannel", "streamRequestThroughChannel", "sendRawRequest");
-        add(weaver, micronaut, "io/micronaut/http/client/netty/NettyHttpClient", "sendRawRequest");
+        String apache = "Apache's async client", aws = "the AWS SDK's async client", jetty = "Jetty's client";
         add(weaver, "the CIO engine of Ktor", "io/ktor/client/engine/cio/CIOEngine", "execute");
-        add(weaver, "AsyncHttpClient", "org/asynchttpclient/DefaultAsyncHttpClient", "execute");
         add(weaver, "Armeria", "com/linecorp/armeria/client/HttpClientDelegate", "execute");
         add(weaver, jetty, "org/eclipse/jetty/client/HttpDestination", "send");
         add(weaver, jetty, "org/eclipse/jetty/client/transport/HttpDestination", "send");
@@ -36,7 +28,6 @@ final class Unseen extends Hook {
         add(weaver, apache, "org/apache/http/impl/nio/client/MinimalHttpAsyncClient", "execute");
         add(weaver, apache, "org/apache/hc/client5/http/impl/async/InternalAbstractHttpAsyncClient", "doExecute");
         add(weaver, apache, "org/apache/hc/client5/http/impl/async/AbstractMinimalHttpAsyncClientBase", "doExecute");
-        add(weaver, aws, "software/amazon/awssdk/http/nio/netty/NettyNioAsyncHttpClient", "execute");
         add(weaver, aws, "software/amazon/awssdk/http/crt/AwsCrtAsyncHttpClient", "execute");
         add(weaver, "the AWS SDK's CRT client", "software/amazon/awssdk/http/crt/AwsCrtHttpClient", "prepareRequest");
     }

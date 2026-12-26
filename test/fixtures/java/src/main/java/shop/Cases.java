@@ -27,7 +27,7 @@ public final class Cases {
     static final String NOBODY = "http://127.0.0.1:9/";
 
     /** The first ones are only there from Java 11 on. */
-    private static final String[] CLASSES = {"Apache4", "Apache5", "JdkClient", "JdkSecure", "OkHttp", "Secure", "Shops", "Unseen", "UrlConnections", "VertxClients", "WebClients"};
+    private static final String[] CLASSES = {"Apache4", "Apache5", "AsyncClients", "AwsClients", "JdkClient", "JdkSecure", "MicronautClients", "NettyClients", "OkHttp", "Secure", "Shops", "Unseen", "UrlConnections", "VertxClients", "WebClients"};
     /** Servers of the app, each a `Site`. */
     private static final String[] SITES = {"HttpServers", "Jetty12", "Jetty9", "OnNetty", "OnVertx", "Tomcat11", "Tomcat9", "Undertow2"};
 
@@ -112,8 +112,8 @@ public final class Cases {
 
     /** What the app sees in a case, or the error it gets. */
     static String seenIn(Case one) {
-        // Another port each time.
-        return text(resultOf(one)).replaceAll("(127\\.0\\.0\\.1|localhost)(/127\\.0\\.0\\.1)?:\\d{4,}", "HOST");
+        // Another port each time, and what the AWS SDK says about a connection, which may have forgotten its addresses by then.
+        return text(resultOf(one)).replaceAll("(127\\.0\\.0\\.1|localhost)(/127\\.0\\.0\\.1)?:\\d{4,}", "HOST").replaceAll("id: 0x\\w+[^\\]]*|PT[\\d.]+S", "SOME");
     }
 
     static Object resultOf(Case one) {

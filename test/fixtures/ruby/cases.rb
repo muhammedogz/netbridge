@@ -123,6 +123,11 @@ a_case def out_of_time(url)
   Timeout.timeout(0.3) { Net::HTTP.post(url['/slow?times=100'], '') }
 end
 
+# Time is up while the app has a piece of the body. Up to Ruby 3.2 that is thrown, and no error on the way out.
+a_case def out_of_time_with_a_piece(url)
+  Timeout.timeout(0.3) { session { |http| http.request_get(url['/slow?times=100']) { |response| response.read_body { sleep 2 } } } }
+end
+
 a_case def no_such_file(_)
   %i[require load require_relative].map { |way| error_of { __send__(way, 'not/there') } }
 end
@@ -302,6 +307,7 @@ a_case 'httpx', def httpx_fails(url)
     seen[HTTPX.plugin(:retries).get(url['/boom'], max_retries: 1)],
     seen[HTTPX.with(timeout: { read_timeout: 0.05 }).post(url['/slow?times=100'])],
     error_of { Timeout.timeout(0.3) { HTTPX.post(url['/slow?times=100']) } },
+    error_of { Timeout.timeout(0.3) { HTTPX.plugin(:stream).get(url['/slow?times=100'], stream: true).each { sleep 2 } } },
     error_of { HTTPX.get(url['/nowhere']).raise_for_status }[0],
     error_of { HTTPX.plugin(:stream).get(url['/big?kb=2000'], stream: true).each { raise 'a bug of the app' } },
   ]

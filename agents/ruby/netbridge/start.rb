@@ -37,6 +37,7 @@ HOOKS = {
   '/lib/em-http.rb' => :OnUnseen,
   '/lib/net-http2.rb' => :OnUnseen,
   '/lib/patron.rb' => :OnUnseen,
+  '/timeout.rb' => :OnTimeout,
 }.freeze
 ENDS = HOOKS.keys.freeze
 
@@ -54,12 +55,16 @@ FILES = {
   OnEthon: %w[json link stack context calls mocks wire attempt exchange watch transfer on_ethon],
   OnCurb: %w[json link stack context calls mocks wire attempt exchange watch transfer on_curb],
   OnUnseen: %w[json link on_unseen],
+  OnTimeout: %w[on_timeout],
 }.freeze
 
 # Kept from the start, as Timecop and the like put something of their own in its place.
 ::Process.singleton_class.__send__(:alias_method, :_netbridge_clock_gettime, :clock_gettime)
 
 NEVER = { Object => :never }.freeze
+
+# Where a thread has the timeout that Ruby throws in it right now, see OnTimeout.
+THROWN = :netbridge_thrown
 
 # The folder that the process started in. The app may go to another one later.
 START = begin

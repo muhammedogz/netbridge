@@ -324,12 +324,12 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     },
     secure: Object.fromEntries(['Url', 'OkHttp', 'Apache4', 'Apache5'].flatMap((name) => [[name, [HERE]], [`${name}Proxied`, [HERE]], ...(name === 'Apache5' ? [] : [[`${name}Untrusted`, [UNTRUSTED]]])])),
   };
-  /** All cases of these clients, with their calls. */
+  /** All cases of these clients, with their calls. The lists are new ones each time: a test may add to its own, and others run at the same time. */
   const expected = (...clients) =>
     Object.fromEntries(clients.flatMap((client) =>
       Object.entries({ ...(client === 'secure' ? {} : COMMON), ...CLIENTS[client] })
         .filter(([, calls]) => calls)
-        .map(([name, calls]) => [client + name, client === 'jdk' ? calls.map((call) => (call instanceof RegExp ? call : call.replace(/(> \d+) (OK|Found|Not Found)\b/, '$1'))) : calls]),
+        .map(([name, calls]) => [client + name, client === 'jdk' ? calls.map((call) => (call instanceof RegExp ? call : call.replace(/(> \d+) (OK|Found|Not Found)\b/, '$1'))) : [...calls]]),
     ));
 
   /** Run these cases with and without netbridge, and compare. Resolves with the calls. */

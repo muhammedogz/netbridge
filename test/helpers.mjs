@@ -58,8 +58,10 @@ export async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 100, label 
  *   /terse  JSON without a status text
  *   /reset  JSON, and then it drops the connection that it seemed to keep
  *   /private  asks for a password, and takes any
+ *
+ * `keepAliveMs`: how long it keeps a connection without a request. Node closes one after five seconds.
  */
-export async function startOrigin() {
+export async function startOrigin({ keepAliveMs } = {}) {
   const server = http.createServer((req, res) => {
     const route = (req.url || '').split('?')[0];
     if (route === '/json') {
@@ -130,13 +132,18 @@ export async function startOrigin() {
     socket.prependListener('timeout', () => idle.push({ answered: socket.answered, read: socket.bytesRead, written: socket.bytesWritten, system: bothEnds(socket.remotePort) }));
   });
   server.on('request', ({ url, socket }, res) => res.on('finish', () => socket.answered.push(url)));
+  if (keepAliveMs) server.keepAliveTimeout = keepAliveMs;
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return {
     port: server.address().port,
     url: `http://127.0.0.1:${server.address().port}`,
     /** The connections that it closed because nothing came anymore, with what it had answered on them. */
     idle,
-    close: () => new Promise((r) => server.close(r)),
+    // Node 18 doesn't close those by itself that wait for a request.
+    close: () => new Promise((r) => {
+      server.close(r);
+      server.closeIdleConnections();
+    }),
   };
 }
 

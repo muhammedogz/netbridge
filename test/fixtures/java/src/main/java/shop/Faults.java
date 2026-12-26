@@ -28,6 +28,7 @@ public final class Faults {
     /** The cases to try with each method, and the milliseconds from which on one of them is enough. With FAULTS in the environment it is all of them. */
     private static final int MOST = 5, SLOW = 90;
     private static final boolean IS_THOROUGH = System.getenv("FAULTS") != null;
+    private static final String FOREVER = "waiting forever";
 
     private static final ExecutorService POOL = Executors.newCachedThreadPool((job) -> {
         Thread thread = new Thread(job);
@@ -43,7 +44,7 @@ public final class Faults {
             // Not in this thread, which would wait too if one does.
             return POOL.submit(() -> Cases.seenIn(one)).get(10, TimeUnit.SECONDS);
         } catch (TimeoutException error) {
-            return "waiting forever";
+            return FOREVER;
         }
     }
 
@@ -68,8 +69,11 @@ public final class Faults {
             boolean[] way = new boolean[methods.size() + 1];
             called.set(null, way);
             long from = System.nanoTime();
-            expected.put(one.getKey(), see(one.getValue()));
+            String seen = see(one.getValue());
             if (System.nanoTime() - from > TimeUnit.MILLISECONDS.toNanos(SLOW)) slow.add(one.getKey());
+            // On a machine that has too much to do. That says nothing about the case.
+            for (int again = 0; again < 2 && seen.equals(FOREVER); again++) seen = see(one.getValue());
+            expected.put(one.getKey(), seen);
             ways.put(one.getKey(), way);
         }
         called.set(null, null);

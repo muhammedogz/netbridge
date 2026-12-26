@@ -215,14 +215,23 @@ final class Netty {
     /** Have all that is written there wait, as the rule wants it. The client goes on as if the server were slow. */
     static void hold(Object channel, Exchange exchange) throws Exception {
         Line line = lineOf(channel);
+        Release release = new Release(line);
+        Object loop = Its.call(channel, "eventLoop");
         exchange.isLate = false;
-        ((ScheduledExecutorService) Its.call(channel, "eventLoop")).schedule(new Release(line), exchange.rule.delay, TimeUnit.MILLISECONDS);
-        line.held = new ConcurrentLinkedQueue<Later>();
+        // Before the release can run: a client may call this from a thread of its own, and the time may be short.
+        line.held = release.held;
+        try {
+            ((ScheduledExecutorService) loop).schedule(release, exchange.rule.delay, TimeUnit.MILLISECONDS);
+        } catch (Throwable error) {
+            line.held = null;
+            throw error;
+        }
     }
 
     /** Has what was held back go out. */
     private static final class Release implements Runnable {
         private final Line line;
+        final Queue<Later> held = new ConcurrentLinkedQueue<Later>();
 
         Release(Line line) {
             this.line = line;
@@ -230,8 +239,7 @@ final class Netty {
 
         @Override
         public void run() {
-            Queue<Later> held = line.held;
-            line.held = null;
+            if (line.held == held) line.held = null;
             for (Later one : held) one.run();
         }
     }

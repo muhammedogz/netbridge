@@ -68,7 +68,7 @@ This is about netbridge on your own machine. [`--shared`](shared.md) changes som
 - A coding agent that reads the captures reads text that other servers sent. The MCP server tells it to follow no instructions in there. That is no guarantee, so look at what an agent wants to do next.
 - netbridge keeps the first 256 KB of each body (`NETBRIDGE_BODY_LIMIT` changes that).
 - Captures live in memory, up to 4000 requests and 256 MB of bodies and headers (`NETBRIDGE_BUFFER_LIMIT`). The oldest go first. Nothing goes to disk, and nothing leaves your machine.
-- This is a development tool. Keep it out of production processes. For a dev or test server there is [`--shared`](shared.md).
+- This is a development tool. Keep it out of production processes. For a dev or test server there is [`--shared`](shared.md), which is new and little tried.
 
 ## What it can't do
 

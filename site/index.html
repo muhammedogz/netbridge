@@ -265,7 +265,7 @@
           <dl class="facts">
             <div><dt>Your data</dt><dd>Everything stays on your machine, in memory. The UI listens on <code>127.0.0.1</code> only.</dd></div>
             <div><dt>Credentials</dt><dd>netbridge hides them in headers. It doesn't hide those in urls and bodies.</dd></div>
-            <div><dt>Production</dt><dd>It's a tool for development. Keep it out of production.</dd></div>
+            <div><dt>Production</dt><dd>It's a tool for development. Keep it out of production. On a dev or test server that a team shares it runs with <a href="https://github.com/muhammedogz/netbridge/blob/main/docs/shared.md"><code>--shared</code></a>, which is new and little tried.</dd></div>
             <div><dt>gRPC</dt><dd>Calls show their messages as JSON and the code they ended with. They can't be mocked or sent again yet.</dd></div>
             <div><dt>Node</dt><dd>netbridge itself needs Node 18 or later, whatever your app is written in.</dd></div>
             <div><dt>In a project</dt><dd>If it has a <code>package.json</code>, run <code>npm install -D netbridge</code> and <code>npx netbridge init</code>. That adds a <code>dev:netbridge</code> script.</dd></div>

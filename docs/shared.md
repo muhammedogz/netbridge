@@ -2,6 +2,8 @@
 
 netbridge is made for your own machine. With `--shared` you can also run it on a server that your team shares, such as a dev or test environment. Keep it out of production: [here is why](#not-for-production).
 
+This way of running netbridge is new and little tried. It has its tests, but no team has used it on a server for long. If something is missing on yours, [open an issue](https://github.com/muhammedogz/netbridge/issues).
+
 ```bash
 NETBRIDGE_PASSWORD='a long password' npx netbridge --shared node server.js
 ```
@@ -73,6 +75,7 @@ With `curl` it is `curl -u "me:$NETBRIDGE_PASSWORD" http://localhost:4499/api/re
 - The list has the last 4000 requests and lives in memory. A restart empties it.
 - Everyone has the same password, and netbridge doesn't log who looked. Nothing slows down somebody who guesses, so make it long.
 - [Go](go.md) and [Rust](rust.md) programs have to be built under netbridge. One that was built before shows no calls.
+- What netbridge costs your app was measured on a laptop, and not on a server. On the laptop a route that makes two calls answered about 1 ms later. [What it costs your app](development.md#what-it-costs-your-app) has more.
 
 ## Not for production
 

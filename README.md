@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-light.svg" alt="netbridge" height="56">
+    <img src="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-light.svg" alt="netbridge" height="48">
   </picture>
 </h1>
 

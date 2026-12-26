@@ -48,10 +48,12 @@ async function serve(version, { env, from = 'apps/web', args = ['node_modules/ne
     stop: () => nb.stop(),
     /** Visit a path. Resolves with the answer, the entry and the `count` calls made for it. */
     async visit(url, count = 0) {
-      const known = new Set((await nb.requests()).map((e) => e.id));
+      // What an earlier visit sent can still be on its way, so the calls of this one are told by when their request
+      // came in, and not by what the list had before.
+      const from = Date.now();
       const res = await fetch(`http://127.0.0.1:${port}${url}`, { signal: AbortSignal.timeout(15_000) });
       const text = await res.text();
-      const isOfPage = (list, e) => list.some((p) => p.id === e.parentId && !known.has(p.id));
+      const isOfPage = (list, e) => list.some((p) => p.id === e.parentId && startedAt(p) >= from);
       const list = await nb.waitForRequests((l) => {
         const calls = l.filter((e) => isOfPage(l, e));
         return calls.length >= count && calls.every(settled);
@@ -62,6 +64,8 @@ async function serve(version, { env, from = 'apps/web', args = ['node_modules/ne
   };
 }
 
+/** When a request started: `ts` is the time of the latest event of an entry. */
+const startedAt = (e) => (settled(e) && e.durationMs != null ? e.ts - e.durationMs : e.ts);
 const nameOf = (e) => new URL(e.url).searchParams.get('call');
 /** Each call by its name, with where the answer is from. */
 const origins = (calls) => calls.map((e) => [nameOf(e), e.source, e.cache, e.cacheReason].filter(Boolean).join(' ')).sort();

@@ -24,6 +24,13 @@ export async function startOddOrigin() {
         res.end(JSON.stringify([type, length, Buffer.concat(chunks).toString()]));
       });
     },
+    '/heard'(req, res) {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c)).on('end', () => {
+        const { host, connection, ...headers } = req.headers;
+        res.end(JSON.stringify([req.method, req.url, headers, Buffer.concat(chunks).toString()]));
+      });
+    },
     '/seen'(req, res) {
       const { searchParams } = new URL(req.url, 'http://x');
       const what = searchParams.get('what');
@@ -68,6 +75,10 @@ export async function startOddOrigin() {
     '/json': (_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"from":"origin"}'),
     '/cookies': (_req, res) => res.writeHead(201, 'Made', ['set-cookie', 'a=1', 'set-cookie', 'b=2', 'x-o', '1']).end('two cookies'),
     '/gzip': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' }).end(zlib.gzipSync('unpacked')),
+    '/packed-twice'(_req, res) {
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip, br' }).end(zlib.brotliCompressSync(zlib.gzipSync('unpacked twice')));
+    },
+    '/not-packed': (_req, res) => res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' }).end('no gzip at all'),
     '/page': (_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>title</h1><p>text</p>'),
     '/parts'(_req, res) {
       res.writeHead(200, { 'content-type': 'text/plain' }).write('one part, ');

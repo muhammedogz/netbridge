@@ -5,17 +5,9 @@
  * hiding secrets, decompressing, taking times, and finding out which calls
  * belong to a request.
  */
-import {
-  BodyCollector,
-  ChunkTimeline,
-  MessageCollector,
-  asRequestBody,
-  asResponseBody,
-  asTrailers,
-  sanitizeHeaders,
-  withoutCredentials,
-} from '../capture/shared';
-import type { CapturedBody } from '../capture/shared';
+import { asRequestBody, asResponseBody, readBody } from '../bodies';
+import type { CapturedBody } from '../bodies';
+import { BodyCollector, ChunkTimeline, MessageCollector, asTrailers, sanitizeHeaders, withoutCredentials } from '../capture/shared';
 import { unknownAsJson } from '../grpc';
 import type { GrpcOutcome } from '../grpc';
 import { AFTER_RESPONSE_GRACE_MS } from '../limits';
@@ -158,7 +150,7 @@ class Bytes implements Body {
   }
 
   read(encoding: string, contentType: string): CapturedBody {
-    return this.body.read(encoding, contentType);
+    return readBody(this.body.raw(encoding, contentType));
   }
 }
 
@@ -188,7 +180,7 @@ class Messages implements Body {
   }
 
   read(): CapturedBody {
-    return this.body.read();
+    return readBody(this.body.raw());
   }
 }
 

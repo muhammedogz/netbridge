@@ -10,13 +10,12 @@
 import type * as http2Type from 'http2';
 import { isGrpc } from '../grpc';
 import { tokensInHeaders } from '../protocol';
+import { whenLoaded } from './builtins';
 import { Call } from './call';
 import { soon } from './clock';
 import { isToldOf } from './grpc';
 import {
   BodyCollector,
-  asRequestBody,
-  asResponseBody,
   asTrailers,
   chunkSize,
   errorText,
@@ -44,9 +43,9 @@ export function withoutPseudo(headers: Headers): Headers {
   return out;
 }
 
-/** A body as event fields. In gRPC each message is compressed on its own. */
-const readBody = (body: BodyCollector, headers: Headers) =>
-  body.read(String(headers['grpc-encoding'] ?? headers['content-encoding'] ?? ''), String(headers['content-type'] ?? ''));
+/** A body as it came. In gRPC each message is compressed on its own. */
+const rawBody = (body: BodyCollector, headers: Headers) =>
+  body.raw(String(headers['grpc-encoding'] ?? headers['content-encoding'] ?? ''), String(headers['content-type'] ?? ''));
 
 /** Whether the connection is gone, rather than a stream on it closed. */
 function isGone(session: http2Type.Http2Session | undefined): boolean {
@@ -69,9 +68,9 @@ function instrument(stream: Stream, asked: Headers): void {
     request: () => ({
       reqHeaders: sanitizeHeaders(headers),
       reqTokens: tokensInHeaders(headers),
-      ...asRequestBody(readBody(sent, headers)),
+      reqRaw: rawBody(sent, headers),
     }),
-    response: () => asResponseBody(readBody(received, answer)),
+    response: () => ({ resRaw: rawBody(received, answer) }),
   });
 
   const original = {
@@ -178,21 +177,17 @@ function patchRequest(proto: Session): void {
 }
 
 export function patchHttp2(): void {
-  let http2: typeof http2Type;
-  try {
-    http2 = require('http2');
-  } catch {
-    return; // a Node that was built without crypto
-  }
-  const original = http2.connect as (...args: any[]) => Session;
-  // The class of a session is not among the exports: the first one tells.
-  http2.connect = function (this: unknown, ...args: any[]) {
-    const session = original.apply(this, args);
-    try {
-      patchRequest(Object.getPrototypeOf(session));
-    } catch {
-      /* never break the host app */
-    }
-    return session;
-  } as typeof http2.connect;
+  whenLoaded<typeof http2Type>('http2', (http2) => {
+    const original = http2.connect as (...args: any[]) => Session;
+    // The class of a session is not among the exports: the first one tells.
+    http2.connect = function (this: unknown, ...args: any[]) {
+      const session = original.apply(this, args);
+      try {
+        patchRequest(Object.getPrototypeOf(session));
+      } catch {
+        /* never break the host app */
+      }
+      return session;
+    } as typeof http2.connect;
+  });
 }

@@ -15,6 +15,7 @@ import type * as netType from 'net';
 import { tokensInHeaders } from '../protocol';
 import type { NetbridgeEvent } from '../protocol';
 import { setting } from '../settings';
+import { whenLoaded } from './builtins';
 import { lookAtFetch } from './cached';
 import { now } from './clock';
 import { type InboundContext, runInbound } from './context';
@@ -330,9 +331,9 @@ function patchEmit(proto: netType.Server): void {
 export function patchInbound(): void {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { Server } = require('net') as typeof netType;
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const http = require('http') as typeof httpType;
   // Servers of every kind (http, https, http2) are a net.Server. On Bun one of http is not.
   patchEmit(Server.prototype);
-  if (!(http.Server.prototype instanceof Server)) patchEmit(http.Server.prototype);
+  whenLoaded<typeof httpType>('http', (http) => {
+    if (!(http.Server.prototype instanceof Server)) patchEmit(http.Server.prototype);
+  });
 }

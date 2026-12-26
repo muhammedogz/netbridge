@@ -15,7 +15,6 @@
  * global fetch is the plain property that it always was: MSW, nock and test
  * runners define it anew, which works out differently for one with a getter.
  */
-import { performance } from 'perf_hooks';
 import type { NetbridgeEvent } from '../protocol';
 import { callSite } from './callsite';
 import { now } from './clock';
@@ -50,7 +49,12 @@ type NextFetch = Fetch & {
 // ---------------------------------------------------------------------------
 
 /** The clock that Next.js 13 and 14 go by in their notes, in whole milliseconds, and the exact one of later versions. */
-const clocks = () => [now(), performance.timeOrigin + performance.now()];
+const clocks = () => {
+  // Asked for here: only apps on Next.js need it, and it takes a while to load.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { performance } = require('perf_hooks') as typeof import('perf_hooks');
+  return [now(), performance.timeOrigin + performance.now()];
+};
 
 type Times = ReturnType<typeof clocks>;
 
@@ -175,7 +179,7 @@ async function recordCached(
     const call = describe(next, { url, method, headers } as Request, { ...args[1], signal: undefined });
     if (!call) return answer;
     const facts = { source: 'cache' as const, parentId: currentParent(), stack: stack(), ...origin };
-    return await record(call, answer, start, facts, []);
+    return await record(call, answer, start, facts);
   } catch {
     return answer;
   }

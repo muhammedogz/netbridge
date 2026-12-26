@@ -2,6 +2,9 @@
  * Request correlation. AsyncLocalStorage follows an inbound request's handler
  * through awaits, timers and promise chains, so an outbound call made while
  * handling it can name it as its parent, with no help from the app.
+ *
+ * There is one storage for all that is followed this way. Before Node 24 each
+ * one more makes every promise of the app slower, and not only those in here.
  */
 import { AsyncLocalStorage } from 'async_hooks';
 import { AFTER_RESPONSE_GRACE_MS } from '../limits';
@@ -18,20 +21,30 @@ export interface InboundContext {
   request?: Request;
 }
 
-const inbound = new AsyncLocalStorage<InboundContext>();
+/** What the code that runs here is a part of. */
+interface Within {
+  inbound?: InboundContext;
+  fetch?: FetchCall;
+  above?: CallAbove;
+}
+
+const storage = new AsyncLocalStorage<Within>();
+
+/** Run `fn` as a part of that too, besides what it is a part of already. */
+const runWithin = <T>(more: Within, fn: () => T): T => storage.run({ ...storage.getStore(), ...more }, fn);
 
 export function runInbound<T>(ctx: InboundContext, fn: () => T): T {
-  return inbound.run(ctx, fn);
+  return runWithin({ inbound: ctx }, fn);
 }
 
 /** The Request being handled here, if there is one. */
 export function currentRequest(): Request | undefined {
-  return inbound.getStore()?.request;
+  return storage.getStore()?.inbound?.request;
 }
 
 /** Id of the inbound request being handled here, if any. */
 export function currentParent(): string | undefined {
-  const ctx = inbound.getStore();
+  const ctx = storage.getStore()?.inbound;
   if (!ctx) return undefined;
   if (ctx.idleSince !== undefined) {
     const at = now();
@@ -55,21 +68,29 @@ export interface FetchCall {
   hops: Hop[];
   /** Takes the body as it is sent, when nothing else is to see it. */
   sent?: { add(chunk: unknown): void; end(): void };
+  received?: Receiver;
 }
 
-const inFetch = new AsyncLocalStorage<FetchCall>();
+/** Takes the body that comes for the first request of a call, as undici hands it over to fetch. */
+export interface Receiver {
+  /** Set when there is a way to. */
+  connected: boolean;
+  add(chunk: unknown): void;
+  end(): void;
+  fail(err: unknown): void;
+}
 
 export function runInFetch<T>(call: FetchCall, fn: () => T): T {
-  return inFetch.run(call, fn);
+  return runWithin({ fetch: call }, fn);
 }
 
 /** For code of the app's that runs while fetch works, such as a generator that makes the body. */
 export function outsideFetch<T>(fn: () => T): T {
-  return inFetch.exit(fn);
+  return runWithin({ fetch: undefined }, fn);
 }
 
 export function currentFetch(): FetchCall | undefined {
-  return inFetch.getStore();
+  return storage.getStore()?.fetch;
 }
 
 /**
@@ -90,20 +111,18 @@ export interface CallAbove {
   during?: CallAbove;
 }
 
-const above = new AsyncLocalStorage<CallAbove>();
-
 export function newCallAbove(url: string, stack: CallAbove['stack']): CallAbove {
-  return { url, stack, during: above.getStore() };
+  return { url, stack, during: storage.getStore()?.above };
 }
 
 export function runAbove<T>(call: CallAbove, fn: () => T): T {
-  return above.run(call, fn);
+  return runWithin({ above: call }, fn);
 }
 
 /** The calls above that `url` is asked for by, the closest first: more than one when Next.js is wrapped twice. */
 export function callsAbove(url: string): CallAbove[] {
   const calls: CallAbove[] = [];
-  for (let call = above.getStore(); call; call = call.during) if (call.url === url) calls.push(call);
+  for (let call = storage.getStore()?.above; call; call = call.during) if (call.url === url) calls.push(call);
   return calls;
 }
 

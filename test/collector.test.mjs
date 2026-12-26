@@ -11,6 +11,7 @@ import http from 'http';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { ROOT, sleep, startOrigin, waitFor } from './helpers.mjs';
 import { startHttp2Origin } from './http2-origin.mjs';
 
@@ -169,20 +170,54 @@ describe('collector', () => {
     await origin?.close();
   });
 
-  it('reads one event per line, however the bytes come in', async () => {
-    const text = line('ş', 'start') + 'not json\n' + '{"kind":"other"}\n' + line('ş', 'end', { resBody: '日本語 😀' }).trimEnd();
+  /** The same in pieces of that many bytes. */
+  const ingestIn = async (size, bytes) => {
     const req = openIngest(collector.port, false);
     const answered = new Promise((resolve) => req.on('response', (res) => resolve(res.statusCode)));
-    const bytes = Buffer.from(text);
-    for (let i = 0; i < bytes.length; i += 7) {
-      req.write(bytes.subarray(i, i + 7));
-      if (i % 70 === 0) await sleep(1);
+    for (let i = 0; i < bytes.length; i += size) {
+      req.write(bytes.subarray(i, i + size));
+      if (i % (size * 10) === 0) await sleep(1);
     }
     req.end();
     assert.equal(await answered, 204);
+  };
+
+  it('reads one event per line, however the bytes come in', async () => {
+    const text = line('ş', 'start') + 'not json\n' + '{"kind":"other"}\n' + line('ş', 'end', { resBody: '日本語 😀' }).trimEnd();
+    await ingestIn(7, Buffer.from(text));
     const entry = await get(`/api/requests/${encodeURIComponent('ş')}`);
     assert.equal(entry.state, 'done');
     assert.equal(entry.resBody, '日本語 😀');
+  });
+
+  it('takes bodies as they were sent from behind their event, however the bytes come in', async () => {
+    const sent = Buffer.from('{"q":"ş"}\n{"id":"no event","phase":"end"}\n');
+    const packed = zlib.gzipSync('日本語 😀');
+    const note = (bytes, over) => ({ bytes: bytes.length, size: bytes.length, ...over });
+    const event = (id) => line(id, 'end', { reqRaw: note(sent), resRaw: note(packed, { encoding: 'gzip', contentType: 'text/plain' }) });
+    for (const size of [1, 5, 64, 100_000]) {
+      const id = `in-pieces-of-${size}`;
+      await ingestIn(size, Buffer.concat([Buffer.from(event(id)), sent, packed, Buffer.from(line(`${id}-next`, 'end', { resBody: 'in the line' }))]));
+      const { reqBody, resBody, reqRaw, resRaw } = await get(`/api/requests/${id}`);
+      assert.deepEqual([reqBody, resBody, reqRaw, resRaw], [String(sent), '日本語 😀', undefined, undefined], id);
+      assert.equal((await get(`/api/requests/${id}-next`)).resBody, 'in the line');
+    }
+    assert.equal((await get('/api/requests')).filter((e) => e.id === 'no event').length, 0);
+  });
+
+  it('has a part of a body until the whole one comes, and the size of one that was left out', async () => {
+    const [part, whole] = ['the first', 'the first and the last'];
+    const about = async (id) => {
+      const { state, reqBody, reqBodyTruncated, resBody, resBodyTruncated, resBodySize } = await get(`/api/requests/${id}`);
+      return { state, reqBody, reqBodyTruncated, resBody, resBodyTruncated, resBodySize };
+    };
+    await ingest(line('in-parts', 'end', { reqRaw: { bytes: part.length, size: part.length, isPart: true } }), part);
+    const none = { resBody: undefined, resBodyTruncated: undefined, resBodySize: undefined };
+    assert.deepEqual(await about('in-parts'), { state: 'done', reqBody: part, reqBodyTruncated: true, ...none });
+    await ingest(line('in-parts', 'start', { reqBodyTruncated: false, reqRaw: { bytes: whole.length, size: whole.length } }), whole);
+    assert.deepEqual(await about('in-parts'), { state: 'done', reqBody: whole, reqBodyTruncated: false, ...none });
+    await ingest(line('left-out', 'end', { resRaw: { bytes: 0, size: 5000, isLeftOut: true } }));
+    assert.deepEqual(await about('left-out'), { ...none, state: 'done', reqBody: undefined, reqBodyTruncated: undefined, resBodyTruncated: true, resBodySize: 5000 });
   });
 
   it('settles what a process leaves open when it is gone', async () => {

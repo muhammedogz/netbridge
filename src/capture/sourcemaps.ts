@@ -82,6 +82,8 @@ function remembered<Key>(maps: Maps<Key>, key: Key, read: () => SourceMap | unde
   return known.map;
 }
 
+const timeOf = (script: string) => fs.statSync(script).mtimeMs;
+
 /** By the module that Node makes of a script: another one when it is loaded again. */
 const ofScripts = new WeakMap<object, { map?: SourceMap }>();
 /** There is none for what was imported, only a new name each time: `build.js?t=1`, `build.js?t=2`, … */
@@ -94,7 +96,7 @@ function mapOfFile(name: string, script: string): SourceMap | undefined {
   const loaded = require.cache[script];
   if (loaded) return remembered(ofScripts, loaded, read);
   // Bun and Deno leave the end of that name out. There a new version is known by its time.
-  if (bun || deno) name += fs.statSync(script).mtimeMs;
+  if (bun || deno) name += timeOf(script);
   let imports = ofImports.get(script);
   if (!imports) ofImports.set(script, (imports = new Map()));
   if (!imports.has(name)) {
@@ -176,12 +178,16 @@ function mapInBundle(module: string, { file, mtimeMs, places }: Bundle): SourceM
   return parse(Buffer.from(base64.toString('latin1'), 'base64').toString(), file);
 }
 
-function mapOfModule(module: string): SourceMap | undefined {
+function homeOf(module: string): Bundle | undefined {
   if (now() - lookedAt > LOOK_AGAIN_MS) {
     lookedAt = now();
     lookAtBundles();
   }
-  const home = homes.get(module);
+  return homes.get(module);
+}
+
+function mapOfModule(module: string): SourceMap | undefined {
+  const home = homeOf(module);
   return home && remembered(home.maps, module, () => mapInBundle(module, home));
 }
 
@@ -211,6 +217,30 @@ function isLeftOut(script: string): boolean {
     leftOut.set(script, left);
   }
   return left;
+}
+
+/** Whether Node keeps the maps of what is evaluated as well. */
+const hasNodeMaps = () => (process as { sourceMapsEnabled?: boolean }).sourceMapsEnabled === true;
+
+/** A number for each module that was loaded, which doesn't keep an old one from being freed. */
+const numbers = new WeakMap<object, number>();
+let lastNumber = 0;
+
+/**
+ * What the map of some code goes by: the module that Node has made of a
+ * script, the time of its file, or the bundle that it came in. It is another
+ * one once a new version runs. Undefined where nothing of that is there.
+ */
+export function originOf(name: string, script?: string): unknown {
+  if (!script) return name.startsWith('webpack-internal:') && !hasNodeMaps() ? homeOf(name) : undefined;
+  const loaded = require.cache[script];
+  if (loaded) {
+    let number = numbers.get(loaded);
+    if (!number) numbers.set(loaded, (number = ++lastNumber));
+    return number;
+  }
+  if (!bun && !deno) return undefined;
+  return isLeftOut(script) ? 0 : timeOf(script);
 }
 
 /**

@@ -23,13 +23,14 @@ export function phpFolders(folder: string, given = ''): string {
   return [...given.split(path.delimiter).filter((one) => !isAgent(one)), folder].join(path.delimiter);
 }
 
+let cache: string | undefined;
 /** Where the agent keeps what it has made of the app's files, for as long as this run lasts. It makes the folder if it needs one. */
-const cache = path.join(os.tmpdir(), `netbridge-php-${randomBytes(12).toString('hex')}`);
+const cacheOfRun = () => (cache ??= path.join(os.tmpdir(), `netbridge-php-${randomBytes(12).toString('hex')}`));
 
 /** At the end of the run. */
 export function removePhpCache(): void {
   try {
-    fs.rmSync(cache, { recursive: true, force: true });
+    fs.rmSync(cacheOfRun(), { recursive: true, force: true });
   } catch {
     // PHP can run as somebody else.
   }
@@ -43,7 +44,7 @@ export function phpEnv(dist: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   return {
     PHP_INI_SCAN_DIR: env.PHP_INI_SCAN_DIR === '' ? folder : phpFolders(folder, env.PHP_INI_SCAN_DIR),
     NETBRIDGE_PHP_PREPEND: path.join(folder, '..', 'prepend.php'),
-    NETBRIDGE_PHP_CACHE: cache,
+    NETBRIDGE_PHP_CACHE: cacheOfRun(),
     NETBRIDGE_PHP_APPEND: path.join(folder, '..', 'append.php'),
   };
 }

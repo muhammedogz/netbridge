@@ -9,9 +9,10 @@ import { callSite } from './callsite';
 import { cancelLater, later, now } from './clock';
 import { currentParent } from './context';
 import { ChunkTimeline, emit, nextId } from './shared';
+import type { CapturedEvent } from './shared';
 import { atExit } from './transport';
 
-type Fields = Partial<NetbridgeEvent>;
+type Fields = Partial<CapturedEvent>;
 
 /** Most calls are over by then, and take two events: one for the request, one for the rest. */
 const PATIENCE_MS = 100;

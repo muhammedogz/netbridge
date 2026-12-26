@@ -1,32 +1,21 @@
 /**
- * Shared by the capture layer: config, ids, redaction, and turning body bytes
- * into what an event can carry.
- *
- * IMPORTANT: this module must save pristine references to anything it needs
- * (http.request) BEFORE the http wrapper patches them, so that netbridge's own
- * traffic is never captured (no feedback loops).
+ * Shared by the capture layer: config, ids, redaction, and keeping the bytes
+ * of a body until an event takes them to the collector.
  */
-import * as buffer from 'buffer';
-import * as http from 'http';
-import { threadId } from 'worker_threads';
-import * as zlib from 'zlib';
-import { decodeText } from '../charset';
-import { isGrpc, isProtobuf, unpackFrames } from '../grpc';
+import type * as httpType from 'http';
+import type { RawBody } from '../bodies';
 import { withoutJwts } from '../jwt';
 import { BODY_LIMIT } from '../limits';
-import { REDACTED, otherCharset } from '../protocol';
-import type { BodyEncoding, NetbridgeEvent } from '../protocol';
+import { REDACTED } from '../protocol';
+import type { NetbridgeEvent } from '../protocol';
 import { setting } from '../settings';
 import { cancelLater, later, now } from './clock';
-import { send } from './transport';
+import { send, sendAhead } from './transport';
 
 export type { NetbridgeEvent };
 
-// Pristine references, captured at module load (before any patching): what
-// the mock rules use to reach the collector. The agent is netbridge's own;
-// the default one belongs to the app, which may route it through a proxy.
-export const pristineHttpRequest = http.request;
-export const ownAgent = new http.Agent();
+/** An event as the app sends it. What is in the bodies, and whether it is text at all, the collector finds out. */
+export type CapturedEvent = NetbridgeEvent & { reqRaw?: RawBody; resRaw?: RawBody };
 
 export const config = {
   port: Number(setting('NETBRIDGE_PORT') || 0),
@@ -35,13 +24,42 @@ export const config = {
   redact: setting('NETBRIDGE_REDACT') !== '0',
 };
 
+/** What netbridge itself sends requests by. */
+let own: { request: typeof httpType.request; agent: httpType.Agent } | undefined;
+
+/**
+ * Keep http.request as it is before the http wrapper or the app puts something
+ * over it, so that no request of ours is captured. The agent is ours as well:
+ * the default one belongs to the app, which may route it through a proxy.
+ */
+export function keepHttp({ request, Agent }: typeof httpType): void {
+  own ??= { request, agent: new Agent() };
+}
+
+/** A request of netbridge's own to the collector, or to a server on this machine. */
+export function uncapturedRequest(options: httpType.RequestOptions, onResponse?: (res: httpType.IncomingMessage) => void): httpType.ClientRequest {
+  // The app may have made an https call only. To load http has keepHttp() called.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  if (!own) keepHttp(require('http'));
+  const { request, agent } = own!;
+  return request({ agent, ...options }, onResponse);
+}
+
 let counter = 0;
-/** Worker threads share the pid and count on their own, so they need a mark. */
-const origin = `${process.pid}${threadId ? `t${threadId}` : ''}`;
+let origin: string | undefined;
+
+/** Worker threads share the pid and count on their own, so they need a mark. A pid comes again, but not at that time. */
+function originOfIds(): string {
+  // Asked for with the first call: most processes never make one, and this takes a ms.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { threadId } = require('worker_threads') as typeof import('worker_threads');
+  return `${process.pid}${threadId ? `t${threadId}` : ''}-${now().toString(36)}`;
+}
 
 export function nextId(): string {
   counter += 1;
-  return `${origin}-${now().toString(36)}-${counter}`;
+  origin ??= originOfIds();
+  return `${origin}-${counter}`;
 }
 
 /**
@@ -57,10 +75,30 @@ const HARMLESS_KEY = /(?:idempotency|dedup\w*|cache|surrogate|partition|routing|
 /** What a credential looks like in a header of any name. `Bearer realm="…"` asks for one, and is not one. */
 const CREDENTIAL = /^(?:basic|bearer)\s+[\w.~+/-]+=*$/i;
 
+/** A header by its name: as it is recorded, and whether what is in it is a credential. */
+interface Kind {
+  name: string;
+  isSecret: boolean;
+}
+
+/** An app has the same few names in each of its calls. */
+const kinds = new Map<string, Kind>();
+const MAX_KINDS = 1000;
+
+function kindOf(key: string): Kind {
+  let kind = kinds.get(key);
+  if (!kind) {
+    const name = key.toLowerCase();
+    kind = { name, isSecret: SECRET_HEADER.test(name) && !HARMLESS_KEY.test(name) };
+    if (kinds.size >= MAX_KINDS) kinds.clear();
+    kinds.set(key, kind);
+  }
+  return kind;
+}
+
 /** `value` without its credentials: all of it by the header's name, or the JWTs in it. */
-function redact(name: string, value: string): string {
-  if ((SECRET_HEADER.test(name) && !HARMLESS_KEY.test(name)) || CREDENTIAL.test(value)) return REDACTED;
-  return withoutJwts(value);
+function redact(isSecret: boolean, value: string): string {
+  return isSecret || CREDENTIAL.test(value) ? REDACTED : withoutJwts(value);
 }
 
 export function sanitizeHeaders(
@@ -70,9 +108,9 @@ export function sanitizeHeaders(
   if (!input) return out;
   for (const [key, value] of Object.entries(input)) {
     if (value === undefined || value === null) continue;
-    const name = key.toLowerCase();
+    const { name, isSecret } = kindOf(key);
     const text = Array.isArray(value) ? value.join(', ') : String(value);
-    out[name] = config.redact ? redact(name, text) : text;
+    out[name] = config.redact ? redact(isSecret, text) : text;
   }
   return out;
 }
@@ -99,7 +137,7 @@ export function parseHeaderBlock(block: string): Record<string, string> {
  * The headers of a message as sent. Those passed straight to writeHead(), or
  * to a request as an array, never show in getHeaders().
  */
-export function headerBlock(message: http.OutgoingMessage): Record<string, string> {
+export function headerBlock(message: httpType.OutgoingMessage): Record<string, string> {
   const block = (message as unknown as { _header?: unknown })._header;
   // Its first line is the request or the status.
   return typeof block === 'string' ? parseHeaderBlock(block.slice(block.indexOf('\r\n') + 2)) : {};
@@ -128,89 +166,6 @@ export function errorText(err: unknown, depth = 0): string {
 // Bodies
 // ---------------------------------------------------------------------------
 
-type Inflate = (raw: Buffer, options: object) => Buffer;
-
-function inflater(encoding: string, raw: Buffer): { inflate?: Inflate; finishFlush?: number } {
-  const c = zlib.constants as unknown as Record<string, number>;
-  switch (encoding) {
-    case 'gzip':
-    case 'x-gzip':
-      return { inflate: zlib.gunzipSync, finishFlush: c.Z_SYNC_FLUSH };
-    case 'deflate':
-      // zlib-wrapped by the standard; some servers leave the wrapper out.
-      return { inflate: (raw[0] & 0x0f) === 8 ? zlib.inflateSync : zlib.inflateRawSync, finishFlush: c.Z_SYNC_FLUSH };
-    case 'br':
-      return { inflate: zlib.brotliDecompressSync, finishFlush: c.BROTLI_OPERATION_FLUSH };
-    case 'zstd':
-      return { inflate: (zlib as unknown as { zstdDecompressSync?: Inflate }).zstdDecompressSync, finishFlush: c.ZSTD_e_flush };
-    default:
-      return {};
-  }
-}
-
-/**
- * Undo a content-encoding, as far as needed to fill `limit` bytes. Takes a
- * body whose end is missing too (the flush mode returns what was decoded so
- * far). A few bytes can unpack to gigabytes, so the output is bounded: when
- * it is too large, a shorter piece of the input is tried. Null when the bytes
- * aren't what the header says. `cut`: there was more.
- */
-export function decompressBody(raw: Buffer, contentEncoding: string, limit: number): { data: Buffer; cut: boolean } | null {
-  const { inflate, finishFlush } = inflater(contentEncoding.toLowerCase().trim(), raw);
-  if (!inflate) return null;
-  const maxOutputLength = Math.max(4 * limit, 1024 * 1024);
-  for (let size = raw.length; size > 0; size = Math.floor(size / 2)) {
-    try {
-      const data = inflate(raw.subarray(0, size), { finishFlush, maxOutputLength });
-      return data.length > 0 ? { data, cut: size < raw.length } : null;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ERR_BUFFER_TOO_LARGE') return null;
-    }
-  }
-  return null;
-}
-
-/** `buf` up to the last whole UTF-8 character, for a text cut at the limit. */
-function wholeCharacters(buf: Buffer): Buffer {
-  for (let back = 1; back <= Math.min(3, buf.length); back++) {
-    const byte = buf[buf.length - back];
-    if ((byte & 0xc0) === 0x80) continue; // not a first byte: look further back
-    const length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
-    return length > back ? buf.subarray(0, buf.length - back) : buf;
-  }
-  return buf;
-}
-
-function isUtf8(buf: Buffer): boolean {
-  const native = (buffer as unknown as { isUtf8?: (b: Buffer) => boolean }).isUtf8;
-  // Before Node 18.14: invalid bytes don't survive the round trip.
-  return native ? native(buf) : Buffer.from(buf.toString('utf8')).equals(buf);
-}
-
-/**
- * Encode a body for transport: text as it is, anything else as base64. `cut`
- * says the body goes on, so half a character at the end is no sign of binary.
- */
-export function encodeBody(buf: Buffer, cut = false, contentType = ''): Pick<CapturedBody, 'body' | 'encoding' | 'charset'> {
-  const text = cut ? wholeCharacters(buf) : buf;
-  // Binary formats that happen to be valid UTF-8 still contain NUL bytes. A small protobuf message may not.
-  if (isUtf8(text) && !text.includes(0) && !isProtobuf(contentType)) return { body: text.toString('utf8'), encoding: 'utf8' };
-  const charset = otherCharset(contentType);
-  const decoded = charset && decodeText(buf, charset);
-  if (decoded && !decoded.includes('\u0000')) return { body: decoded, encoding: 'utf8', charset };
-  return { body: buf.toString('base64'), encoding: 'base64' };
-}
-
-export interface CapturedBody {
-  body?: string;
-  encoding?: BodyEncoding;
-  /** What the text was in, when that wasn't UTF-8. */
-  charset?: string;
-  truncated?: true;
-  /** Bytes the whole body had, when it was cut. */
-  size?: number;
-}
-
 /** Copies body chunks up to the configured limit, and counts the rest. */
 export class BodyCollector {
   private chunks: Buffer[] = [];
@@ -225,10 +180,11 @@ export class BodyCollector {
       // Honor the stream write encoding (hex/base64/latin1/…) so a non-utf8
       // string body is captured as its real bytes instead of mojibake.
       const enc = (encoding && Buffer.isEncoding(encoding) ? encoding : 'utf8') as BufferEncoding;
-      this.total += Buffer.byteLength(chunk, enc);
-      if (room <= 0) return;
       // Two characters make at least one byte in every encoding.
-      part = Buffer.from(chunk.slice(0, room * 2), enc).subarray(0, room);
+      const start = Buffer.from(chunk.slice(0, Math.max(room, 0) * 2), enc);
+      this.total += chunk.length > room * 2 ? Buffer.byteLength(chunk, enc) : start.length;
+      if (room <= 0) return;
+      part = start.subarray(0, room);
     } else if (chunk instanceof Uint8Array) {
       this.total += chunk.byteLength;
       if (room <= 0) return;
@@ -248,39 +204,16 @@ export class BodyCollector {
     return this.total > this.kept;
   }
 
-  /** The body as event fields; empty when there was none. `encoding`: how it is compressed, or its messages are. */
-  read(encoding = '', contentType = ''): CapturedBody {
-    if (this.total === 0) return {};
-    let data: Buffer = Buffer.concat(this.chunks);
-    let cut = this.truncated;
-    let size = this.total;
-    const inflate = (bytes: Buffer) => decompressBody(bytes, encoding, config.bodyLimit);
-    const plain = !encoding ? null : isGrpc(contentType) ? inflateMessages(data, inflate) : inflate(data);
-    if (plain) {
-      data = plain.data;
-      // The decoded size, when all of it was decoded.
-      if (!cut && !plain.cut) size = data.length;
-      cut ||= plain.cut;
-    }
-    if (data.length > config.bodyLimit) {
-      data = data.subarray(0, config.bodyLimit);
-      cut = true;
-    }
-    return { ...encodeBody(data, cut, contentType), ...(cut ? { truncated: true as const, size } : {}) };
+  /** The body as it came; undefined when there was none. `encoding`: how it is compressed, or its messages are. */
+  raw(encoding?: string, contentType?: string): RawBody | undefined {
+    if (this.total === 0) return undefined;
+    return { chunks: [...this.chunks], note: { size: this.total, encoding: encoding || undefined, contentType: contentType || undefined } };
   }
-}
 
-/** A gRPC body, whose messages are compressed one by one: there can be many that are small, but only as long as they are. */
-function inflateMessages(body: Buffer, inflate: (message: Buffer) => { data: Buffer } | null) {
-  let room = config.bodyLimit;
-  let cut = false;
-  const data = unpackFrames(body, (message) => {
-    cut ||= room <= 0;
-    const plain = cut ? undefined : inflate(message as Buffer)?.data;
-    room -= plain?.length ?? 0;
-    return plain;
-  });
-  return { data: Buffer.from(data), cut };
+  /** Let go of it once it is recorded: an app that keeps its response would keep this copy as well. */
+  clear(): void {
+    this.chunks = [];
+  }
 }
 
 /** The messages of one side of a gRPC call as JSON: one, or a list when the method has a stream there. */
@@ -307,46 +240,28 @@ export class MessageCollector {
     this.body.skip(bytes);
   }
 
-  read(): CapturedBody {
-    const read = this.body.read();
-    return this.isStream && read.body !== undefined && !read.truncated ? { ...read, body: `${read.body}]` } : read;
+  raw(): RawBody | undefined {
+    const raw = this.body.raw();
+    if (!raw || !this.isStream || this.body.truncated) return raw;
+    return { chunks: [...raw.chunks, Buffer.from(']')], note: { size: raw.note.size + 1 } };
   }
-}
-
-/** A captured body as the request part of an event. */
-export function asRequestBody(b: CapturedBody) {
-  return {
-    reqBody: b.body,
-    reqBodyEncoding: b.encoding,
-    reqBodyCharset: b.charset,
-    reqBodyTruncated: b.truncated,
-    reqBodySize: b.size,
-  };
-}
-
-/** A captured body as the response part of an event. */
-export function asResponseBody(b: CapturedBody) {
-  return {
-    resBody: b.body,
-    resBodyEncoding: b.encoding,
-    resBodyCharset: b.charset,
-    resBodyTruncated: b.truncated,
-    resBodySize: b.size,
-  };
 }
 
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
 
-/** True for traffic addressed to the netbridge collector itself. */
+/** True for a call that is about to go to the netbridge collector itself. */
 export function isOwnTraffic(url: string): boolean {
   if (!config.port) return false;
   const m = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)/.exec(url);
-  return m !== null && Number(m[1]) === config.port;
+  const isOwn = m !== null && Number(m[1]) === config.port;
+  // The app may ask for the very events that still wait here.
+  if (isOwn) sendAhead();
+  return isOwn;
 }
 
-export function emit(event: NetbridgeEvent): void {
+export function emit(event: CapturedEvent): void {
   send(event);
 }
 

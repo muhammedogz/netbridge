@@ -81,6 +81,14 @@ describe('last events', () => {
     assert.match(list[0].error, /ECONNREFUSED/);
   });
 
+  it('arrive from one that a signal ends right after its calls, as test runners do with their workers', { skip: process.platform === 'win32' }, async () => {
+    const { list } = await capture(`
+      const call = (n) => fetch(${ORIGIN} + '/json?n=' + n).then((res) => res.text());
+      call(1).then(() => call(2)).then(() => setTimeout(() => process.kill(process.pid, 'SIGKILL'), 1));
+    `);
+    assert.deepEqual(list.map((r) => [r.state, JSON.parse(r.resBody ?? '{}').route]), [['done', 'json'], ['done', 'json']]);
+  });
+
   it('arrive at a collector that has no time for them until the process is gone', async () => {
     let got = '';
     const busy = net.createServer((socket) => {
@@ -194,6 +202,48 @@ describe('the app changes the ground under the capture', () => {
         .then(() => fetch(${ORIGIN} + '/json')).then((res) => res.text());
     `);
     assert.deepEqual(list.map((r) => r.url), [`${origin.url}/json`]);
+  });
+
+  it('a call to netbridge itself, for the list of all that were made before it', async () => {
+    // Events go out together when there are many. But the connection that the app asks by is up already.
+    const { output } = await capture(`
+      const call = (_, i) => fetch(${ORIGIN} + '/json?n=' + i).then((res) => res.text());
+      const ask = () => fetch('http://127.0.0.1:' + process.env.NETBRIDGE_PORT + '/api/requests').then((res) => res.json());
+      (async () => {
+        const done = [(await ask()).length];
+        for (let i = 0; i < 5; i++) {
+          await Promise.all(Array.from({ length: 10 }, call));
+          done.push((await ask()).filter((r) => r.state === 'done').length);
+        }
+        console.log('done by then: ' + done);
+      })();
+    `);
+    assert.match(output, /^done by then: 0,10,20,30,40,50$/m);
+  });
+});
+
+describe('the http module', () => {
+  it('is captured however an app gets hold of it, each in a process that has not loaded it before', async () => {
+    const call = (get, name) => `${get}(process.env.ORIGIN + '/json?by=${name}', (res) => res.resume());`;
+    const ways = {
+      'required.cjs': (name) => `const { get } = require('http'); ${call('get', name)}`,
+      'later.cjs': (name) => `setTimeout(() => { const http = require('node:http'); ${call('http.get', name)} }, 20);`,
+      'below-https.cjs': (name) => `require('https'); ${call("require('http').get", name)}`,
+      'asked-for.cjs': (name) => call("(process.getBuiltinModule ?? require)('http').get", name),
+      'named.mjs': (name) => `import { get } from 'node:http'; ${call('get', name)}`,
+      'default.mjs': (name) => `import http from 'http'; ${call('http.get', name)}`,
+      'whole.mjs': (name) => `import * as http from 'node:http'; ${call('http.get', name)}`,
+      'awaited.mjs': (name) => `const { get } = await import('node:http'); ${call('get', name)}`,
+      'worker.cjs': (name) => `new (require('worker_threads').Worker)(${JSON.stringify(call("require('http').get", name))}, { eval: true });`,
+      'forked.cjs': (name) => `if (process.argv[2]) { ${call("require('http').get", name)} } else require('child_process').fork(__filename, ['child']);`,
+    };
+    const cwd = fs.mkdtempSync(path.join(dir, 'ways-'));
+    for (const [name, script] of Object.entries(ways)) fs.writeFileSync(path.join(cwd, name), script(name));
+    const { list, output } = await capture(
+      `for (const name of ${JSON.stringify(Object.keys(ways))}) require('child_process').spawnSync(process.execPath, [name], { stdio: 'inherit' });`,
+      { cwd }
+    );
+    assert.deepEqual(list.map((r) => new URL(r.url).searchParams.get('by')).sort(), Object.keys(ways).sort(), output);
   });
 });
 

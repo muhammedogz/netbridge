@@ -1,15 +1,18 @@
 /**
- * Wraps globalThis.fetch to capture request/response metadata AND bodies.
+ * Wraps globalThis.fetch to capture request/response metadata AND bodies, for
+ * every client that is based on it (native fetch, ky, ...).
  *
- * Why wrap fetch instead of undici diagnostics_channel? The dc channels expose
- * headers but not response bodies. Here the body passes through on its way to
- * the app, already decompressed, for every fetch-based client (native fetch,
- * ky, ...).
+ * The app gets the response of Node's fetch as it is. Its body is recorded
+ * where undici hands it over to fetch (see undici.ts), as it came on the wire.
+ * When that isn't to be had, the app gets a copy of the response with a body
+ * that is recorded as it passes through: on Bun and Deno, after a redirect,
+ * for the answer of a mock rule, and with a dispatcher of the app's in between.
  *
  * Load order matters and works in our favor: the preload runs before the app
  * (and before Next.js patches fetch for caching), so Next wraps OUR wrapper —
  * every real outbound call still flows through us.
  */
+import type { RawBody } from '../bodies';
 import { mockedBody } from '../charset';
 import { mockAction, processEnded, tokensInHeaders } from '../protocol';
 import type { CodeLine, Hop, MockResponse, MockRule, NetbridgeEvent } from '../protocol';
@@ -17,14 +20,13 @@ import { bun, deno } from '../runtime';
 import { asItCame, bunRequest, copyOf, isStreaming, restOf, sendsLengthOfWhole, tellsWhatItSends, typeBlob } from './bunfetch';
 import { callSite } from './callsite';
 import { cancelLater, later, now } from './clock';
-import { type FetchCall, callsAbove, cameBack, currentParent, currentRequest, outsideFetch, runInFetch } from './context';
-import { mockFor, mocksReady } from './mocks';
+import { type CallAbove, type FetchCall, type Receiver, callsAbove, cameBack, currentParent, currentRequest, outsideFetch, runInFetch } from './context';
+import { isUntouched, mockFor, mocksReady } from './mocks';
 import {
   BodyCollector,
+  type CapturedEvent,
   ChunkTimeline,
   announceSlowBody,
-  asRequestBody,
-  asResponseBody,
   chunkSize,
   emit,
   errorText,
@@ -41,9 +43,10 @@ type Options = RequestInit & { dispatcher?: unknown; duplex?: 'half' };
 type Bytes = ReadableStream<Uint8Array>;
 type Controller = ReadableStreamDefaultController<Uint8Array> | ReadableByteStreamController;
 
+let web: Pick<typeof globalThis, 'ReadableStream' | 'TransformStream' | 'WritableStream'> | undefined;
 /** Node's web streams, whatever the app has put in their place, loaded with the first body that needs them. */
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const streams = () => require('stream/web') as Pick<typeof globalThis, 'ReadableStream' | 'TransformStream' | 'WritableStream'>;
+const streams = () => (web ??= require('stream/web') as NonNullable<typeof web>);
 
 /**
  * How far ahead of its reader a body is read. For a response, enough to
@@ -70,15 +73,13 @@ function isStream(body: unknown): body is AsyncIterable<unknown> {
   return typeof (body as AsyncIterable<unknown> | undefined)?.[Symbol.asyncIterator] === 'function';
 }
 
-/** The body of a request, as far as it has been seen. */
-class SentBody {
-  private readonly collector = new BodyCollector();
+/** A body, as far as it has been seen. */
+class SeenBody {
+  protected readonly collector = new BodyCollector();
   /** That is all there is. */
   complete = false;
   /** Called when `complete` turns true. */
   onComplete: () => void = () => {};
-  /** Stop reading a copy that was made for the record. */
-  stop: () => void = () => {};
 
   add = (chunk: unknown): void => this.collector.push(chunk);
 
@@ -86,6 +87,12 @@ class SentBody {
     this.complete = true;
     this.onComplete();
   };
+}
+
+/** The body of a request. */
+class SentBody extends SeenBody {
+  /** Stop reading a copy that was made for the record. */
+  stop: () => void = () => {};
 
   known(body: ReturnType<typeof plainBody>): void {
     this.add(body);
@@ -97,12 +104,11 @@ class SentBody {
     return this.collector.truncated;
   }
 
-  /** What has been seen, as event fields. */
-  read(contentType: string) {
-    const seen = this.collector.read('', contentType);
-    if (this.complete || seen.body === undefined) return asRequestBody(seen);
-    // Only a part, which doesn't tell how long the body is.
-    return asRequestBody({ body: seen.body, encoding: seen.encoding, truncated: true });
+  /** What has been seen. */
+  raw(contentType: string): RawBody | undefined {
+    const seen = this.collector.raw('', contentType);
+    if (seen) seen.note.isPart = !this.complete || undefined;
+    return seen;
   }
 }
 
@@ -191,7 +197,15 @@ async function readUpToLimit(stream: Bytes, body: SentBody): Promise<void> {
 // Request
 // ---------------------------------------------------------------------------
 
-function headersToObject(headers: Headers): Record<string, string> {
+/** Whether that is an object with nothing to it but what is in it. */
+function isBare(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function headersToObject(headers: Described['headers']): Record<string, string> {
+  if (isBare(headers)) return headers as Record<string, string>;
   const out: Record<string, string> = {};
   // Only set-cookie comes more than once; the others are joined already.
   headers.forEach((value, key) => {
@@ -201,7 +215,12 @@ function headersToObject(headers: Headers): Record<string, string> {
 }
 
 /** What the record needs to know of a Request. */
-type Described = Pick<Request, 'url' | 'method' | 'headers'> & { signal?: AbortSignal };
+interface Described {
+  url: string;
+  method: string;
+  headers: Headers | Record<string, string>;
+  signal?: AbortSignal;
+}
 
 /** A call to be made. */
 interface Outgoing {
@@ -215,6 +234,8 @@ interface Outgoing {
   told?: boolean;
   /** The body of the response is to stay the way it is sent. */
   packed?: boolean;
+  /** Node's own fetch makes the call, and the app gets the response from there. */
+  direct?: boolean;
   send(): Promise<Response>;
 }
 
@@ -247,6 +268,7 @@ function isOwnRequest(found: typeof Request): boolean {
 }
 
 let own: typeof Request | undefined;
+let ownHeaders: typeof Headers | undefined;
 
 /**
  * The Request that goes with the fetch the app was started with, which takes
@@ -264,11 +286,70 @@ function ownRequest(): typeof Request | undefined {
 }
 
 /**
+ * The headers in the options of a call, the way a Request has them. Undefined
+ * when that takes more than to put names and texts together.
+ */
+function plainHeaders(given: unknown, Own: typeof Request, type: string | undefined): Record<string, string> | undefined {
+  ownHeaders ??= new Own('http://localhost/').headers.constructor as typeof Headers;
+  const out: Record<string, string> = {};
+  let pairs: unknown[] = [];
+  if (given instanceof ownHeaders) pairs = [...(given as Iterable<unknown>)];
+  else if (Array.isArray(given)) pairs = given;
+  else if (isBare(given)) pairs = Object.entries(given);
+  else if (given !== undefined) return undefined;
+
+  const list: [string, string][] = [];
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') return undefined;
+    list.push([pair[0].toLowerCase(), pair[1].replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')]);
+  }
+  if (type && !list.some(([name]) => name === 'content-type')) list.push(['content-type', type]);
+  if (list.length > 1) list.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [name, value] of list) out[name] = Object.hasOwn(out, name) ? `${out[name]}, ${value}` : value;
+  return out;
+}
+
+/**
+ * A call whose arguments are plain texts and bytes, as those of most calls
+ * are. There is no question what fetch makes of them, so it gets them just as
+ * they are. Undefined for any other call.
+ */
+export function asGiven(original: Fetch, Own: typeof Request, input: unknown, init: Options | undefined): Outgoing | undefined {
+  if (typeof input !== 'string' && !(input instanceof URL)) return undefined;
+  if (init != null && !isBare(init)) return undefined;
+  const { method = 'GET', headers: givenHeaders, body: given, signal, mode = 'cors' }: Options = init ?? {};
+  // `get` becomes GET, but `patch` stays the way it is.
+  if (typeof method !== 'string' || !/^[A-Z]+$/.test(method) || mode !== 'cors' || !(given == null || isPlain(given))) return undefined;
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return undefined;
+  }
+  if (url.username || url.password || !isUntouched(method, url.href)) return undefined;
+  const type =
+    typeof given === 'string'
+      ? 'text/plain;charset=UTF-8'
+      : given instanceof URLSearchParams
+        ? 'application/x-www-form-urlencoded;charset=UTF-8'
+        : undefined;
+  const headers = plainHeaders(givenHeaders, Own, type);
+  if (!headers) return undefined;
+  const body = new SentBody();
+  if (given == null) body.end();
+  else body.known(plainBody(given));
+  const request = { url: url.href, method, headers, signal: signal ?? undefined };
+  return { request, body, lent: false, direct: true, send: () => original.call(globalThis, input, init) };
+}
+
+/**
  * A call for Node's fetch. It has read its arguments by the time it returns,
  * and apps go on to reuse them. So this makes the Request that fetch would
  * make, now, and both records and sends that one. Throws like fetch does.
  */
 function prepare(original: Fetch, Own: typeof Request, input: RequestInfo | URL, init: Options | undefined): Outgoing {
+  const plain = asGiven(original, Own, input, init);
+  if (plain) return plain;
   const request = new Own(input, init);
   const given: unknown = init?.body;
   const stream = request.body;
@@ -280,8 +361,12 @@ function prepare(original: Fetch, Own: typeof Request, input: RequestInfo | URL,
   if (request.referrerPolicy) options.referrerPolicy = request.referrerPolicy;
 
   if (!stream) body.end();
-  else if (isPlain(given)) body.known(plainBody(given));
-  else if (isStream(given)) {
+  else if (isPlain(given)) {
+    const known = plainBody(given);
+    body.known(known);
+    // The one of a Request goes through two streams on its way. Bytes can be others by the time they are sent, so they do.
+    if (typeof known === 'string') options.body = known;
+  } else if (isStream(given)) {
     options.body = watched(stream, body);
     options.duplex = 'half';
   } else tap(stream, body);
@@ -290,6 +375,7 @@ function prepare(original: Fetch, Own: typeof Request, input: RequestInfo | URL,
     body,
     stream,
     lent: isStream(given),
+    direct: true,
     send: () => original.call(globalThis, request, options),
   };
 }
@@ -458,6 +544,54 @@ function recordRefused(input: unknown, init: Options | undefined, err: unknown, 
 // ---------------------------------------------------------------------------
 // Response
 // ---------------------------------------------------------------------------
+
+/** The body of a response. */
+class ReceivedBody extends SeenBody implements Receiver {
+  private readonly timeline: ChunkTimeline;
+  connected = false;
+  failure: unknown;
+
+  constructor(start: number) {
+    super();
+    this.timeline = new ChunkTimeline(start);
+  }
+
+  fail = (err: unknown): void => {
+    this.failure ??= err;
+  };
+
+  add = (chunk: unknown): void => {
+    this.timeline.add(chunkSize(chunk));
+    this.collector.push(chunk);
+  };
+
+  /** The event's fields for what has come. `encoding`: how it is compressed. */
+  fields(encoding: string, contentType: string | undefined): Partial<CapturedEvent> {
+    return { resRaw: this.collector.raw(encoding, contentType), ...this.timeline.fields() };
+  }
+}
+
+/**
+ * Our requests by the body of their response. The signal of one follows the
+ * app's only as long as something holds the request, and the app can abort for
+ * as long as it hasn't read the body.
+ */
+const requests = new WeakMap<Bytes, Described>();
+
+/**
+ * Call `onEnd` once the app has read `body` or let go of it, or with what it
+ * failed. The body stays as it is, and doesn't show it. False when this Node
+ * has no way to tell, which are those before 18.14.
+ */
+function watch(body: Bytes, onEnd: (err: unknown) => void): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    (require('stream') as typeof import('stream')).finished(body as unknown as NodeJS.ReadableStream, onEnd);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** What a Response says about itself but can't be constructed with. */
 type Identity = Pick<Response, 'type' | 'url' | 'redirected' | 'status' | 'ok' | 'statusText' | 'headers'>;
@@ -713,30 +847,42 @@ const STOP_READING_MS = 100;
 const withoutHash = (url: string) => url.replace(/#.*/, '');
 
 /** Send a call and record it; resolves to the response for the app. */
-async function capture(call: Outgoing): Promise<Response> {
+function sendAndRecord(call: Outgoing, stack: () => CodeLine[] | undefined): Promise<Response> {
   const { url, method } = call.request;
-  const outer = callsAbove(url);
-  const stack = outer[0]?.stack ?? callSite();
+  const rule = mockFor(method, url);
+  const parentId = currentParent();
+  const start = now();
+  const received = new ReceivedBody(start);
+  const marked: FetchCall = { hops: [], sent: call.told ? call.body : undefined, received: call.direct ? received : undefined };
+  const send = () => runInFetch(marked, call.send);
+  const answer = rule ? applyRule(rule, call, send) : send();
+  const facts = { parentId, mocked: rule?.id, mockAction: rule && mockAction(rule), stack: stack() };
+  return record(call, answer, start, facts, marked.hops, received);
+}
+
+/** The same for one that has to wait for the mock rules first, or that Next.js waits for. */
+async function sendInTurn(call: Outgoing, stack: () => CodeLine[] | undefined, rules: Promise<void> | undefined, outer: CallAbove[]): Promise<Response> {
   let error: unknown;
   try {
-    // Only the first calls of a process wait here, for the mock rules.
-    const sync = mocksReady();
-    if (sync) await sync;
-
-    const rule = mockFor(method, url);
-    const parentId = currentParent();
-    const marked: FetchCall = { hops: [], sent: call.told ? call.body : undefined };
-    const send = () => runInFetch(marked, call.send);
-    const start = now();
-    const answer = rule ? applyRule(rule, call, send) : send();
-    const facts = { parentId, mocked: rule?.id, mockAction: rule && mockAction(rule), stack: stack() };
-    return await record(call, answer, start, facts, marked.hops);
+    if (rules) await rules;
+    return await sendAndRecord(call, stack);
   } catch (err) {
     error = err;
     throw err;
   } finally {
     cameBack(outer, true, error);
   }
+}
+
+/**
+ * Most calls get here with nothing to wait for. Then the app has the promise of
+ * record(): one more around it costs it as much as a good part of all this.
+ */
+function capture(call: Outgoing): Promise<Response> {
+  const outer = callsAbove(call.request.url);
+  const stack = outer[0]?.stack ?? callSite();
+  const rules = mocksReady();
+  return rules || outer.length > 0 ? sendInTurn(call, stack, rules, outer) : sendAndRecord(call, stack);
 }
 
 /**
@@ -749,7 +895,8 @@ export async function record(
   answer: Promise<Response>,
   start: number,
   facts: Partial<NetbridgeEvent>,
-  hops: Hop[]
+  hops: Hop[] = [],
+  received = new ReceivedBody(start)
 ): Promise<Response> {
   const { url, method } = request;
   const headers = headersToObject(request.headers);
@@ -770,18 +917,23 @@ export async function record(
   // A body that is read on its way out follows when it is all there, or else
   // with the last event.
   let bodySent = sent.complete;
-  emitStart(bodySent ? sent.read(sentType) : {});
+  emitStart(bodySent ? { reqRaw: sent.raw(sentType) } : {});
   sent.onComplete = () => {
     bodySent = true;
     // A call that ended meanwhile was recorded with a part of it, as cut.
-    const body = sent.read(sentType);
-    emitStart({ ...body, reqBodyTruncated: body.reqBodyTruncated ?? false });
+    emitStart({ reqRaw: sent.raw(sentType), reqBodyTruncated: false });
   };
 
+  // Until the body is done: the time to the headers alone would make a slow
+  // download look fast.
+  const times = () => {
+    const ts = now();
+    return { ts, durationMs: ts - start };
+  };
   let settled = false;
   let answered: Partial<NetbridgeEvent> = {};
-  const timeline = new ChunkTimeline(start);
-  const received = new BodyCollector();
+  /** How the body in `received` is compressed. */
+  let encoding = '';
   let cancelAnnounce: (() => void) | undefined;
   const finish: Finish = (last) => {
     if (settled) return;
@@ -791,21 +943,35 @@ export async function record(
     // Nobody else may be reading the app's stream anymore. But a call that a
     // mock rule answers is over before a copy of its body has been read.
     if (!sent.complete) later(sent.stop, STOP_READING_MS).unref?.();
-    const ts = now();
     emit({
       ...base,
-      ts,
-      // Until the body is done: the time to the headers alone would make a
-      // slow download look fast.
-      durationMs: ts - start,
-      ...(bodySent ? {} : sent.read(sentType)),
+      ...times(),
+      ...(!bodySent && { reqRaw: sent.raw(sentType) }),
       ...answered,
-      ...asResponseBody(received.read('', answered.resHeaders?.['content-type'])),
-      ...timeline.fields(),
+      ...(answered.status !== undefined && received.fields(encoding, answered.resHeaders?.['content-type'])),
       ...last,
     });
   };
   const forget = atExit(() => finish(processEnded(answered) as Parameters<Finish>[0]));
+
+  /** Leave the response to the app as it is, with the body recorded as undici receives it. */
+  const follow = (body: Bytes | null, packedAs: string): boolean => {
+    if (!body) return false;
+    const onEnd = (failure: unknown) => {
+      const { aborted, reason } = request.signal ?? {};
+      // Node 18 and 21 close a body that nobody was reading when the app aborts, as if the app had let go of it.
+      const err = failure ?? (aborted && received.failure === reason ? reason : undefined);
+      if (!received.complete) finish(err ? { phase: 'error', error: errorText(err) } : { phase: 'end', cancelled: true });
+      // All of it was there, but it couldn't be unpacked.
+      else if (err && !aborted) emit({ ...base, ...times(), phase: 'error', error: errorText(err) });
+    };
+    if (received.complete && !packedAs) requests.set(body, request);
+    else if (!watch(body, onEnd)) return false;
+    encoding = packedAs;
+    if (received.complete) finish({ phase: 'end' });
+    else received.onComplete = () => finish({ phase: 'end' });
+    return true;
+  };
 
   let response: Response;
   try {
@@ -829,12 +995,14 @@ export async function record(
       resHeaders: sanitizeHeaders(headersToObject(response.headers)),
       ttfbMs: now() - start,
     };
-    const onData = (chunk: Uint8Array) => {
-      timeline.add(chunkSize(chunk));
-      received.push(chunk);
-    };
-    const watcher: Watcher = { request, packed, onData, finish };
-    const passed = (bun && asItCame(response, watcher, passThrough)) ?? passThrough(response, response.body, watcher);
+    const isOnly = hops.length === 1 && hops[0].status === response.status && hops[0].url === withoutHash(url);
+    let passed = response;
+    // The last of these: Bun makes a stream of a body that is asked for, which it then sends without a length.
+    if (!received.connected || !isOnly || !follow(response.body, response.headers.get('content-encoding') ?? '')) {
+      received = new ReceivedBody(start);
+      const watcher: Watcher = { request, packed, onData: received.add, finish };
+      passed = (bun && asItCame(response, watcher, passThrough)) ?? passThrough(response, response.body, watcher);
+    }
     if (!settled) cancelAnnounce = announceSlowBody({ ...base, phase: 'response', ts: start, ...answered });
     return passed;
   } catch {
@@ -857,7 +1025,7 @@ export function patchFetch(): void {
   if (typeof original !== 'function') return;
   const builtIn = isBuiltIn(original);
 
-  const wrapped = async function netbridgeFetch(input: RequestInfo | URL, init?: Options): Promise<Response> {
+  const make = (input: RequestInfo | URL, init?: Options): Promise<Response> => {
     const Own = builtIn ? ownRequest() : undefined;
     let call: Outgoing | undefined;
     try {
@@ -878,6 +1046,13 @@ export function patchFetch(): void {
     }
     const { url } = call.request;
     return /^https?:/.test(url) && !isOwnTraffic(url) ? capture(call) : call.send();
+  };
+  const wrapped = function netbridgeFetch(input: RequestInfo | URL, init?: Options): Promise<Response> {
+    try {
+      return make(input, init);
+    } catch (err) {
+      return Promise.reject(err); // as fetch does, whatever is wrong
+    }
   };
 
   Object.defineProperty(wrapped, 'name', { value: 'fetch' });

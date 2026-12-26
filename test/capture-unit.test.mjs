@@ -40,9 +40,10 @@ const {
   noBody,
   responseSize,
 } = require(path.join(ROOT, 'dist', 'protocol.js'));
-const { BodyCollector, ChunkTimeline, MessageCollector, decompressBody, encodeBody, errorText, parseHeaderBlock, sanitizeHeaders } = require(
+const { BodyCollector, ChunkTimeline, MessageCollector, errorText, parseHeaderBlock, sanitizeHeaders } = require(
   path.join(ROOT, 'dist', 'capture', 'shared.js')
 );
+const { decompressBody, encodeBody, readBody } = require(path.join(ROOT, 'dist', 'bodies.js'));
 const { parseBytes } = require(path.join(ROOT, 'dist', 'limits.js'));
 const { encodeBodyText, encodeText } = require(path.join(ROOT, 'dist', 'charset.js'));
 
@@ -85,10 +86,10 @@ describe('buildUrl', () => {
 
 describe('bodies', () => {
   const LIMIT = 256 * 1024;
-  const collect = (chunks, ...read) => {
+  const collect = (chunks, ...about) => {
     const c = new BodyCollector();
     for (const chunk of chunks) c.push(...[chunk].flat());
-    return c.read(...read);
+    return readBody(c.raw(...about));
   };
 
   it('are copied as they pass, in the encoding they were written in', () => {
@@ -98,7 +99,7 @@ describe('bodies', () => {
     c.push(reused.fill('two '));
     c.push('7468726565', 'hex');
     c.push(undefined);
-    assert.deepEqual(c.read(), { body: 'one two three', encoding: 'utf8' });
+    assert.deepEqual(readBody(c.raw()), { body: 'one two three', encoding: 'utf8' });
     assert.deepEqual(collect([]), {});
   });
 
@@ -135,6 +136,15 @@ describe('bodies', () => {
     }
     assert.equal(decompressBody(Buffer.from('plain after all'), 'gzip', LIMIT), null);
     assert.equal(decompressBody(Buffer.from('x'), 'unheard-of', LIMIT), null);
+  });
+
+  it('are unpacked as often as they were packed, the last coding first', () => {
+    const text = 'packed twice '.repeat(500);
+    const twice = zlib.brotliCompressSync(zlib.gzipSync(text));
+    for (const encoding of ['gzip, br', 'GZIP,Br', 'identity, gzip, br']) assert.equal(decompressBody(twice, encoding, LIMIT)?.data.toString(), text, encoding);
+    for (const encoding of ['br, gzip', 'unheard-of, br', 'gzip', 'identity', ', ', Array(6).fill('br').join()]) {
+      assert.equal(decompressBody(twice, encoding, LIMIT), null, encoding);
+    }
   });
 
   it('never unpack to much more than the limit', () => {
@@ -538,7 +548,7 @@ describe('the messages of a gRPC call', () => {
     const collect = (isStream, ...messages) => {
       const all = new MessageCollector(isStream);
       for (const [size, message] of messages) all.add(size, (room) => asJson(message, room));
-      return all.read();
+      return readBody(all.raw());
     };
     assert.deepEqual(collect(false, [5, { id: 1 }]), { body: '{"id":1}', encoding: 'utf8' });
     assert.deepEqual(collect(true, [5, { id: 1 }], [5, { id: 2 }]), { body: '[{"id":1},{"id":2}]', encoding: 'utf8' });
@@ -554,7 +564,7 @@ describe('the messages of a gRPC call', () => {
     const all = new BodyCollector();
     for (let i = 0; i < 400; i++) all.push(small);
     const before = process.memoryUsage().arrayBuffers;
-    const { body, truncated, size } = all.read('gzip', 'application/grpc');
+    const { body, truncated, size } = readBody(all.raw('gzip', 'application/grpc'));
     assert.ok(process.memoryUsage().arrayBuffers - before < 20 * LIMIT);
     assert.deepEqual([truncated, size, Buffer.from(body, 'base64').length], [true, 400 * small.length, LIMIT]);
   });

@@ -298,7 +298,8 @@ describe('code that is loaded again after an edit', () => {
 
   it('has the lines of the version that runs, required or imported', async () => {
     const added = [0, 3, 5, 9, 2];
-    const versions = (module) => added.map((lines) => withMap(compile('../lib/stock.ts', edited(lines), module)));
+    const LATE = 'export const late = (name: string) => load(name);\n';
+    const versions = (module) => added.map((lines) => withMap(compile('../lib/stock.ts', edited(lines) + LATE, module)));
     const dir = project({
       'versions.json': JSON.stringify([versions(ts.ModuleKind.CommonJS), versions(ts.ModuleKind.ES2022)]),
       'main.mjs': `
@@ -317,7 +318,7 @@ describe('code that is loaded again after an edit', () => {
           await loaded[i].load('imported-' + i);
         }
         // Code of an old version can still run, in a timer for example.
-        await loaded[0].load('imported-old');
+        await loaded[0].late('imported-old');
         await loaded[3].load('imported-last');
       `,
     });
@@ -326,8 +327,9 @@ describe('code that is loaded again after an edit', () => {
       assert.deepEqual([places(calls[`required-${i}`])[0], places(calls[`imported-${i}`])[0]], [line(lines), line(lines)]);
     }
     assert.equal(places(calls['imported-last'])[0], line(9));
-    // The maps of a few are kept. What is on disk by now would give a wrong line.
-    assert.match(places(calls['imported-old'])[0], /^out\/stock\.mjs:\d+$/);
+    // The maps of a few are kept, and the lines that were looked for by then. What is on disk by now would give a wrong one.
+    assert.equal(places(calls['imported-old'])[0], line(0));
+    assert.match(places(calls['imported-old'])[1], /^out\/stock\.mjs:\d+$/);
   });
 
   it('is found in the page that was compiled last, wherever Next.js 13 and 14 write their pages', async () => {
@@ -494,6 +496,25 @@ describe('a loader that has its maps in its own stack traces', () => {
     const { calls } = await callsOf(dir, 'main.js', 2);
     assert.equal(places(calls.named)[0], 'app/(shop)/[id]/page (1).tsx:12');
     assert.equal(places(calls.bare)[0], 'app/(shop)/[id]/page (1).tsx:34');
+  });
+
+  it('is asked for as long as it is there, also about a line that made a call before', async () => {
+    const dir = project({
+      'main.js': `
+        const call = (name) => fetch(process.env.TARGET_ORIGIN + '/json?call=' + name);
+        const page = require('path').join(__dirname, 'app', 'page.tsx');
+        const hook = (line) => (err, sites) => err + sites.map(() => '\\n    at ' + page + ':' + line + ':3').join('');
+        (async () => {
+          for (const [name, prepare] of [['before', undefined], ['first', hook(7)], ['second', hook(8)], ['after', undefined]]) {
+            Error.prepareStackTrace = prepare;
+            await call(name);
+          }
+        })();
+      `,
+    });
+    const { calls } = await callsOf(dir, 'main.js', 4);
+    const lines = ['before', 'first', 'second', 'after'].map((name) => places(calls[name])[0]);
+    assert.deepEqual(lines, ['main.js:2', 'app/page.tsx:7', 'app/page.tsx:8', 'main.js:2']);
   });
 });
 

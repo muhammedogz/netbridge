@@ -14,14 +14,14 @@ import type { CodeLine } from '../protocol';
 import { pathFrom } from '../paths';
 import { bun, HOME } from '../runtime';
 import { setting } from '../settings';
-import { sourceMapOf } from './sourcemaps';
+import { originOf, sourceMapOf } from './sourcemaps';
 
 type Site = NodeJS.CallSite;
 
-/** One level of the stack, and the file its code says it is from. */
+/** One level of the stack, and the code it is in. */
 interface Frame {
   site: Site;
-  file: string;
+  code: Code;
 }
 
 /** A line in a file on disk. */
@@ -55,6 +55,70 @@ const BUILT_IN = /^(?:node|ext|internal|bun):|^\[?native/;
 const root = setting('NETBRIDGE_CWD') || process.cwd();
 
 // ---------------------------------------------------------------------------
+// What is known of the code by now
+//
+// An app makes most of its calls from a few lines, and the frameworks around
+// them are the same each time. So all that a name or a place comes to is found
+// out once, and kept for as long as the same version of the code runs.
+// ---------------------------------------------------------------------------
+
+/** A line as it is shown. `isMapped`: a compiler has been there. */
+interface Shown extends Place {
+  isMapped: boolean;
+}
+
+/** A function that the app puts on Error to write its stack traces. */
+type Hook = NonNullable<ErrorConstructor['prepareStackTrace']>;
+
+/** The code that goes by one name: a path, a url, … */
+interface Code {
+  name: string;
+  /** Undefined for what is no concern of the app's: netbridge itself, the runtime, and the clients that send its calls. */
+  owner?: 'app' | 'package';
+  isLoader: boolean;
+  /** The file on disk that is running; undefined for code that was never in one. */
+  script?: string;
+  /** What tells the version that `lines` are of. */
+  version: { hash?: string; origin?: unknown; hook?: Hook };
+  /** By where they are in the code. None for what a bundler has put there. */
+  lines: Map<number | string, Shown | undefined>;
+}
+
+/** Names to know at once. A dev server can make new ones for as long as it runs. */
+const MAX_CODES = 5000;
+const codes = new Map<string, Code>();
+
+function scriptOf(name: string): string | undefined {
+  if (!name.startsWith('file:')) return path.isAbsolute(name) ? name : undefined;
+  try {
+    return fileURLToPath(name);
+  } catch {
+    return undefined; // on some other machine
+  }
+}
+
+function newCode(name: string): Code {
+  const code: Code = { name, isLoader: false, script: scriptOf(name), version: {}, lines: new Map() };
+  if (OURS.some((folder) => name.startsWith(folder))) return code;
+  // To Bun, evaluated code without one is in the file that evaluates it. That is a path for all else.
+  if (bun && name.startsWith('file:')) return code;
+  code.isLoader = LOADER.test(name);
+  if (BUILT_IN.test(name)) return code;
+  if (!PACKAGE.test(name)) code.owner = 'app';
+  else if (!HTTP_CLIENT.test(name)) code.owner = 'package';
+  return code;
+}
+
+function codeOf(name: string): Code {
+  let code = codes.get(name);
+  if (!code) {
+    if (codes.size >= MAX_CODES) codes.clear();
+    codes.set(name, (code = newCode(name)));
+  }
+  return code;
+}
+
+// ---------------------------------------------------------------------------
 // The stack
 // ---------------------------------------------------------------------------
 
@@ -80,11 +144,13 @@ function override(setting: 'stackTraceLimit' | 'prepareStackTrace', value: unkno
   };
 }
 
+const asSites: Hook = (_, sites) => sites;
+
 function takeStack(): Site[] {
   const holder: { stack?: unknown } = {};
   const undo = [override('stackTraceLimit', MAX_FRAMES)];
   try {
-    undo.push(override('prepareStackTrace', (_: Error, sites: Site[]) => sites));
+    undo.push(override('prepareStackTrace', asSites));
     NodeError.captureStackTrace(holder);
     // Read in here: V8 may put the list together only when asked for it.
     return Array.isArray(holder.stack) ? holder.stack : [];
@@ -109,14 +175,12 @@ function sort(sites: Site[]): { own: Frame[]; guest?: Frame } {
   let guest: Frame | undefined;
   for (const site of sites) {
     // The second one is what evaluated code calls itself in a comment.
-    const file = site.getFileName() || site.getScriptNameOrSourceURL() || moduleOf(site);
-    if (!file || OURS.some((folder) => file.startsWith(folder))) continue;
-    // To Bun, evaluated code without one is in the file that evaluates it. That is a path for all else.
-    if (bun && file.startsWith('file:')) continue;
-    if (LOADER.test(file) && own.length > 0) break;
-    if (BUILT_IN.test(file)) continue;
-    if (!PACKAGE.test(file)) own.push({ site, file });
-    else if (!HTTP_CLIENT.test(file)) guest ??= { site, file };
+    const name = site.getFileName() || site.getScriptNameOrSourceURL() || moduleOf(site);
+    if (!name) continue;
+    const code = codeOf(name);
+    if (code.isLoader && own.length > 0) break;
+    if (code.owner === 'app') own.push({ site, code });
+    else if (code.owner) guest ??= { site, code };
   }
   return { own, guest };
 }
@@ -130,26 +194,20 @@ const MADE_UP = /^(?:\$\$RSC_|__TURBOPACK__)/;
 
 /** `getUser` or `UsersService.findAll`; undefined for a function without a name, and outside of any. */
 function nameOf(site: Site): string | undefined {
-  const method = site.getMethodName();
   let name = site.getFunctionName();
   // V8 makes one up of what is around a function without a name: `exports.list.wrap.every`.
-  if (name?.includes('.')) name = /^(?:module\.)?exports\.([^.]+)$/.exec(name)?.[1] ?? method;
+  if (name?.includes('.')) name = /^(?:module\.)?exports\.([^.]+)$/.exec(name)?.[1] ?? site.getMethodName();
   // Bundlers have the top level of a module run as `eval`, `module evaluation`, `1234`, …
   if (!name || name === 'eval' || !IDENTIFIER.test(name) || MADE_UP.test(name)) return undefined;
-  // A callback has a `this` too, such as the timer it was given to, but is no method of it.
-  const type = method === name ? site.getTypeName() : undefined;
-  return type && !NO_CLASS.has(type) ? `${type}.${name}` : name;
+  const type = site.getTypeName();
+  // A callback has a `this` too, such as the timer it was given to, but is no method of it. Asked for
+  // last: for a function without one, V8 goes through all that is global.
+  return type && !NO_CLASS.has(type) && site.getMethodName() === name ? `${type}.${name}` : name;
 }
 
 // ---------------------------------------------------------------------------
 // From a frame to a line of the app's
 // ---------------------------------------------------------------------------
-
-/** The file on disk that is running; undefined for code that was never in one. */
-function scriptOf(file: string): string | undefined {
-  if (file.startsWith('file:')) return fileURLToPath(file);
-  return path.isAbsolute(file) ? file : undefined;
-}
 
 /** A name out of a url, where some characters are written as numbers: `s%C3%BC%C3%9F.ts`. */
 function decoded(name: string): string {
@@ -267,12 +325,11 @@ function placeIn(trace: string): Place | undefined {
 
 const blank = new NodeError('');
 
-/** Where the app's own stack traces have a line: ts-node and others map theirs in this hook. */
-function byHook(site: Site): Place | undefined {
+/** What ts-node and others map the app's own stack traces in. */
+function hookOf(): Hook | undefined {
   const { prepareStackTrace } = NodeError;
   // Node's default knows no more than what was looked up already.
-  if (!prepareStackTrace || prepareStackTrace.name === 'ErrorPrepareStackTrace') return undefined;
-  return placeIn(String(prepareStackTrace(blank, [site])));
+  return prepareStackTrace?.name === 'ErrorPrepareStackTrace' ? undefined : prepareStackTrace;
 }
 
 let hasVite = false;
@@ -290,14 +347,13 @@ function isEvaluated(site: Site, script: string): boolean {
 }
 
 /** Where the code of a frame is in the app's sources. */
-function locate({ site, file }: Frame): Place | undefined {
+function locate({ site, code: { name, owner, script } }: Frame, hook?: Hook): Place | undefined {
   const line = site.getLineNumber() ?? 0;
   const column = site.getColumnNumber() ?? 0;
-  const script = scriptOf(file);
   // As it is, not as its map has it.
-  if (PACKAGE.test(file)) return script ? { file: script, line, column } : undefined;
+  if (owner === 'package') return script ? { file: script, line, column } : undefined;
   // Node 18 has no hash.
-  const map = sourceMapOf(file, script, !bun && site.isEval() ? site.getScriptHash?.() : undefined);
+  const map = sourceMapOf(name, script, !bun && site.isEval() ? site.getScriptHash?.() : undefined);
   if (map) {
     const entry = map.findEntry(line - 1, column - 1) as Partial<SourceMapping>;
     // The closest entry before that place. For code the bundler added that is
@@ -308,8 +364,8 @@ function locate({ site, file }: Frame): Place | undefined {
     const place = { file: source, line: entry.originalLine! + 1, column: entry.originalColumn! + 1 };
     return entry.generatedColumn !== column - 1 && isEnd(place) ? undefined : place;
   }
-  const hooked = byHook(site);
-  if (hooked && (hooked.line !== line || hooked.file !== file)) {
+  const hooked = hook && placeIn(String(hook(blank, [site])));
+  if (hooked && (hooked.line !== line || hooked.file !== name)) {
     const source = sourceOf(hooked.file);
     return source ? { ...hooked, file: source } : undefined;
   }
@@ -317,28 +373,61 @@ function locate({ site, file }: Frame): Place | undefined {
     if (COMPILED.test(script)) return undefined;
     return isEvaluated(site, script) ? { file: script } : { file: script, line, column };
   }
-  const module = /^webpack-internal:\/\/\/(?:\([\w-]+\)\/)?(\.\.?\/[^?]+)/.exec(file)?.[1];
+  const module = /^webpack-internal:\/\/\/(?:\([\w-]+\)\/)?(\.\.?\/[^?]+)/.exec(name)?.[1];
   return module ? { file: path.resolve(module) } : undefined;
 }
 
-function codeLine(frame: Frame): CodeLine | undefined {
+function show(frame: Frame, hook?: Hook): Shown | undefined {
+  const place = locate(frame, hook);
+  return place && { ...place, file: pathFrom(root, place.file), isMapped: place.file !== frame.code.script };
+}
+
+/** The line of a frame as it is shown. It is looked for the first time that a call is made from there. */
+function shownAt(frame: Frame, hook?: Hook): Shown | undefined {
+  const { site, code } = frame;
+  const { name, script, version, lines } = code;
+  const isEval = !bun && site.isEval();
+  let hash = isEval ? site.getScriptHash?.() : undefined;
+  if (isEval && !hash) return show(frame, hook);
+  const origin = originOf(name, script);
+  // An import has another name each time in Node: `build.js?t=1`, `build.js?t=2`, …
+  if (!isEval && origin === undefined && !name.startsWith('file:')) {
+    hash = site.getScriptHash?.();
+    // Nothing tells whether it is the version of last time.
+    if (!hash) return show(frame, hook);
+  }
+  if (version.hash !== hash || version.origin !== origin || version.hook !== hook) {
+    code.version = { hash, origin, hook };
+    lines.clear();
+  }
+  // Bun has no position.
+  const at = site.getPosition?.() ?? `${site.getLineNumber()}:${site.getColumnNumber()}`;
+  let shown = lines.get(at);
+  if (shown || lines.has(at)) return shown;
+  shown = show(frame, hook);
+  // The bundle that a module is in may not have been looked at yet.
+  if (script || shown?.line) lines.set(at, shown);
+  return shown;
+}
+
+function codeLine(frame: Frame, hook?: Hook): CodeLine | undefined {
   try {
-    const place = locate(frame);
-    if (!place) return undefined;
-    const file = pathFrom(root, place.file);
-    let name = nameOf(frame.site);
+    const shown = shownAt(frame, hook);
+    if (!shown) return undefined;
+    const { file, line, column, isMapped } = shown;
+    const name = nameOf(frame.site);
     // All that a minifier leaves of one.
-    if (name?.length === 1 && place.file !== scriptOf(frame.file)) name = undefined;
-    return { file, line: place.line, column: place.column, name };
+    return { file, line, column, name: isMapped && name?.length === 1 ? undefined : name };
   } catch {
     return undefined; // a map or a path that makes no sense
   }
 }
 
 function codeLines({ own, guest }: ReturnType<typeof sort>): CodeLine[] | undefined {
+  const hook = hookOf();
   const lines: CodeLine[] = [];
   for (const frame of own.length > 0 || !guest ? own : [guest]) {
-    const line = codeLine(frame);
+    const line = codeLine(frame, hook);
     const last = lines[lines.length - 1];
     if (!line) continue;
     // `items.map((id) => fetch(…))`: one line, twice on the stack.

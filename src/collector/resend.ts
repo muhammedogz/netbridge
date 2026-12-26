@@ -6,10 +6,10 @@ import * as http from 'http';
 import * as http2 from 'http2';
 import * as https from 'https';
 import type { Readable } from 'stream';
+import { asResponseBody, readBody } from '../bodies';
 import {
   BodyCollector,
   ChunkTimeline,
-  asResponseBody,
   asTrailers,
   chunkSize,
   errorText,
@@ -279,7 +279,7 @@ export function executeResend(spec: ResendSpec, record: (e: NetbridgeEvent) => v
         durationMs: ts - started,
         ...answered,
         resTrailers: asTrailers(res?.trailers),
-        ...asResponseBody(received.read(res?.headers['content-encoding'], res?.headers['content-type'])),
+        ...asResponseBody(readBody(received.raw(res?.headers['content-encoding'], res?.headers['content-type']))),
         ...timeline.fields(),
         ...more,
       });

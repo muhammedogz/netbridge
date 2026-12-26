@@ -9,7 +9,7 @@ import type { PhoneFrame } from '../phone';
 import type { CodeLine } from '../protocol';
 import { HTTP_CLIENT, PACKAGE } from './callsite';
 import { cancelLater, later } from './clock';
-import { pristineHttpRequest } from './shared';
+import { uncapturedRequest } from './shared';
 
 /** A place in a source file. Undefined for what the bundle has around the modules. */
 type Place = CodeLine | undefined;
@@ -109,7 +109,7 @@ export class MetroLines {
         return;
       }
       const headers = { host: `localhost:${port}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) };
-      const req = pristineHttpRequest({ host, port, method: 'POST', path: '/symbolicate', headers, agent: false }, (res) => {
+      const req = uncapturedRequest({ host, port, method: 'POST', path: '/symbolicate', headers, agent: false }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('error', reject);

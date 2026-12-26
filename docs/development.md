@@ -71,5 +71,16 @@ netbridge next dev
 - On Node, the preload runs before your framework does, so a `fetch` that the framework patches, as Next.js does for its cache, still goes through netbridge.
 - If a script in your `package.json`, Makefile or shell file sets `NODE_OPTIONS`, and `bun run`, make or a shell runs it, netbridge puts a small bash script named `node` in front of the `PATH` (on Linux and macOS). That script adds netbridge's option to the new value, takes itself out of the `PATH` and starts your Node. A Turborepo that has Bun as its package manager gets one named `bun` as well.
 - In every other language an agent does the same job, and the collector does the rest. In Python and Ruby it wraps the HTTP clients and servers when your app loads them. In .NET it only listens to what `HttpClient` and ASP.NET Core report. In Java it adds a few instructions to the classes of the clients and servers as the JVM loads them. In PHP it changes the calls in the source as PHP loads a file. Go and Rust compile changed copies of their HTTP libraries. [docs/agents.md](agents.md) describes what an agent has to do, for anyone who'd like to add a language.
-- netbridge decompresses gzip, brotli and deflate responses, and zstd where Node can.
+- The collector decompresses gzip, brotli and deflate responses, and zstd where Node can.
 - The capture layer never throws into your app and never keeps your process alive. The test suite makes the same calls with and without netbridge and compares what the app gets to see. A process that the netbridge CLI didn't start isn't touched.
+
+## What it costs your app
+
+The preload runs on your app's own thread, so it leaves all it can to the collector. With Node 26 on a laptop, a small call takes 0.3 to 0.5 ms more of the processor than it does alone. With Node 22 that is 0.4 to 1 ms. In a `next dev` server on Node 24, a route that makes two calls answers about 1 ms later. A response with 200 KB of JSON takes about 1 ms more. A process starts about 40 ms later and needs 6 to 11 MB more memory.
+
+- Your app's process only copies the bytes of a body and sends them as they came. The collector decompresses them and turns them into text.
+- `fetch` returns the response that Node made. netbridge sees the body at the point where undici, the HTTP client inside Node, hands it to `fetch`.
+- netbridge changes `http`, `https`, `http2` and `child_process` when your app loads them. `tsc` and other programs that make no calls don't load them because of netbridge.
+- The first few events go out one by one. When many follow, netbridge sends them together every 5 ms.
+- A line of your code is looked up in its source map once, until that code changes.
+- Before Node 24, `AsyncLocalStorage` makes every promise in a process slower. netbridge uses one to know which request made a call, and never a second.

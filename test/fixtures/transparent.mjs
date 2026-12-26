@@ -13,6 +13,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const originSaw = async (what, now = '') => (await fetch(`${origin}/seen?what=${encodeURIComponent(what)}&now=${now}`)).json();
 /** What the origin got of an upload: its type, its length and its text. */
 const upload = async (name, init) => (await fetch(u('/got', name), { method: 'POST', ...init })).json();
+/** What the origin heard of a call with these arguments, or what the call fails with. */
+// Up to version 1.4 Bun throws some errors right away.
+const heard = async (input, init) => {
+  try {
+    return await (await fetch(input, init)).json();
+  } catch (err) {
+    return `${err.name}: ${err.message}`;
+  }
+};
 /** A port nobody listens on. */
 const closedPort = () =>
   new Promise((resolve) => {
@@ -74,6 +83,63 @@ const cases = {
       await upload('bytes', { body: Buffer.from('bytes') }),
       await (await fetch(asked)).json(),
     ];
+  },
+
+  async 'arguments of every kind'() {
+    const text = 'some text';
+    const kinds = [
+      // The url
+      (at) => [` ${at}#part `],
+      (at) => [new URL(`${at}#part`)],
+      (at) => [at.replace('http:', 'HTTP:').replace('?', '?q=ş ü&')],
+      (at) => [{ toString: () => at }],
+      (at) => [at.replace('//', '//me:secret@')],
+      // The options as a whole
+      (at) => [at, null],
+      (at) => [at, Object.create({ method: 'PUT' })],
+      (at) => [at, new (class { get method() { return 'PUT'; } })()],
+      (at) => [at, { cache: 'no-store', credentials: 'include', keepalive: true, redirect: 'manual', referrer: 'http://from.test/' }],
+      (at) => [at, { mode: 'no-cors', headers: { 'x-a': '1', accept: 'a/b' } }],
+      (at) => [at, { signal: 'none' }],
+      (at) => [at, { signal: AbortSignal.abort(new Error('before it began')) }],
+      // The method
+      (at) => [at, { method: 'delete' }],
+      (at) => [at, { method: 'PATCH' }],
+      (at) => [at, { method: 'M-SEARCH' }],
+      (at) => [at, { method: 'CONNECT' }],
+      (at) => [at, { method: 'no such' }],
+      (at) => [at, { method: undefined }],
+      // The headers
+      (at) => [at, { headers: { 'X-B': '1', 'x-a': ' 2 ', Accept: 'a/b', constructor: 'c' } }],
+      (at) => [at, { headers: { 'X-A': '1', 'x-a': '2' } }],
+      (at) => [at, { headers: [['b', '1'], ['A', '2'], ['b', '3']] }],
+      (at) => [at, { headers: new Headers({ z: '1', Y: '2' }) }],
+      (at) => [at, { headers: new Map([['m', '1']]) }],
+      (at) => [at, { headers: Object.create({ 'x-theirs': '1' }) }],
+      (at) => [at, { headers: { a: undefined, b: 5, c: ['1', '2'] } }],
+      (at) => [at, { headers: null }],
+      (at) => [at, { headers: [['alone']] }],
+      (at) => [at, { headers: { 'no such': '1' } }],
+      (at) => [at, { headers: { a: 'two\nlines' } }],
+      (at) => [at, { headers: { a: 'ş' } }],
+      // The body
+      (at) => [at, { method: 'POST', body: text }],
+      (at) => [at, { method: 'POST', body: '' }],
+      (at) => [at, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }],
+      (at) => [at, { method: 'POST', body: '{}', headers: new Headers({ 'content-type': 'application/json' }) }],
+      (at) => [at, { method: 'POST', body: new URLSearchParams({ q: 'ü' }) }],
+      (at) => [at, { method: 'POST', body: bytes(text) }],
+      (at) => [at, { method: 'POST', body: bytes(text).buffer }],
+      (at) => [at, { method: 'POST', body: Buffer.from(text).subarray(5) }],
+      (at) => [at, { method: 'POST', body: new Blob([text], { type: 'text/x-own' }) }],
+      (at) => [at, { method: 'POST', body: null }],
+      (at) => [at, { method: 'POST', body: { an: 'object' } }],
+      (at) => [at, { method: 'POST', body: 5 }],
+      (at) => [at, { body: text }],
+    ];
+    const all = [];
+    for (const [i, kind] of kinds.entries()) all.push(await heard(...kind(u('/heard', `kind-${i}.`))));
+    return all;
   },
 
   async 'uploads from a stream'() {
@@ -257,6 +323,30 @@ const cases = {
     });
   },
 
+  async 'answers that come packed'() {
+    const answers = [];
+    for (const route of ['/gzip', '/packed-twice', '/not-packed']) {
+      const res = await fetch(u(route, route.slice(1)));
+      answers.push([res.headers.get('content-encoding'), await res.text().catch((err) => err.name)]);
+    }
+    return answers;
+  },
+
+  async 'a dispatcher that changes the answer'() {
+    // Only Node has one.
+    const own = [1, 2].map((n) => globalThis[Symbol.for(`undici.globalDispatcher.${n}`)]).find(Boolean);
+    if (!own) return undefined;
+    const louder = (handler) => {
+      const name = handler.onResponseData ? 'onResponseData' : 'onData';
+      const value = function (...args) {
+        return handler[name].call(this, ...args.slice(0, -1), Buffer.from(String(args.at(-1)).toUpperCase()));
+      };
+      return Object.create(handler, { [name]: { value } });
+    };
+    const dispatcher = { dispatch: (options, handler) => own.dispatch(options, louder(handler)) };
+    return (await fetch(u('/plain', 'louder'), { dispatcher })).text();
+  },
+
   async 'text in other charsets'() {
     const sizes = [];
     for (const route of ['/latin1', '/japanese']) sizes.push((await (await fetch(u(route, route.slice(1)))).arrayBuffer()).byteLength);
@@ -297,6 +387,6 @@ for (const [name, run] of Object.entries(cases)) {
     seen[name] = `threw ${err.name}: ${err.message}`;
   }
 }
-console.log(`[transparent] ${JSON.stringify(seen).replaceAll(origin, '')}`);
+console.log(`[transparent] ${JSON.stringify(seen).replaceAll(origin, '').replaceAll(new URL(origin).host, '')}`);
 // Node 21 keeps the connection of a stream the app left, and with it the process.
 process.exit();

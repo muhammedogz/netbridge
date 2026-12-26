@@ -56,7 +56,7 @@ The first run under netbridge compiles all the crates of your app once more, whi
 - The lines of a call come from the debug info. A build without it, such as `cargo run --release`, has calls without lines.
 - netbridge reads the debug info when the app is quiet. A call from a new place in your code waits if it goes out at that moment, usually for a few milliseconds. After 200 it goes out without its lines. So do the last calls of a program that ends while netbridge still reads the debug info.
 - A call shows up up to a second later than it was made, the first time it comes from that place. A program that ends by a signal or `abort` can miss its last calls.
-- A program that forks waits for the lines of a call if netbridge is just looking for them, which takes about a tenth of a second at most in a large program.
+- A program that forks waits for the lines of a call if netbridge is just looking for them. That takes about a tenth of a second in a large program, and longer the first time on a machine that has much to do.
 - A task belongs to the request whose handler started it, for as long as it runs. If a handler starts one that then works for all requests, its calls stand under the first one. Calls from a thread of your own, made with `std::thread`, stand on their own.
 - With tokio's clock paused, as in some tests, a call blocks its thread while it waits for a mock rule. That keeps the clock from moving.
 - If a mock rule answers, netbridge reads the body of the request for two seconds at most.

@@ -412,15 +412,100 @@ impl Link {
     }
 }
 
+const STACK: usize = 1024 * 1024;
+
 /// A thread that takes no signals: they are for the app, which may have blocked
 /// them in all of its own threads to wait for them in one.
+#[cfg(unix)]
 pub fn start_thread(run: impl FnOnce() + Send + 'static) -> Option<()> {
-    #[cfg(unix)]
     let before = signals::block();
-    let started = std::thread::Builder::new().name("netbridge".into()).stack_size(1024 * 1024).spawn(run).ok().map(drop);
-    #[cfg(unix)]
+    let started = threads::start(Box::new(run));
     signals::restore(&before);
     started
+}
+
+#[cfg(not(unix))]
+pub fn start_thread(run: impl FnOnce() + Send + 'static) -> Option<()> {
+    std::thread::Builder::new().name("netbridge".into()).stack_size(STACK).spawn(run).ok().map(drop)
+}
+
+/// Threads of the system, and not of std. Newer versions of std take a lock of their own when a thread starts and
+/// when it ends. A process that was forked in such a moment has that lock taken for good, and no thread of std ever
+/// runs in it. Ours have to: else its calls are lost, and it waits for a collector that it never gets to.
+#[cfg(unix)]
+mod threads {
+    use std::ffi::c_void;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    /// At least as large as the pthread_attr_t of any system.
+    type Attributes = [u64; 16];
+    type Run = Box<dyn FnOnce() + Send>;
+
+    extern "C" {
+        fn pthread_attr_init(attributes: *mut Attributes) -> i32;
+        fn pthread_attr_setstacksize(attributes: *mut Attributes, size: usize) -> i32;
+        fn pthread_attr_destroy(attributes: *mut Attributes) -> i32;
+        fn pthread_create(thread: *mut usize, attributes: *const Attributes, main: extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void) -> i32;
+        fn pthread_detach(thread: usize) -> i32;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn name() {
+        extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+        }
+        const PR_SET_NAME: i32 = 15;
+        // Safety: it reads the text up to its end, and names this thread.
+        unsafe { prctl(PR_SET_NAME, b"netbridge\0".as_ptr()) };
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn name() {
+        extern "C" {
+            fn pthread_setname_np(name: *const u8) -> i32;
+        }
+        // Safety: it reads the text up to its end, and names this thread.
+        unsafe { pthread_setname_np(b"netbridge\0".as_ptr()) };
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")))]
+    fn name() {}
+
+    extern "C" fn main(run: *mut c_void) -> *mut c_void {
+        // Safety: it is the box that start() has made, and only this thread has it.
+        let run = unsafe { Box::from_raw(run as *mut Run) };
+        // A panic must not get out of here: the process would end.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            name();
+            run()
+        }));
+        std::ptr::null_mut()
+    }
+
+    pub fn start(run: Run) -> Option<()> {
+        let mut attributes: Attributes = [0; 16];
+        let mut thread = 0usize;
+        let run = Box::into_raw(Box::new(run));
+        // Safety: functions of C that take these. What they point to is large enough and lives until they return.
+        let started = unsafe {
+            if pthread_attr_init(&mut attributes) != 0 {
+                drop(Box::from_raw(run));
+                return None;
+            }
+            pthread_attr_setstacksize(&mut attributes, super::STACK);
+            let failed = pthread_create(&mut thread, &attributes, main, run as *mut c_void);
+            pthread_attr_destroy(&mut attributes);
+            failed == 0
+        };
+        if !started {
+            // Safety: no thread has got it.
+            drop(unsafe { Box::from_raw(run) });
+            return None;
+        }
+        // Safety: it is the thread from above, which nobody waits for.
+        unsafe { pthread_detach(thread) };
+        Some(())
+    }
 }
 
 #[cfg(unix)]

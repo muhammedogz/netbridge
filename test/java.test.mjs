@@ -64,7 +64,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
   fs.mkdirSync(temporary);
   let origin;
   before(async () => {
-    origin = await startOrigin();
+    // A client that is about to use a connection in the moment in which the server closes it gets an error, with netbridge or without. So the server keeps them.
+    origin = await startOrigin({ keepAliveMs: 600_000 });
   });
   after(async () => {
     await origin?.close();
@@ -489,8 +490,9 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
       const { calls, seen } = await compared(app, clients.map((client) => `${client}*`));
       const names = Object.keys(seen);
       const wanted = expected(...clients);
-      // This version tries once more, as the connection was not a new one.
-      if (app === 'micronaut5') wanted.micronautClosedByTheServer.push(wanted.micronautClosedByTheServer[1]);
+      // This version tries once more if the connection was not a new one. It is one if that of the request before isn't back in the pool yet.
+      const tries = calls.filter((call) => caseOf(call) === 'micronautClosedByTheServer' && pathOf(call) === '/boom').length;
+      if (app === 'micronaut5' && tries > 1) wanted.micronautClosedByTheServer.push(wanted.micronautClosedByTheServer[1]);
       assertCalls(wanted, calls, names);
       assert.deepEqual(names.sort(), Object.keys(wanted).sort());
       assertParents(calls);

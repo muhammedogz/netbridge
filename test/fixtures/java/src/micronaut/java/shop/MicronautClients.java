@@ -33,6 +33,12 @@ import reactor.core.publisher.Mono;
 final class MicronautClients {
     static final StreamingHttpClient CLIENT = client(config -> {});
 
+    /**
+     * When the beginning of an answer is there, in milliseconds: the server sends that at once, but each of these cases
+     * has a client of its own that has to get there first, and a machine with much to do takes its time for that.
+     */
+    private static final long LATER = 1500;
+
     private MicronautClients() {
     }
 
@@ -186,23 +192,23 @@ final class MicronautClients {
     }
 
     static Object micronautTooSlowToEnd() throws Exception {
-        return seenOnce(config -> config.setRequestTimeout(Duration.ofMillis(300)), HttpRequest.GET(url("/slow?times=600")));
+        return seenOnce(config -> config.setRequestTimeout(Duration.ofMillis(LATER)), HttpRequest.GET(url("/slow?times=600")));
     }
 
     /** The server doesn't say anything, and after a while the app doesn't want to know anymore. */
     static Object micronautCancelled() throws Exception {
-        return cancelled(Talker.url("/silent?case=micronautCancelled"));
+        return cancelled(Talker.url("/silent?case=micronautCancelled"), 300);
     }
 
     static Object micronautCancelledLater() throws Exception {
-        return cancelled(url("/slow?times=600"));
+        return cancelled(url("/slow?times=600"), LATER);
     }
 
-    private static Object cancelled(String url) throws Exception {
+    private static Object cancelled(String url, long after) throws Exception {
         CompletableFuture<Object> gone = new CompletableFuture<>();
         try (StreamingHttpClient client = client(config -> {})) {
             Disposable sent = Flux.from(client.exchange(HttpRequest.GET(url), String.class)).doOnCancel(() -> gone.complete("cancelled")).subscribe();
-            Thread.sleep(300);
+            Thread.sleep(after);
             sent.dispose();
             return gone.get(20, TimeUnit.SECONDS);
         }

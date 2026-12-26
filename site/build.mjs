@@ -82,6 +82,7 @@ fs.copyFileSync(path.join(root, 'site', 'demo.js'), path.join(out, 'demo', 'demo
 const recording = JSON.parse(read('site/traffic.json'));
 recording.config.version = version;
 fs.writeFileSync(path.join(out, 'traffic.json'), JSON.stringify(recording));
-fs.copyFileSync(path.join(root, 'site', 'og.png'), path.join(out, 'og.png'));
-fs.copyFileSync(path.join(root, 'ui-src', 'public', 'favicon.svg'), path.join(out, 'favicon.svg'));
+for (const file of ['site/og.png', 'site/apple-touch-icon.png', 'ui-src/public/favicon.svg', 'ui-src/public/favicon.ico']) {
+  fs.copyFileSync(path.join(root, file), path.join(out, path.basename(file)));
+}
 console.log(`site: ${languages.length} languages, in ${path.relative(process.cwd(), out)}`);

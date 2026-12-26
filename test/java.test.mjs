@@ -706,7 +706,8 @@ describe('an app on the JVM', { skip: missing, concurrency: 3 }, () => {
     ...Object.fromEntries(Object.entries(ON_NETTY).map(([app, clients]) => [app, clients.filter((client) => client !== 'netty')])),
   };
   for (const [app, clients] of Object.entries(MOCKED)) it(`gets the answers that mock rules have, with ${clients.join(', ')} in ${app}`, async () => {
-    const file = writeRules('mocks.json', [
+    // One for each: they run at the same time, and netbridge reads its file again when that changes.
+    const file = writeRules(`mocks-${app}.json`, [
       { id: 'answer', url: '*/answer*', response: { status: 418, headers: { 'x-mock': 'yes' }, body: { mocked: true } } },
       { id: 'nowhere', url: 'https://nowhere.test/*', response: { status: 200, headers: { 'content-type': 'text/plain' }, body: 'here' } },
       { id: 'refuse-late', url: '*/refuse?late*', fail: 'ECONNREFUSED', delayMs: 1500 },

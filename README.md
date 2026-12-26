@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-light.svg" alt="netbridge" height="56">
+    <img src="https://raw.githubusercontent.com/muhammedogz/netbridge/main/docs/logo-light.svg" alt="netbridge" height="48">
   </picture>
 </h1>
 
@@ -29,7 +29,7 @@ npx netbridge
 ```
   running: npm run dev  (from package.json)
 
-  netbridge v0.13.0  UI  →  http://localhost:4499
+  netbridge v0.13.1  UI  →  http://localhost:4499
 ```
 
 It finds the dev command of your project and starts it. You can also put it in front of any command you use, like `npx netbridge next dev` or `npx netbridge python manage.py runserver`.

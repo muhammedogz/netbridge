@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.muhammedogz/netbridge",
+  "title": "netbridge",
+  "description": "See the HTTP and gRPC calls your local server makes, with bodies, timing and line of code.",
+  "repository": {
+    "url": "https://github.com/muhammedogz/netbridge",
+    "source": "github"
+  },
+  "websiteUrl": "https://muhammedogz.github.io/netbridge/",
+  "version": "0.13.2",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "netbridge",
+      "version": "0.13.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

@@ -15,6 +15,7 @@ const { buildTree } = loadUi('tree.ts');
 const { claimRows, fromHeaders } = loadUi('components/Tokens.tsx');
 const { mainCopy } = loadUi('components/CopyMenu.tsx');
 const { DetailPane } = loadUi('components/DetailPane.tsx');
+const { CompareDialog, choicesFor } = loadUi('components/CompareDialog.tsx');
 
 const call = (over = {}) => ({
   id: 'c1',
@@ -163,7 +164,7 @@ describe('the pane', () => {
   const draw = (r, { all = [r], ...over } = {}) =>
     renderToStaticMarkup(
       createElement(DetailPane, {
-        r, parent: null, original: null, tree: buildTree(all), inside: false, came: null, stopped: false,
+        r, parent: null, original: null, tree: buildTree(all), requests: all, inside: false, came: null, stopped: false,
         onClose: noop, onOpenRequest: noop, onOpenCall: noop, onSelectEntry: noop, onSend: () => noop, ...over,
       })
     )
@@ -175,6 +176,37 @@ describe('the pane', () => {
     const html = draw(call());
     for (const text of ['422 Unprocessable Entity', 'background', 'Sent', '1 header', 'Received', '129 ms waiting, 1 ms body', '2 headers', 'Resend'])
       assert.ok(html.includes(text), text);
+  });
+
+  it('offers a call that went well to compare a failed one with', () => {
+    const [good, bad] = [call({ id: 'good', status: 200, ts: 900 }), call()];
+    assert.match(draw(bad, { all: [good, bad] }), /compare with one that went well/);
+    assert.doesNotMatch(draw(bad), /compare with/);
+    assert.doesNotMatch(draw(good, { all: [good, bad] }), /compare with/);
+  });
+
+  it('compares with the good one first, or a replay with what it replays', () => {
+    const [good, worse, bad] = [call({ id: 'good', status: 200, ts: 900 }), call({ id: 'worse', ts: 1000 }), call()];
+    const all = [good, worse, bad];
+    assert.equal(choicesFor(bad, null, all).first, good);
+    assert.deepEqual(choicesFor(bad, null, all).alike, [worse, good]);
+    assert.equal(choicesFor(bad, worse, all).first, worse);
+    const elsewhere = call({ id: 'elsewhere', url: 'https://api.test/v2/orders' });
+    assert.deepEqual(choicesFor(bad, elsewhere, all).rest, [elsewhere]);
+    assert.deepEqual(choicesFor(bad, null, [page(), elsewhere, ...all]), { alike: [worse, good], rest: [elsewhere], first: good });
+    assert.equal(choicesFor(bad, null, [bad]).first, undefined);
+  });
+
+  it('draws what differs', () => {
+    const [good, bad] = [call({ id: 'good', status: 200, ts: 900, reqBody: '{"qty":"<2>"}' }), call()];
+    const show = (requests) => renderToStaticMarkup(createElement(CompareDialog, { r: bad, given: null, requests, onClose: noop }));
+    const html = show([good, bad]);
+    assert.match(html, /request body<\/span> qty<\/th><td class="">&quot;&lt;2&gt;&quot;<\/td><td class="failed">1<\/td>/);
+    assert.match(html, /status<\/span> <\/th><td class="">200<\/td><td class="failed">422<\/td>/);
+    assert.match(show([bad]), /There is no other call in the list/);
+    assert.match(show([call({ id: 'elsewhere', url: 'https://api.test/v2/orders' }), bad]), /choose a call/);
+    // Neither is the bad one of the two.
+    assert.doesNotMatch(show([call({ id: 'also', ts: 900, reqBody: '{"qty":2}' }), bad]), /class="failed"/);
   });
 
   it('has the query parameters of a call instead of saying that it has no body', () => {

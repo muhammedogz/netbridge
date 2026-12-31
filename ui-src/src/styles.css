@@ -675,6 +675,18 @@ label.modal-label:has(input[type='checkbox'], input[type='radio']) { color: var(
 .tag.kind.navigation, .tag.kind.prefetch { color: var(--purple); }
 .tag.kind.page { color: var(--accent); }
 
+/* two calls compared */
+.compare-modal { width: min(1000px, 94vw); }
+.compare-with select { flex: 1; min-width: 0; height: 28px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 0 6px; font-family: var(--mono); font-size: 12px; }
+table.compare { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+table.compare th, table.compare td { padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--row-border); }
+table.compare thead th { color: var(--fg-dim); font-weight: 500; border-bottom-color: var(--border); }
+table.compare th:first-child { width: 30%; }
+table.compare tbody th { font-weight: 600; }
+table.compare tbody th .dim { display: block; font-weight: 400; }
+table.compare td { font-family: var(--mono); white-space: pre-wrap; }
+table.compare td.failed { color: var(--red); }
+
 /* hosts dialog */
 .hosts-modal { width: min(900px, 94vw); }
 table.hosts { font-size: 12px; font-variant-numeric: tabular-nums; display: block; width: 100%; overflow-x: auto; border-collapse: collapse; }

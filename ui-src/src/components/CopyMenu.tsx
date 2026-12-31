@@ -63,6 +63,7 @@ interface MenuProps {
   onCopy: (text: string) => void;
   onEdit: () => void;
   onMock: () => void;
+  onCompare: () => void;
   onClose: () => void;
 }
 
@@ -87,7 +88,7 @@ function Item({ hint = '', off, children, ...rest }: { hint?: string; off?: stri
 const POP = 'copymenu-pop right more-pop pane-pop';
 
 /** `back`: the formats were open, and the focus returns to what opened them. */
-function Main({ r, tree, stopped, back, onCopy, onEdit, onMock, onFormats, onClose }: MenuProps & { back: boolean; onFormats: () => void }) {
+function Main({ r, tree, stopped, back, onCopy, onEdit, onMock, onCompare, onFormats, onClose }: MenuProps & { back: boolean; onFormats: () => void }) {
   const { ref, onKeyDown } = useMenuKeys(onClose);
   const off = stopped && STOPPED;
   const then = (run: () => void) => () => {
@@ -115,7 +116,8 @@ function Main({ r, tree, stopped, back, onCopy, onEdit, onMock, onFormats, onClo
           Mock this call…
         </Item>
       )}
-      {canResend(r) && <hr />}
+      {r.source !== 'inbound' && <Item onClick={then(onCompare)}>Compare…</Item>}
+      {r.source !== 'inbound' && <hr />}
       {(r.source === 'inbound' ? INBOUND_ITEMS : CALL_ITEMS).map(({ label, hint, build }) => (
         <Item key={label} hint={hint} onClick={then(() => onCopy(build(r, tree)))}>
           {label}

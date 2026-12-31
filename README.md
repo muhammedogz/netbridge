@@ -79,6 +79,7 @@ netbridge itself needs Node 18 or later, whatever your app is written in. In a p
 - See which calls of a page waited for each other, and which went out twice.
 - Copy it as cURL, `fetch`, Python, a test double or a prompt. Export the session as HAR.
 - Send it again, with changes if you like.
+- Compare it with any other call. One that failed finds the last one that went well by itself.
 - [Mock it](https://github.com/muhammedogz/netbridge/blob/main/docs/mocks.md): answer in place of the backend, hold the answer back, or have it fail.
 
 gRPC calls show their messages as JSON and the code they ended with. A JWT shows its claims, and whether it had expired. An LLM stream shows the text that the model wrote. [The UI](https://github.com/muhammedogz/netbridge/blob/main/docs/ui.md) has all of it.

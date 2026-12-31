@@ -172,6 +172,8 @@ export function App({ config }: { config: ViewConfig }) {
 
   const { menuFor, openMenu, menu } = useRowMenu({
     byId,
+    requests,
+    shown: byId.get(openId(nav) ?? '') ?? null,
     tree,
     mocks,
     grouped: grouped && tab === 'calls',
@@ -391,6 +393,7 @@ export function App({ config }: { config: ViewConfig }) {
             parent={parent}
             original={original}
             tree={tree}
+            requests={requests}
             inside={inside}
             came={nav.came}
             stopped={connection === 'lost'}

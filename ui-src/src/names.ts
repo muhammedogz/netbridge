@@ -1,11 +1,9 @@
+import { ID_SEGMENT } from '../../src/compare';
 import { hostOf, overSocket } from '../../src/protocol';
 import { pathOf, queryOf } from './lib';
 import type { CapturedRequest } from './types';
 
 type Named = Pick<CapturedRequest, 'url' | 'gql'>;
-
-// An id segment (`/users/42`, `/orders/<uuid>`) says little on its own.
-const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,})$/i;
 
 /**
  * What tells a call apart, short: the last part of its path with the query
@@ -16,6 +14,7 @@ export function callName({ url, gql }: Named): string {
   try {
     const u = new URL(url);
     const parts = u.pathname.split('/').filter(Boolean);
+    // An id says little on its own.
     const last = parts.slice(ID_SEGMENT.test(parts.at(-1) ?? '') ? -2 : -1).join('/');
     return (last || u.host) + queryOf(u);
   } catch {

@@ -190,3 +190,38 @@ export function losslessJson(text: string): unknown {
     return undefined; // nested too deep to write out
   }
 }
+
+/** In front of a number that exactJson() keeps as text. No string of a JSON text is likely to begin like that. */
+const NUMBER_MARK = '\0#';
+
+/** The parsed value with its numbers as they were written, for exactText(). Undefined when `text` isn't JSON. */
+export function exactJson(text: string): unknown {
+  try {
+    JSON.parse(text);
+    let out = '';
+    /** Start of the text not yet appended. */
+    let from = 0;
+    for (let i = 0; i < text.length; ) {
+      const code = text.charCodeAt(i);
+      if (code === QUOTE) {
+        i = afterString(text, i);
+      } else if (code === 45 || (code >= 48 && code <= 57)) {
+        const start = i;
+        while (i < text.length && /[\d.eE+-]/.test(text[i])) i++;
+        out += `${text.slice(from, start)}"\\u0000#${text.slice(start, i)}"`;
+        from = i;
+      } else {
+        i++;
+      }
+    }
+    return JSON.parse(out + text.slice(from));
+  } catch {
+    return undefined;
+  }
+}
+
+/** A value of exactJson() as JSON. */
+export function exactText(value: unknown): string {
+  if (typeof value === 'string' && value.startsWith(NUMBER_MARK)) return value.slice(NUMBER_MARK.length);
+  return JSON.stringify(value).replace(/"\\u0000#([\d.eE+-]+)"/g, '$1');
+}

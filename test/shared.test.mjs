@@ -181,7 +181,7 @@ it('the UI offers nothing that would be refused', () => {
   assert.ok(actions().includes('resend') && actions().includes('mock'));
   setReadOnly(true);
   try {
-    assert.deepEqual(actions(), ['copy', 'agent', 'hide', 'only', 'download']);
+    assert.deepEqual(actions(), ['copy', 'agent', 'compare', 'hide', 'only', 'download']);
   } finally {
     setReadOnly(false);
   }

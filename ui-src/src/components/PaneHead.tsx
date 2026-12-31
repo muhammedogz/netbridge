@@ -1,6 +1,6 @@
 import { ArrowLeft, Ellipsis, X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
-import { codePlace, hasRedacted, startedAt } from '../../../src/protocol';
+import { codePlace, hasRedacted, startedAt, statusName } from '../../../src/protocol';
 import { callsOf } from '../findings';
 import { fmtMs, fmtWaited, pathOf, timingTitle } from '../lib';
 import { STOPPED, counted, pathAndHost, times } from '../names';
@@ -39,6 +39,9 @@ export interface HeadProps {
   onResend: () => void;
   onEdit: () => void;
   onMock: () => void;
+  /** The call that this one, which failed, is best held against. */
+  good?: CapturedRequest;
+  onCompare: () => void;
   onClose: () => void;
   onOpenRequest: (id: string) => void;
   onSelectEntry: (id: string) => void;
@@ -54,7 +57,7 @@ function resendNotes(r: CapturedRequest): string {
     .join('; ');
 }
 
-function Actions({ r, tree, stopped, resending, onResend, onEdit, onMock }: HeadProps) {
+function Actions({ r, tree, stopped, resending, onResend, onEdit, onMock, onCompare }: HeadProps) {
   const { open, setOpen, rootRef, buttonRef } = usePopup();
   const [copied, copy] = useCopied();
   const main = mainCopy(r);
@@ -97,6 +100,7 @@ function Actions({ r, tree, stopped, resending, onResend, onEdit, onMock }: Head
             onCopy={copy}
             onEdit={onEdit}
             onMock={onMock}
+            onCompare={onCompare}
             onClose={() => {
               // A dialog that opens next gives the focus back to what has it now.
               buttonRef.current?.focus();
@@ -136,7 +140,7 @@ function Origin({ r, parent, original, tree, inside, onOpenRequest, onSelectEntr
 
 /** What an entry is, on top of the pane: the call, what to do with it, and a line of facts. */
 export function PaneHead({ children, ...props }: HeadProps & { children?: ReactNode }) {
-  const { r, tree, inside, onClose } = props;
+  const { r, tree, inside, good, onCompare, onClose } = props;
   const [stackOpen, setStackOpen] = useState(false);
   const now = useNow(r.state === 'pending');
   const { path, host } = pathAndHost(r.url);
@@ -203,6 +207,11 @@ export function PaneHead({ children, ...props }: HeadProps & { children?: ReactN
           </span>
         )}
         {r.hops && r.hops.length > 1 && <span>{counted(r.hops.length - 1, 'redirect')}</span>}
+        {good && (
+          <button type="button" className="quiet link" title={`what differs from the one that got a ${statusName(good)}, ${timingTitle(good)}`} onClick={onCompare}>
+            compare with one that went well
+          </button>
+        )}
       </div>
       {stackOpen && r.stack && <CalledFrom stack={r.stack} />}
       {children}

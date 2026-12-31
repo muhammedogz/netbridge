@@ -413,12 +413,19 @@ describe('the menu of a row', () => {
   const actions = (r, rules = [], grouped = false) => rowItems(r, rules, grouped).flat().map((i) => i.action).join(' ');
 
   it('has what makes sense for the entry', () => {
-    assert.equal(actions(me), 'copy agent resend edit mock500 mock hide only download');
+    assert.equal(actions(me), 'copy agent compare resend edit mock500 mock hide only download');
     assert.equal(actions(cart), 'copy agent hide download');
     assert.equal(actions(cart, [], true), 'copy agent download');
-    assert.equal(actions({ ...me, source: 'grpc' }), 'copy agent hide only download');
-    assert.equal(actions({ ...me, source: 'http2' }), 'copy agent resend edit hide only download');
+    assert.equal(actions({ ...me, source: 'grpc' }), 'copy agent compare hide only download');
+    assert.equal(actions({ ...me, source: 'http2' }), 'copy agent compare resend edit hide only download');
     assert.match(actions(me, [{ id: 'm', enabled: true, method: '', url: me.url, exact: true }]), / unmock mock /);
+  });
+
+  it('compares with the call that is open, whichever that is', () => {
+    const label = (r, open) => rowItems(r, [], false, open).flat().find((i) => i.action === 'compare')?.label;
+    assert.equal(label(me, coupons), 'Compare with the open call');
+    for (const open of [null, me, cart]) assert.equal(label(me, open), 'Compare…');
+    assert.equal(label(cart, me), undefined);
   });
 
   it('hides an entry and those like it, and no others', () => {

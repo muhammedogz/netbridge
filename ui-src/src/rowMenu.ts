@@ -5,7 +5,7 @@ import { hidingTerm, termText } from './filter';
 import { isGrpcCall } from './lib';
 import type { CapturedRequest } from './types';
 
-export type RowAction = 'copy' | 'agent' | 'resend' | 'edit' | 'mock500' | 'mock' | 'unmock' | 'hide' | 'only' | 'download';
+export type RowAction = 'copy' | 'agent' | 'compare' | 'resend' | 'edit' | 'mock500' | 'mock' | 'unmock' | 'hide' | 'only' | 'download';
 
 export interface RowItem {
   action: RowAction;
@@ -30,14 +30,21 @@ export function setReadOnly(on: boolean): void {
 export const canResend = (r: CapturedRequest) => !readOnly && r.source !== 'inbound' && r.source !== 'grpc';
 export const canMock = (r: CapturedRequest) => !readOnly && !['inbound', 'replay', 'http2', 'grpc'].includes(r.source);
 
-/** The items in groups. `grouped`: a request stands above its calls, and those would keep it in the list. */
-export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped = false): RowItem[][] {
+/** The call that is open next to the list, if `r` is another one: the two can be compared. */
+export const openCallFor = (r: CapturedRequest, open: CapturedRequest | null) => (open && open.source !== 'inbound' && open.id !== r.id ? open : null);
+
+/**
+ * The items in groups. `grouped`: a request stands above its calls, and those would keep it in the list.
+ * `open`: the entry next to the list.
+ */
+export function rowItems(r: CapturedRequest, rules: readonly MockRule[], grouped = false, open: CapturedRequest | null = null): RowItem[][] {
   const inbound = r.source === 'inbound';
   const groups: (RowItem | false)[][] = [
     [
       { action: 'copy', label: inbound ? 'Copy with its calls' : isGrpcCall(r) ? 'Copy as grpcurl' : 'Copy as cURL' },
       { action: 'agent', label: 'Copy for an agent' },
     ],
+    [!inbound && { action: 'compare', label: openCallFor(r, open) ? 'Compare with the open call' : 'Compare…' }],
     [
       canResend(r) && { action: 'resend', label: 'Resend', live: true },
       canResend(r) && { action: 'edit', label: 'Edit and resend…', live: true },

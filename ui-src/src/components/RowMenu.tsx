@@ -4,10 +4,11 @@ import { copyText, downloadEntry, formatRequestCurl, formatRequestGrpcurl, forma
 import { formatForAgent, formatWithCalls } from '../requestText';
 import { hidingTerm } from '../filter';
 import { STOPPED } from '../names';
-import { type RowAction, hiddenText, mockOf, rowItems } from '../rowMenu';
+import { type RowAction, hiddenText, mockOf, openCallFor, rowItems } from '../rowMenu';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
 import { useMenuKeys } from '../usePopup';
+import { CompareDialog } from './CompareDialog';
 import { MockEditor, draftFromEntry, saveMock } from './Mocks';
 import { ResendDialog } from './ResendDialog';
 
@@ -110,6 +111,9 @@ const UNDO_MS = 8000;
 
 interface Options {
   byId: ReadonlyMap<string, CapturedRequest>;
+  requests: readonly CapturedRequest[];
+  /** What is open next to the list. */
+  shown: CapturedRequest | null;
   tree: Tree;
   mocks: readonly MockRule[];
   grouped: boolean;
@@ -125,7 +129,7 @@ interface Options {
 }
 
 /** The menu of the rows, with the dialogs it opens and a line that says what became of an action. */
-export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHide, onUnhide, onOnlyHost, onSend }: Options): {
+export function useRowMenu({ byId, requests, shown, tree, mocks, grouped, bothTabs, stopped, onHide, onUnhide, onOnlyHost, onSend }: Options): {
   /** The entry whose menu is open. */
   menuFor: string | null;
   openMenu: (id: string, x: number, y: number) => void;
@@ -133,6 +137,7 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
 } {
   const [at, setAt] = useState<{ r: CapturedRequest; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<{ kind: 'edit' | 'mock'; r: CapturedRequest } | null>(null);
+  const [compared, setCompared] = useState<{ r: CapturedRequest; given: CapturedRequest | null } | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean; hides?: string } | null>(null);
   const byIdRef = useRef(byId);
   byIdRef.current = byId;
@@ -191,6 +196,8 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
         return said(saveMock(failing(r)), 'Mock on: the next call to this url gets a 500');
       case 'unmock':
         return said(saveMock({ ...mockOf(r, mocks), enabled: false }), 'Mock off');
+      case 'compare':
+        return setCompared({ r, given: openCallFor(r, shown) ?? byId.get(r.replayOf ?? '') ?? null });
       case 'edit':
       case 'mock':
         return setDialog({ kind: action, r });
@@ -213,12 +220,13 @@ export function useRowMenu({ byId, tree, mocks, grouped, bothTabs, stopped, onHi
           key={`${open.r.id} ${open.x} ${open.y}`}
           x={open.x}
           y={open.y}
-          groups={rowItems(open.r, mocks, grouped)}
+          groups={rowItems(open.r, mocks, grouped, shown)}
           stopped={stopped}
           onAction={(action) => void run(open.r, action)}
           onClose={close}
         />
       )}
+      {compared && <CompareDialog {...compared} requests={requests} onClose={() => setCompared(null)} />}
       {dialog?.kind === 'edit' && <ResendDialog r={dialog.r} onClose={() => setDialog(null)} onSend={onSend} />}
       {dialog?.kind === 'mock' && <MockEditor initial={draftFromEntry(dialog.r)} onClose={() => setDialog(null)} />}
       {/* Always there: a status that comes with its text is not read out. */}

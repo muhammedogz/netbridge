@@ -6,7 +6,7 @@ Both tabs are in the order things came. A click on **Time** puts the slowest fir
 
 Click a row to open [it](#a-call) next to the list, which then keeps the status, method, time and name. In Outgoing, a grey bar on the left marks the other calls of the same request. Each tab remembers what you had open and where you were. The address of the page has the open entry in it, so a copied link leads back to it as long as netbridge has it.
 
-A right click on a row copies it, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host. Hiding adds a term to the filter, which counts for both tabs. A request that is opened still shows all of its calls. **Undo** in the note that says so takes it out again.
+A right click on a row copies it, [compares it](#comparing-two-calls) with the open call, resends it, answers its url with a 500 from now on, hides calls like it, or shows only its host. Hiding adds a term to the filter, which counts for both tabs. A request that is opened still shows all of its calls. **Undo** in the note that says so takes it out again.
 
 | Key | Does |
 |---|---|
@@ -45,12 +45,37 @@ The line below the url has the status, the time (its tooltip says when the call 
 
 **Copy** copies the call as cURL, or a gRPC call as `grpcurl`. **Resend** [sends it again](#replay). The **⋯** next to them has the rest:
 
+- [Compare](#comparing-two-calls) it with another call.
 - Edit the call and resend it, or [mock](mocks.md) it, starting from the captured response.
 - Copy it for an agent, or its url.
 - **Copy as…** has Markdown, JSON, `fetch` and Python `requests`, and test doubles: an MSW handler or a nock scope that answers with the captured status, headers and body.
 - Download the entry as JSON.
 
 Drag the line between the list and the pane to give either more room, or focus it and press `←` and `→`. A double-click takes the default back. On a phone the pane covers the list, and the arrow on top leads back.
+
+## Comparing two calls
+
+**Any two calls.** Open one, right-click the other, and choose **Compare with the open call**. They can both be good, or go to different endpoints.
+
+**A call that failed** has **compare with one that went well** below its url, if there is one in the list. It shows only what differs, what was sent first and then what came back:
+
+```
+request header x-tenant   acme       none
+token aud                 "orders"   "account"
+request body items[0].qty 2          "2"
+status                    200        401
+```
+
+netbridge takes the last good call before the failed one, to the same method, host and path, or for GraphQL with the same operation. If there is none with the same path, one with another id in it will do. Answers from a mock rule or a cache don't count as good. **⋯ → Compare…** is there for every call, and compares a replay with the call that it replays.
+
+The box at the top has the last calls to choose another one from, those to the same endpoint first.
+
+- JSON is compared field by field, forms by field, and other text by line. The items of a list go by their `id` if each has one of its own.
+- A JWT is compared by its claims, its algorithm and key, and whether it had expired. If a call has more than one, each row names the header that its token came in.
+- Headers that differ with every call, such as `date` and request ids, are only named below the table. So are those with a value that netbridge hid: they may differ, and it can't tell.
+- What differs doesn't have to be the cause.
+
+**Copy as text** is for an issue or a chat. It has the values as they are, so look for secrets in urls and bodies first.
 
 ## Settings
 

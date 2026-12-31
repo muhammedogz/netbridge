@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lastGood } from '../../../src/compare';
 import { cacheText } from '../../../src/protocol';
 import type { MockRule } from '../../../src/protocol';
 import { isFailed } from '../filter';
@@ -7,6 +8,7 @@ import { type Left, leftOf } from '../nav';
 import { originText, sentence } from '../paneText';
 import type { Tree } from '../tree';
 import type { CapturedRequest } from '../types';
+import { CompareDialog } from './CompareDialog';
 import { MockNote } from './MockNote';
 import { type Draft, MockEditor, draftFromEntry } from './Mocks';
 import { PaneHead } from './PaneHead';
@@ -22,6 +24,8 @@ interface Props {
   /** The request `r` replays, when it is still in the buffer. */
   original: CapturedRequest | null;
   tree: Tree;
+  /** All there is, to find another call like `r`. */
+  requests: readonly CapturedRequest[];
   /** The call was opened from within its request, and closing it leads back there. */
   inside: boolean;
   /** What was open before the request, see Nav. */
@@ -40,14 +44,14 @@ interface Props {
 }
 
 /** A dialog that belongs to an entry; it closes when another one is opened. */
-type Dialog = { of: string } & ({ kind: 'resend' } | { kind: 'mock'; initial: Draft | MockRule });
+type Dialog = { of: string } & ({ kind: 'resend' | 'compare' } | { kind: 'mock'; initial: Draft | MockRule });
 
 export function DetailPane({ r, ...props }: Omit<Props, 'r'> & { r: CapturedRequest | null }) {
   return r && <OpenEntry r={r} {...props} />;
 }
 
 function OpenEntry(props: Props) {
-  const { r, tree, inside, onOpenCall, onSend } = props;
+  const { r, tree, requests, original, inside, onOpenCall, onSend } = props;
   const paneRef = useRef<HTMLDivElement>(null);
   const [asked, setDialog] = useState<Dialog | null>(null);
   const dialog = asked?.of === r.id ? asked : null;
@@ -69,6 +73,8 @@ function OpenEntry(props: Props) {
     // The button that led here is gone with what was open before.
     if (document.activeElement === document.body) pane.focus({ preventScroll: true });
   }, [r.id, inside, left.top]);
+
+  const good = useMemo(() => (r.state !== 'pending' && isFailed(r) ? lastGood(requests, r) : undefined), [requests, r, r.rev]);
 
   const resend = async () => {
     const { id } = r;
@@ -96,6 +102,8 @@ function OpenEntry(props: Props) {
             onResend={resend}
             onEdit={() => setDialog({ of: r.id, kind: 'resend' })}
             onMock={() => setDialog({ of: r.id, kind: 'mock', initial: draftFromEntry(r) })}
+            good={good}
+            onCompare={() => setDialog({ of: r.id, kind: 'compare' })}
           >
             {failed?.id === r.id && (
               <p className="pane-note bad" role="alert">
@@ -129,6 +137,7 @@ function OpenEntry(props: Props) {
         </div>
       </div>
       {dialog?.kind === 'mock' && <MockEditor initial={dialog.initial} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'compare' && <CompareDialog key={r.id} r={r} given={original} requests={requests} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'resend' && <ResendDialog r={r} onClose={() => setDialog(null)} onSend={onSend} />}
     </>
   );

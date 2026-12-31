@@ -71,7 +71,7 @@ netbridge takes the last good call before the failed one, to the same method, ho
 The box at the top has the last calls to choose another one from, those to the same endpoint first.
 
 - JSON is compared field by field, forms by field, and other text by line. The items of a list go by their `id` if each has one of its own.
-- A JWT is compared by its claims, and by whether it had expired.
+- A JWT is compared by its claims, its algorithm and key, and whether it had expired. If a call has more than one, each row names the header that its token came in.
 - Headers that differ with every call, such as `date` and request ids, are only named below the table. So are those with a value that netbridge hid: they may differ, and it can't tell.
 - What differs doesn't have to be the cause.
 

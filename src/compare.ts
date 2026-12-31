@@ -51,6 +51,8 @@ const QUIET_HEADER =
   /^(?:date|age|expires|last-modified|etag|content-length|content-md5|digest|server-timing|traceparent|tracestate|baggage|sentry-trace|b3|cf-ray|x-runtime|x-response-time|x-timer|x-cloud-trace-context|idempotency-key|x-amz-id-2|x-amz-cf-id)$|^x-(?:b3|datadog)-|(?:request|correlation|trace|span)-?id$|ratelimit-(?:remaining|reset)$/;
 /** Claims that every token has a value of its own for. Whether it was valid is said in words. */
 const QUIET_CLAIM = new Set(['exp', 'iat', 'nbf', 'jti', 'ath']);
+/** What a token has in its header that can make it another one: `jwk` is the key of a DPoP proof. */
+const JOSE_NAMES = ['alg', 'kid', 'jwk'];
 
 const has = (o: object, key: string) => Object.hasOwn(o, key);
 
@@ -232,17 +234,21 @@ function validity(t: DecodedToken, e: Entry): string {
 }
 
 function compareTokens(a: Entry, tokenA: DecodedToken, b: Entry, tokenB: DecodedToken, out: Comparison): void {
-  const report: Report = (name, before, after) => out.differences.push({ part: 'token', name, before, after });
-  const text = (v: unknown) => (v === undefined ? undefined : JSON.stringify(v));
+  const { header } = tokenA;
+  // Two tokens in one call can both have an `aud`.
+  const isOneOfMany = [a, b].some((e) => (e.reqTokens?.length ?? 0) > 1);
+  const report: Report = (name, before, after) => out.differences.push({ part: 'token', name: isOneOfMany ? `${header} ${name}` : name, before, after });
   const compare = (from: Record<string, unknown>, to: Record<string, unknown>, names: readonly string[]) => {
     for (const name of names) {
-      const [before, after] = [from, to].map((o) => (has(o, name) ? text(o[name]) : undefined));
-      if (before !== after) report(name, before, after);
+      if (has(from, name) && has(to, name)) compareJson(from[name], to[name], name, report);
+      else if (has(from, name) || has(to, name)) report(name, has(from, name) ? exactText(from[name]) : undefined, has(to, name) ? exactText(to[name]) : undefined);
     }
   };
+  // A server hands out a new nonce for each proof.
+  const isQuiet = (claim: string) => QUIET_CLAIM.has(claim) || (header === 'dpop' && claim === 'nonce');
   if (tokenA.scheme !== tokenB.scheme) report('scheme', tokenA.scheme, tokenB.scheme);
-  compare(tokenA.jose, tokenB.jose, ['alg', 'kid']);
-  compare(tokenA.claims, tokenB.claims, keysOf(tokenA.claims, tokenB.claims).filter((name) => !QUIET_CLAIM.has(name)));
+  compare(tokenA.jose, tokenB.jose, JOSE_NAMES);
+  compare(tokenA.claims, tokenB.claims, keysOf(tokenA.claims, tokenB.claims).filter((name) => !isQuiet(name)));
   const [isBadA, isBadB] = [tokenTiming(tokenA.claims, startedAt(a))?.bad, tokenTiming(tokenB.claims, startedAt(b))?.bad];
   if (isBadA !== isBadB) report('validity', validity(tokenA, a), validity(tokenB, b));
 }

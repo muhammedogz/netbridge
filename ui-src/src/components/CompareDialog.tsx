@@ -120,9 +120,10 @@ export function CompareDialog({
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {result.differences.map((d) => (
-                  <Row key={`${d.part} ${d.name}`} d={d} failed={isFailed(other) === isFailed(r) ? [false, false] : [isFailed(other), isFailed(r)]} />
+              <tbody key={other.id}>
+                {result.differences.map((d, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: two rows can have the same name, and another call gets a table body of its own
+                  <Row key={i} d={d} failed={isFailed(other) === isFailed(r) ? [false, false] : [isFailed(other), isFailed(r)]} />
                 ))}
               </tbody>
             </table>

@@ -81,6 +81,39 @@ describe('what differs between two calls', () => {
     assert.deepEqual(found(withToken({ sub: 'a' }), call({ reqHeaders: { authorization: '«redacted»' } })), ['request header authorization: Bearer JWT -> «redacted»']);
   });
 
+  it('says which token it is about when a call has more than one', () => {
+    const two = (...audiences) =>
+      call({
+        reqHeaders: { authorization: '«redacted»', 'x-id-token': '«redacted»' },
+        reqTokens: [token({ aud: audiences[0] }), token({ aud: audiences[1] }, { header: 'x-id-token', scheme: undefined })],
+      });
+    assert.deepEqual(found(two('orders', 'web'), two('account', 'mobile')), [
+      'token authorization aud: "orders" -> "account"',
+      'token x-id-token aud: "web" -> "mobile"',
+    ]);
+    assert.deepEqual(found(two('orders', 'web'), withToken({ aud: 'account' })), [
+      'token authorization aud: "orders" -> "account"',
+      'request header x-id-token: JWT -> (none)',
+    ]);
+  });
+
+  it('tells the key of a DPoP proof, and not its nonce', () => {
+    const proof = (x, nonce) =>
+      call({
+        reqHeaders: { authorization: '«redacted»', dpop: '«redacted»' },
+        reqTokens: [token({ sub: 'a' }, { scheme: 'DPoP' }), token({ htm: 'GET', nonce }, { header: 'dpop', scheme: undefined, jose: { alg: 'ES256', jwk: { kty: 'EC', x } } })],
+      });
+    assert.deepEqual(found(proof('k1', '1'), proof('k2', '2')), ['token dpop jwk.x: "k1" -> "k2"']);
+    assert.deepEqual(found(proof('k1', '1'), proof('k1', '2')), []);
+    assert.deepEqual(found(withToken({ nonce: '1' }), withToken({ nonce: '2' })), ['token nonce: "1" -> "2"']);
+  });
+
+  it('goes through a nested claim, whatever the order of its keys', () => {
+    const roles = (realm_access) => withToken({ realm_access });
+    assert.deepEqual(found(roles({ a: 1, b: 2 }), roles({ b: 2, a: 1 })), []);
+    assert.deepEqual(found(roles({ roles: ['user'] }), roles({ roles: ['user', 'admin'] })), ['token realm_access.roles[1]: (none) -> "admin"']);
+  });
+
   it('goes through JSON field by field, and keeps what JSON.parse would round', () => {
     assert.deepEqual(found(sent('{"id":9007199254740993,"price":10.00,"items":[{"qty":2}],"a b":1}'), sent('{"price":10,"id":9007199254740992,"items":[{"qty":"2"}],"a b":2}')), [
       'request body id: 9007199254740993 -> 9007199254740992',
